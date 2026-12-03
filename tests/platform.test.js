@@ -1,0 +1,609 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const RUNTIME_DIR = path.join(ROOT, '.fixfly-runtime');
+
+// Clean runtime test store before and after tests
+function cleanRuntime() {
+  if (fs.existsSync(RUNTIME_DIR)) {
+    fs.rmSync(RUNTIME_DIR, { recursive: true, force: true });
+  }
+}
+
+cleanRuntime();
+
+const { server } = require('../server');
+const db = require('../api/_lib/db');
+const auth = require('../api/_lib/auth');
+
+let baseUrl = '';
+let adminToken = '';
+let customerAToken = '';
+let customerBToken = '';
+let customerAId = '';
+let bookingA1Id = '';
+let bookingA2Id = '';
+let bookingAdminManualId = '';
+let bookingRescheduleId = '';
+let bookingCancelId = '';
+let invoiceA1Id = '';
+let rescheduleImageUrl = '';
+let claimId = '';
+
+// Tiny valid 1x1 PNG data URL for image upload tests
+const TINY_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aU68AAAAASUVORK5CYII=';
+
+async function reqJson(urlPath, { method = 'GET', token = '', headers = {}, body } = {}) {
+  const h = Object.assign({}, headers);
+  if (token) h['Authorization'] = `Bearer ${token}`;
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  const resp = await fetch(baseUrl + urlPath, {
+    method,
+    headers: h,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const text = await resp.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (e) { data = { raw: text }; }
+  return { status: resp.status, headers: resp.headers, data };
+}
+
+test.before(async () => {
+  await new Promise(resolve => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+test.after(async () => {
+  await new Promise(resolve => server.close(resolve));
+  cleanRuntime();
+});
+
+test('1. /api/health returns readiness status and strictly nonGstMode=true', async () => {
+  const res = await reqJson('/api/health');
+  assert.equal(res.status, 200);
+  assert.equal(res.data.ok, true);
+  assert.equal(res.data.nonGstMode, true);
+  assert.equal(res.data.currency, 'INR');
+  assert.equal(res.data.timezone, 'Asia/Kolkata');
+  assert.ok(res.data.readiness.email);
+  assert.ok(res.data.readiness.whatsapp);
+});
+
+test('2. Unauthenticated access to bookings, invoices, warranty, admin, and files is blocked (401)', async () => {
+  const [b, inv, w, adm, f] = await Promise.all([
+    reqJson('/api/bookings'),
+    reqJson('/api/invoices'),
+    reqJson('/api/warranty'),
+    reqJson('/api/admin?view=overview'),
+    reqJson('/api/files?id=file_nonexistent')
+  ]);
+  assert.equal(b.status, 401);
+  assert.equal(inv.status, 401);
+  assert.equal(w.status, 401);
+  assert.equal(adm.status, 401);
+  assert.equal(f.status, 401);
+});
+
+test('3. Customer first-time booking creates customer & second booking deduplicates without duplicate customer', async () => {
+  const r1 = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Aarav Sharma',
+      customerPhone: '9876543210',
+      customerEmail: 'aarav@example.com',
+      deviceCategory: 'Laptop',
+      serviceTitle: 'Laptop Repair & Diagnostics',
+      issueSummary: 'Screen flickering and battery draining fast',
+      serviceAddress: 'Flat 302, Sion West, Mumbai 400022',
+      preferredDate: '2026-12-05',
+      preferredTime: '12:00 PM - 3:00 PM',
+      whatsappOptIn: true
+    }
+  });
+  assert.equal(r1.status, 201);
+  assert.equal(r1.data.ok, true);
+  assert.equal(r1.data.customer.created, true);
+  assert.ok(r1.data.customerToken);
+  customerAToken = r1.data.customerToken;
+  customerAId = r1.data.customer.id;
+  bookingA1Id = r1.data.booking.id;
+
+  // Second booking with formatted phone (+91 9876543210) must reuse exact same customerId
+  const r2 = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Aarav Sharma',
+      customerPhone: '+91 9876543210',
+      customerEmail: 'aarav@example.com',
+      deviceCategory: 'Gaming PC',
+      serviceTitle: 'Gaming PC Repair',
+      issueSummary: 'GPU overheating under load',
+      serviceAddress: 'Flat 302, Sion West, Mumbai 400022',
+      preferredDate: '2026-12-06',
+      preferredTime: '3:00 PM - 6:00 PM'
+    }
+  });
+  assert.equal(r2.status, 201);
+  assert.equal(r2.data.customer.created, false);
+  assert.equal(r2.data.customer.id, customerAId);
+  bookingA2Id = r2.data.booking.id;
+});
+
+test('4. Phone lookup NEVER leaks bookings or raw token; single-use access link redeems once & blocks replay', async () => {
+  const reqLink = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'request_link', phone: '9876543210' }
+  });
+  assert.equal(reqLink.status, 200);
+  assert.equal(reqLink.data.bookings, undefined);
+  assert.equal(reqLink.data.token, undefined);
+  assert.equal(reqLink.data.rawToken, undefined);
+
+  // Create a direct link via server helper to test single-use redemption + replay rejection
+  const cust = await db.getDoc('customers', customerAId);
+  const link = await auth.createCustomerAccessLink(cust, bookingA1Id);
+
+  const redeem1 = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'redeem_link', token: link.rawToken }
+  });
+  assert.equal(redeem1.status, 200);
+  assert.equal(redeem1.data.customer.id, customerAId);
+
+  const redeemReplay = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'redeem_link', token: link.rawToken }
+  });
+  assert.equal(redeemReplay.status, 400);
+});
+
+test('5. Admin first-run claim, login, and rejection of secret-like keys in save_settings', async () => {
+  const status1 = await reqJson('/api/auth?scope=admin');
+  assert.equal(status1.status, 200);
+  assert.equal(status1.data.authenticated, false);
+  assert.equal(status1.data.setupStatus.requiresFirstRunClaim, true);
+
+  const claim = await reqJson('/api/auth', {
+    method: 'POST',
+    body: {
+      action: 'admin_claim',
+      name: 'Fixfly Owner',
+      email: 'owner@fixfly.in',
+      password: 'StrongPassword123!'
+    }
+  });
+  assert.equal(claim.status, 201);
+  assert.ok(claim.data.token);
+  adminToken = claim.data.token;
+
+  // Second claim attempt must fail
+  const claimAgain = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'admin_claim', name: 'Hacker', email: 'h@x.com', password: 'Password123!' }
+  });
+  assert.equal(claimAgain.status, 400);
+
+  // Secret key rejection in save_settings
+  const secretAttempt = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_settings',
+      settings: { RESEND_API_KEY: 're_fake_secret', businessName: 'Fixfly' }
+    }
+  });
+  assert.equal(secretAttempt.status, 400);
+
+  // GST field rejection in save_settings
+  const gstAttempt = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_settings',
+      settings: { gstin: '27ABCDE1234F1Z5' }
+    }
+  });
+  assert.equal(gstAttempt.status, 400);
+});
+
+test('6. Admin manual booking links to existing customer & keeps internal notes private from customer', async () => {
+  const r = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Aarav Sharma',
+      customerPhone: '9876543210',
+      customerEmail: 'aarav@example.com',
+      deviceCategory: 'All-in-One PC',
+      issueSummary: 'SSD upgrade requested over helpline',
+      serviceAddress: 'Flat 302, Sion West, Mumbai 400022',
+      preferredDate: '2026-12-07',
+      preferredTime: '9:00 AM - 12:00 PM',
+      internalNotes: 'CONFIDENTIAL_MARGIN_NOTE_ADMIN_ONLY'
+    }
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.customer.id, customerAId);
+  assert.equal(r.data.customer.created, false);
+  bookingAdminManualId = r.data.booking.id;
+
+  // Customer view must NEVER see privateAdminNotes
+  const custView = await reqJson(`/api/bookings?scope=customer&bookingId=${bookingAdminManualId}`, {
+    token: customerAToken
+  });
+  assert.equal(custView.status, 200);
+  assert.equal(custView.data.booking.privateAdminNotes, undefined);
+  assert.ok(!JSON.stringify(custView.data).includes('CONFIDENTIAL_MARGIN_NOTE_ADMIN_ONLY'));
+});
+
+test('7. Complete Task enforces strict 5 warranty options, generates NON-GST PDF, and is double-click idempotent', async () => {
+  // Invalid warranty duration must be rejected (400)
+  const badWarranty = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'complete',
+      bookingId: bookingA1Id,
+      resolutionNote: 'Replaced battery and display cable.',
+      engineerName: 'Rohan Tech',
+      spares: [{ partName: 'OEM Battery', quantity: 1, unitPrice: 3200, warrantyCode: '60_days' }],
+      serviceCharge: 499,
+      amountPaid: 3699,
+      paymentMethod: 'UPI'
+    }
+  });
+  assert.equal(badWarranty.status, 400);
+
+  // Valid completion with multiple spares using strict approved durations
+  const idemKey = 'test_complete_a1_unique';
+  const payload = {
+    action: 'complete',
+    bookingId: bookingA1Id,
+    resolutionNote: 'Replaced laptop battery and 512GB NVMe SSD, tested thermals and boot.',
+    engineerName: 'Rohan Tech',
+    engineerPhone: '+91 9811112222',
+    shareEngineerPhone: true,
+    spares: [
+      { partName: '512GB NVMe SSD', quantity: 1, unitPrice: 3500, warrantyCode: '1_year' },
+      { partName: '4-Cell OEM Battery', quantity: 1, unitPrice: 2800, warrantyCode: '180_days' }
+    ],
+    serviceCharge: 499,
+    serviceWarrantyCode: '30_days',
+    otherCharges: 0,
+    discount: 299,
+    amountPaid: 5000,
+    paymentMethod: 'UPI',
+    paymentReference: 'UTR123456789',
+    internalNotes: 'INTERNAL_PART_COST_SECRET'
+  };
+
+  const c1 = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    headers: { 'X-Idempotency-Key': idemKey },
+    body: payload
+  });
+  assert.equal(c1.status, 200);
+  assert.equal(c1.data.booking.status, 'Completed');
+  assert.equal(c1.data.invoice.subtotal, 6799);
+  assert.equal(c1.data.invoice.grandTotal, 6500);
+  assert.equal(c1.data.invoice.amountPaid, 5000);
+  assert.equal(c1.data.invoice.balanceDue, 1500);
+  assert.equal(c1.data.invoice.paymentStatus, 'Partially Paid');
+  invoiceA1Id = c1.data.invoice.id;
+
+  // Double-click replay with same idempotency key returns identical invoice without duplicating
+  const c2 = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    headers: { 'X-Idempotency-Key': idemKey },
+    body: payload
+  });
+  assert.equal(c2.status, 200);
+  assert.equal(c2.data.idempotentReplay, true);
+  assert.equal(c2.data.invoice.id, invoiceA1Id);
+
+  const allInvoices = await db.listCollection('invoices');
+  assert.equal(allInvoices.filter(i => i.bookingId === bookingA1Id).length, 1);
+
+  // Download PDF as Customer A and verify valid PDF + ZERO GST/Tax strings
+  const pdfResp = await fetch(`${baseUrl}/api/invoices?invoiceId=${encodeURIComponent(invoiceA1Id)}&format=pdf`, {
+    headers: { Authorization: `Bearer ${customerAToken}` }
+  });
+  assert.equal(pdfResp.status, 200);
+  assert.equal(pdfResp.headers.get('content-type'), 'application/pdf');
+  const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
+  assert.equal(pdfBuf.subarray(0, 5).toString('ascii'), '%PDF-');
+  const pdfText = pdfBuf.toString('latin1');
+  assert.ok(!/\bGST\b/i.test(pdfText), 'PDF must not contain GST wording');
+  assert.ok(!/CGST|SGST|IGST|GSTIN|Tax Invoice/i.test(pdfText), 'PDF must not contain any tax/GST labels');
+  assert.ok(!pdfText.includes('INTERNAL_PART_COST_SECRET'), 'PDF must not expose internal admin notes');
+});
+
+test('8. Warranty Claims enforce server-side expiry, allow valid claims, and require audit reason for expired override', async () => {
+  const bRes = await reqJson(`/api/bookings?scope=customer&bookingId=${bookingA1Id}`, { token: customerAToken });
+  const ssdItem = bRes.data.booking.items.find(i => i.partName.includes('NVMe SSD'));
+  assert.ok(ssdItem && ssdItem.warrantyValid);
+
+  // Valid warranty claim by customer with 1 photo
+  const wc1 = await reqJson('/api/warranty', {
+    method: 'POST',
+    token: customerAToken,
+    body: {
+      bookingId: bookingA1Id,
+      itemId: ssdItem.id,
+      claimReason: 'SSD drive intermittently disconnects on boot',
+      photos: [{ dataUrl: TINY_PNG_DATA_URL, fileName: 'bios_err.png' }]
+    }
+  });
+  assert.equal(wc1.status, 201);
+  assert.equal(wc1.data.claim.status, 'Submitted');
+  claimId = wc1.data.claim.id;
+
+  // Manually backdate battery item warranty expiry to test server-side expired rejection
+  const batItem = bRes.data.booking.items.find(i => i.partName.includes('Battery'));
+  await db.setSubDoc('bookings', bookingA1Id, 'items', batItem.id, { warrantyExpiry: '2020-01-01' }, true);
+
+  const expiredClaim = await reqJson('/api/warranty', {
+    method: 'POST',
+    token: customerAToken,
+    body: {
+      bookingId: bookingA1Id,
+      itemId: batItem.id,
+      claimReason: 'Battery swollen after expiry'
+    }
+  });
+  assert.equal(expiredClaim.status, 400);
+
+  // Admin override without audit reason must fail
+  const badOverride = await reqJson('/api/warranty', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      actor: 'admin',
+      bookingId: bookingA1Id,
+      itemId: batItem.id,
+      claimReason: 'Goodwill battery check',
+      expiredOverride: true,
+      expiredOverrideReason: ''
+    }
+  });
+  assert.equal(badOverride.status, 400);
+
+  // Admin override with audit reason succeeds
+  const goodOverride = await reqJson('/api/warranty', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      actor: 'admin',
+      bookingId: bookingA1Id,
+      itemId: batItem.id,
+      claimReason: 'Goodwill battery replacement check',
+      expiredOverride: true,
+      expiredOverrideReason: 'Owner approved 7-day goodwill extension for repeat customer'
+    }
+  });
+  assert.equal(goodOverride.status, 201);
+  assert.equal(goodOverride.data.claim.expiredOverride, true);
+
+  // Admin updates claim status
+  const patchClaim = await reqJson('/api/warranty', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      claimId,
+      status: 'Approved',
+      adminDecisionNote: 'Technician scheduled for free SSD replacement.',
+      internalNotes: 'RMA_BATCH_44'
+    }
+  });
+  assert.equal(patchClaim.status, 200);
+  assert.equal(patchClaim.data.claim.status, 'Approved');
+});
+
+test('9. Reschedule stores up to 2 private images (rejects 3), preserves history, and blocks cross-customer access (403)', async () => {
+  bookingRescheduleId = bookingA2Id;
+
+  // Reject 3 images
+  const tooMany = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      action: 'reschedule',
+      bookingId: bookingRescheduleId,
+      reason: 'Customer requested next day',
+      newDate: '2026-12-08',
+      newTime: '3:00 PM - 6:00 PM',
+      images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL]
+    }
+  });
+  assert.equal(tooMany.status, 400);
+
+  // Valid reschedule with 2 private images
+  const rs = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      action: 'reschedule',
+      bookingId: bookingRescheduleId,
+      reason: 'Awaiting GPU thermal pad stock',
+      newDate: '2026-12-08',
+      newTime: '3:00 PM - 6:00 PM',
+      images: [
+        { dataUrl: TINY_PNG_DATA_URL, fileName: 'gpu_check_1.png' },
+        { dataUrl: TINY_PNG_DATA_URL, fileName: 'gpu_check_2.png' }
+      ]
+    }
+  });
+  assert.equal(rs.status, 200);
+  assert.equal(rs.data.booking.status, 'Rescheduled');
+  assert.equal(rs.data.booking.previousDate, '2026-12-06');
+  const rsEvt = rs.data.booking.events.find(e => e.type === 'rescheduled');
+  assert.equal(rsEvt.images.length, 2);
+  rescheduleImageUrl = rsEvt.images[0].url;
+
+  // Owning Customer A can read the private image
+  const imgA = await fetch(baseUrl + rescheduleImageUrl, {
+    headers: { Authorization: `Bearer ${customerAToken}` }
+  });
+  assert.equal(imgA.status, 200);
+  assert.equal(imgA.headers.get('content-type'), 'image/png');
+
+  // Create Customer B to verify strict cross-customer isolation (403 on booking, invoice PDF, and private image)
+  const bCust = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Priya Nair',
+      customerPhone: '9123456789',
+      customerEmail: 'priya@example.com',
+      deviceCategory: 'Desktop PC',
+      issueSummary: 'SMPS not powering on',
+      serviceAddress: 'Powai, Mumbai 400076',
+      preferredDate: '2026-12-09',
+      preferredTime: '9:00 AM - 12:00 PM'
+    }
+  });
+  assert.equal(bCust.status, 201);
+  customerBToken = bCust.data.customerToken;
+
+  const crossBooking = await reqJson(`/api/bookings?scope=customer&bookingId=${bookingA1Id}`, { token: customerBToken });
+  assert.equal(crossBooking.status, 403);
+
+  const crossInvoice = await fetch(`${baseUrl}/api/invoices?invoiceId=${encodeURIComponent(invoiceA1Id)}&format=pdf`, {
+    headers: { Authorization: `Bearer ${customerBToken}` }
+  });
+  assert.equal(crossInvoice.status, 403);
+
+  const crossImage = await fetch(baseUrl + rescheduleImageUrl, {
+    headers: { Authorization: `Bearer ${customerBToken}` }
+  });
+  assert.equal(crossImage.status, 403);
+});
+
+test('10. Cancellation preserves record without deleting & Overview excludes Cancelled from revenue; Payments, AMC & Notification retries work', async () => {
+  bookingCancelId = bookingAdminManualId;
+  const cn = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      action: 'cancel',
+      bookingId: bookingCancelId,
+      cancellationReason: 'Customer travelling out of city',
+      customerNote: 'Call 9931354354 anytime to rebook.'
+    }
+  });
+  assert.equal(cn.status, 200);
+  assert.equal(cn.data.booking.status, 'Cancelled');
+
+  // Record remaining payment (₹1500) on Invoice A1 -> invoice becomes Paid
+  const payRes = await reqJson('/api/invoices', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      invoiceId: invoiceA1Id,
+      amount: 1500,
+      method: 'Cash',
+      status: 'Received',
+      referenceNo: 'CASH-RECEIPT-01'
+    }
+  });
+  assert.equal(payRes.status, 201);
+  assert.equal(payRes.data.invoice.paymentStatus, 'Paid');
+  assert.equal(payRes.data.invoice.balanceDue, 0);
+
+  // Overview KPIs check
+  const ov = await reqJson('/api/admin?view=overview', { token: adminToken });
+  assert.equal(ov.status, 200);
+  assert.equal(ov.data.kpis.completedBookings, 1);
+  assert.equal(ov.data.kpis.cancelledBookings, 1);
+  assert.equal(ov.data.kpis.rescheduledBookings, 1);
+  assert.equal(ov.data.kpis.totalBilled, 6500);
+  assert.equal(ov.data.kpis.amountReceived, 6500);
+  assert.equal(ov.data.kpis.pendingBalance, 0);
+
+  // AMC enquiry submission & admin update
+  const amcCreate = await reqJson('/api/public', {
+    method: 'POST',
+    body: {
+      action: 'amc_enquiry',
+      name: 'Vikram Joshi',
+      companyName: 'Apex Studio',
+      phone: '9820112233',
+      email: 'vikram@apex.in',
+      city: 'Mumbai',
+      deviceCount: '12 Devices',
+      notes: 'Quarterly thermal cleaning + support'
+    }
+  });
+  assert.equal(amcCreate.status, 201);
+  const amcUpd = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'update_amc',
+      id: amcCreate.data.enquiry.id,
+      status: 'Quoted',
+      adminNotes: 'Sent tailored annual proposal.'
+    }
+  });
+  assert.equal(amcUpd.status, 200);
+  assert.equal(amcUpd.data.enquiry.status, 'Quoted');
+
+  // Notification logs visible & safely retryable
+  const nLogs = await reqJson('/api/admin?view=notifications', { token: adminToken });
+  assert.equal(nLogs.status, 200);
+  assert.ok(nLogs.data.logs.length > 0);
+  const firstLog = nLogs.data.logs[0];
+  const retryRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'retry_notification', logId: firstLog.id }
+  });
+  assert.equal(retryRes.status, 200);
+  assert.equal(retryRes.data.log.attempts, Number(firstLog.attempts || 1) + 1);
+});
+
+test('11. Static security, ZERO-GST, SEO, Analytics & 51 Blogs preservation checks', async () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const payu = fs.readFileSync(path.join(ROOT, 'data', 'payu_config.json'), 'utf8');
+  const blogs = JSON.parse(fs.readFileSync(path.join(ROOT, 'migrated_blogs.json'), 'utf8'));
+
+  // Zero GST mentions in customer website
+  assert.ok(!/\bGST\b/i.test(indexHtml), 'index.html must not contain GST wording');
+
+  // Analytics & Google verification preserved
+  assert.ok(indexHtml.includes('GTM-MZJM9QHX'), 'GTM container preserved');
+  assert.ok(indexHtml.includes('G-E35CEKDLNJ'), 'GA4 measurement ID preserved');
+  assert.ok(fs.existsSync(path.join(ROOT, 'google8cf17aea95349100.html')), 'Google Search Console file preserved');
+  assert.ok(fs.existsSync(path.join(ROOT, 'robots.txt')), 'robots.txt preserved');
+  assert.ok(fs.existsSync(path.join(ROOT, 'sitemap.xml')), 'sitemap.xml preserved');
+
+  // All 51 blogs preserved
+  assert.ok(Array.isArray(blogs) && blogs.length >= 51, `Expected >= 51 blogs, got ${blogs.length}`);
+
+  // No secrets leaked in client files or payu_config.json
+  for (const [name, content] of [['index.html', indexHtml], ['admin.html', adminHtml], ['fixfly-app.js', appJs], ['fixfly-admin.js', adminJs], ['payu_config.json', payu]]) {
+    assert.ok(!/BEGIN PRIVATE KEY|eCwWELxi|RESEND_API_KEY\s*[:=]\s*['"]re_/i.test(content), `Potential secret found in ${name}`);
+  }
+});

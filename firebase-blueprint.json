@@ -1,0 +1,25 @@
+{
+  "project": "Fixfly Innovations Pvt. Ltd.",
+  "billingMode": "STANDARD_NON_GST_SERVICE_INVOICE",
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "collections": [
+    "customers",
+    "bookings",
+    "bookings/{id}/events",
+    "bookings/{id}/items",
+    "bookings/{id}/privateAdmin",
+    "invoices",
+    "payments",
+    "warrantyClaims",
+    "engineers",
+    "services",
+    "amcEnquiries",
+    "notificationLogs",
+    "businessSettings",
+    "adminUsers",
+    "accessTokens",
+    "idempotencyKeys",
+    "privateFiles"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "fixfly-platform",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Fixfly Innovations Pvt. Ltd. — Customer Web App, 13-Tab Admin Panel, Booking, NON-GST Invoice PDF, Warranty Claims, Email & WhatsApp Cloud API platform deployed on Vercel.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "prerender": "node prerender.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.4.0",
+    "nodemailer": "^7.0.3",
+    "pdfkit": "^0.17.1"
+  }
+}

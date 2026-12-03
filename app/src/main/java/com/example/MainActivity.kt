@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -95,6 +96,17 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           allowUniversalAccessFromFileURLs = true
           mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
           setGeolocationEnabled(true)
+        }
+
+        setDownloadListener { url, _, _, _, _ ->
+          if (!url.isNullOrBlank()) {
+            try {
+              val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+              context.startActivity(intent)
+            } catch (e: Exception) {
+              e.printStackTrace()
+            }
+          }
         }
 
         webChromeClient = object : WebChromeClient() {
@@ -187,13 +199,13 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
 
           override fun onReceivedError(
             view: WebView?,
-            errorCode: Int,
-            description: String?,
-            failingUrl: String?
+            request: WebResourceRequest?,
+            error: WebResourceError?
           ) {
-            super.onReceivedError(view, errorCode, description, failingUrl)
-            // If live website is unavailable or user is offline, seamlessly fallback to local asset
-            if (failingUrl?.startsWith("https://fixfly.in") == true) {
+            super.onReceivedError(view, request, error)
+            // If live website main frame is unavailable or user is offline, seamlessly fallback to local asset
+            val failingUrl = request?.url?.toString()
+            if (request?.isForMainFrame == true && failingUrl?.startsWith("https://fixfly.in") == true) {
               view?.loadUrl("file:///android_asset/index.html")
             }
           }

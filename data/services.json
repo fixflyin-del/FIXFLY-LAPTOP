@@ -138,5 +138,45 @@
       "Corporate hardware procurement & refurbishment inquiries"
     ],
     "techDetails": "Dedicated business inquiry desk and contract-defined support response schedules."
+  },
+  {
+    "id": "all-in-one-pc-repair",
+    "key": "all-in-one-pc-repair",
+    "category": "all-in-one",
+    "title": "All-in-One PC Repair at Home",
+    "rate": "₹299",
+    "fallbackRate": "₹299",
+    "badge": "All-in-One PC",
+    "rating": "Customer Feedback",
+    "reviewsCount": "Doorstep Visit",
+    "image": "https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=700&q=80",
+    "description": "Specialized doorstep repair and upgrades for HP, Dell, Lenovo, and Apple iMac All-in-One desktop computers.",
+    "inclusions": [
+      "Display panel, power board, and internal adapter diagnostics",
+      "SSD & RAM speed upgrades with clean OS setup",
+      "Cooling fan cleaning & thermal paste servicing",
+      "Upfront written repair quote before hardware replacement"
+    ],
+    "techDetails": "ESD-safe suction lifters, precision drivers, and thermal servicing kits tailored for slim All-in-One enclosures."
+  },
+  {
+    "id": "gaming-pc-repair",
+    "key": "gaming-pc-repair",
+    "category": "gaming-pc",
+    "title": "Gaming PC Repair & Performance Care",
+    "rate": "₹399",
+    "fallbackRate": "₹399",
+    "badge": "Gaming Rig",
+    "rating": "Customer Feedback",
+    "reviewsCount": "Doorstep Visit",
+    "image": "https://images.unsplash.com/photo-1593640408182-31c70c8268f5?auto=format&fit=crop&w=700&q=80",
+    "description": "Custom Gaming PC diagnostics, GPU/PSU stability troubleshooting, AIO liquid cooler maintenance, and BIOS/thermal tuning.",
+    "inclusions": [
+      "Dedicated GPU, high-wattage PSU, and motherboard rail diagnostics",
+      "AIO liquid cooler / tower fan deep cleaning & thermal repasting",
+      "RAM XMP/EXPO stability checks, NVMe SSD upgrades & airflow cleanup",
+      "Crash, BSOD, overheating, and no-display troubleshooting"
+    ],
+    "techDetails": "Digital PSU rail tester, high-conductivity thermal compound, and full stress/thermal stability checks at your desk."
   }
 ]

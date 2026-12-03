@@ -49,6 +49,27 @@ const ROUTE_SEO_META = {
     description: "Laptop cooling fan cleaning, dust removal, and thermal paste replacement at your home or office desk starting ₹799.",
     path: "/deep-cleaning"
   },
+  "all-in-one-pc-repair": {
+    title: "Doorstep All-in-One PC Repair & Upgrades | Fixfly Innovations",
+    description: "Independent doorstep All-in-One PC & iMac repair, display/power diagnostics, SSD/RAM upgrades, and cooling maintenance across 6 Indian metro cities.",
+    path: "/all-in-one-pc-repair"
+  },
+  "gaming-pc-repair": {
+    title: "Doorstep Gaming PC Repair, GPU & Thermal Maintenance | Fixfly Innovations",
+    description: "Custom Gaming PC diagnostics, GPU/PSU troubleshooting, AIO cooler cleaning, thermal repasting, and performance upgrades at your doorstep.",
+    path: "/gaming-pc-repair"
+  },
+  amc: {
+    title: "Annual Maintenance Contracts (AMC) for Laptops & PCs | Fixfly Innovations",
+    description: "Request customized Annual Maintenance Contracts (AMC) from Fixfly Innovations Pvt. Ltd. for laptops, desktops, All-in-One PCs, and gaming workstations.",
+    path: "/amc"
+  },
+  "my-bookings": {
+    title: "My Bookings, Invoices & Warranty Claims | Fixfly Innovations",
+    description: "View your Fixfly service bookings, download standard service invoice PDFs, and manage active spare part warranty claims.",
+    path: "/my-bookings",
+    robots: "noindex, nofollow"
+  },
   software: {
     title: "Software Installation, OS Setup & Troubleshooting Support | Fixfly Innovations",
     description: "Remote and doorstep OS clean install, Office configuration, malware cleanup, and driver troubleshooting using the customer's valid official license.",
