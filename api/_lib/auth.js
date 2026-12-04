@@ -1,0 +1,273 @@
+'use strict';
+
+const crypto = require('crypto');
+const db = require('./db');
+const { getAppBaseUrl } = require('./config');
+
+const ADMIN_COOKIE_NAME = 'fixfly_admin_session';
+const CUSTOMER_COOKIE_NAME = 'fixfly_customer_session';
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const ACCESS_LINK_TTL_MS = 1000 * 60 * 15; // 15 minutes
+
+let ephemeralSecret = null;
+function getSigningSecret() {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  if (process.env.FIREBASE_PRIVATE_KEY) {
+    return crypto.createHash('sha256').update(process.env.FIREBASE_PRIVATE_KEY + ':fixfly-session').digest('hex');
+  }
+  if (!ephemeralSecret) {
+    ephemeralSecret = crypto.createHash('sha256').update(process.cwd() + ':fixfly-dev-fallback-secret').digest('hex');
+  }
+  return ephemeralSecret;
+}
+
+function b64urlEncode(buf) {
+  return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function b64urlDecode(str) {
+  let s = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Buffer.from(s, 'base64');
+}
+
+function signSessionToken(payloadObj, ttlMs = SESSION_TTL_MS) {
+  const payload = Object.assign({}, payloadObj, {
+    iat: Date.now(),
+    exp: Date.now() + ttlMs
+  });
+  const encoded = b64urlEncode(JSON.stringify(payload));
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(encoded).digest();
+  return `${encoded}.${b64urlEncode(sig)}`;
+}
+
+function verifySessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigB64] = parts;
+  const expectedSig = crypto.createHmac('sha256', getSigningSecret()).update(encoded).digest();
+  const actualSig = b64urlDecode(sigB64);
+  if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
+    return null;
+  }
+  try {
+    const data = JSON.parse(b64urlDecode(encoded).toString('utf8'));
+    if (!data || typeof data.exp !== 'number' || data.exp < Date.now()) return null;
+    return data;
+  } catch (e) {
+    return null;
+  }
+}
+
+function hashPassword(password, saltHex = null) {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, expectedHex] = storedHash.split(':');
+  const actualHex = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  const a = Buffer.from(actualHex, 'hex');
+  const b = Buffer.from(expectedHex, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const header = (req && req.headers && req.headers.cookie) || '';
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function buildCookieHeader(name, value, maxAgeSec, req) {
+  const isSecure = Boolean(
+    process.env.VERCEL ||
+    (req && req.headers && req.headers['x-forwarded-proto'] === 'https')
+  );
+  const parts = [
+    `${name}=${encodeURIComponent(value || '')}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (isSecure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function setSessionCookie(res, name, token, req) {
+  const cookie = buildCookieHeader(name, token, Math.floor(SESSION_TTL_MS / 1000), req);
+  const prev = res.getHeader ? res.getHeader('Set-Cookie') : null;
+  if (Array.isArray(prev)) res.setHeader('Set-Cookie', [...prev, cookie]);
+  else if (prev) res.setHeader('Set-Cookie', [prev, cookie]);
+  else res.setHeader('Set-Cookie', cookie);
+}
+
+function clearSessionCookie(res, name, req) {
+  const cookie = buildCookieHeader(name, '', 0, req);
+  const prev = res.getHeader ? res.getHeader('Set-Cookie') : null;
+  if (Array.isArray(prev)) res.setHeader('Set-Cookie', [...prev, cookie]);
+  else if (prev) res.setHeader('Set-Cookie', [prev, cookie]);
+  else res.setHeader('Set-Cookie', cookie);
+}
+
+function extractTokenFromReq(req, cookieName) {
+  const authHeader = (req && req.headers && req.headers.authorization) || '';
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req);
+  if (cookies[cookieName]) return cookies[cookieName];
+  return null;
+}
+
+function getAdminSession(req) {
+  const token = extractTokenFromReq(req, ADMIN_COOKIE_NAME);
+  const data = verifySessionToken(token);
+  if (!data || data.scope !== 'admin') return null;
+  return data;
+}
+
+function getCustomerSession(req) {
+  const token = extractTokenFromReq(req, CUSTOMER_COOKIE_NAME);
+  const data = verifySessionToken(token);
+  if (!data || data.scope !== 'customer' || !data.customerId) return null;
+  return data;
+}
+
+async function getAdminSetupStatus() {
+  const admins = await db.listCollection('adminUsers', a => a.active !== false);
+  const hasEnvAdmin = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length >= 6);
+  return {
+    hasAdmins: admins.length > 0 || hasEnvAdmin,
+    requiresFirstRunClaim: admins.length === 0 && !hasEnvAdmin
+  };
+}
+
+async function authenticateAdmin(email, password) {
+  const normEmail = String(email || '').trim().toLowerCase();
+  const pwd = String(password || '');
+  if (!normEmail || !pwd) return null;
+
+  // Check env-configured owner admin
+  const envEmail = String(process.env.ADMIN_EMAIL || 'admin@fixfly.in').trim().toLowerCase();
+  const envPass = process.env.ADMIN_PASSCODE || '';
+  if (envPass && normEmail === envEmail) {
+    const a = Buffer.from(pwd);
+    const b = Buffer.from(envPass);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { id: 'env_super_admin', email: envEmail, name: 'Fixfly Super Admin', role: 'super_admin' };
+    }
+  }
+
+  // Check database adminUsers collection
+  const admins = await db.listCollection('adminUsers', a => a.active !== false && String(a.email || '').toLowerCase() === normEmail);
+  for (const adm of admins) {
+    if (verifyPassword(pwd, adm.passwordHash)) {
+      return { id: adm.id, email: adm.email, name: adm.name || 'Fixfly Admin', role: adm.role || 'super_admin' };
+    }
+  }
+  return null;
+}
+
+async function claimFirstAdmin({ name, email, password }) {
+  const status = await getAdminSetupStatus();
+  if (!status.requiresFirstRunClaim) {
+    throw new Error('Admin account is already configured. Please sign in.');
+  }
+  const normEmail = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) {
+    throw new Error('Please enter a valid admin email address.');
+  }
+  if (!password || String(password).length < 8) {
+    throw new Error('Admin password must be at least 8 characters long.');
+  }
+  const adminRec = await db.setDoc('adminUsers', db.newId('adm'), {
+    name: String(name || 'Fixfly Owner').trim(),
+    email: normEmail,
+    role: 'super_admin',
+    active: true,
+    passwordHash: hashPassword(password),
+    createdAt: new Date().toISOString()
+  });
+  return { id: adminRec.id, email: adminRec.email, name: adminRec.name, role: adminRec.role };
+}
+
+async function createCustomerAccessLink(customer, bookingId = null, req = null) {
+  const rawToken = crypto.randomBytes(24).toString('base64url');
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const expiresAt = new Date(Date.now() + ACCESS_LINK_TTL_MS).toISOString();
+
+  await db.setDoc('accessTokens', tokenHash, {
+    customerId: customer.id,
+    bookingId: bookingId || null,
+    expiresAt,
+    usedAt: null,
+    createdAt: new Date().toISOString()
+  });
+
+  const baseUrl = getAppBaseUrl(req);
+  return {
+    rawToken,
+    tokenHash,
+    expiresAt,
+    url: `${baseUrl}/my-bookings?booking_token=${encodeURIComponent(rawToken)}`
+  };
+}
+
+async function redeemCustomerAccessLink(rawToken) {
+  const raw = String(rawToken || '').trim();
+  if (!raw || raw.length < 16) {
+    throw new Error('Invalid verification token.');
+  }
+  const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
+  const rec = await db.getDoc('accessTokens', tokenHash);
+  if (!rec) {
+    throw new Error('Verification link is invalid or has expired.');
+  }
+  if (rec.usedAt) {
+    throw new Error('This single-use verification link has already been redeemed. Please request a fresh link.');
+  }
+  if (new Date(rec.expiresAt).getTime() < Date.now()) {
+    throw new Error('Verification link has expired. Please request a fresh link.');
+  }
+
+  // Mark consumed immediately (single-use)
+  await db.setDoc('accessTokens', tokenHash, { usedAt: new Date().toISOString() }, true);
+
+  const customer = await db.getDoc('customers', rec.customerId);
+  if (!customer) {
+    throw new Error('Customer record not found.');
+  }
+  return { customer, bookingId: rec.bookingId || null };
+}
+
+module.exports = {
+  ADMIN_COOKIE_NAME,
+  CUSTOMER_COOKIE_NAME,
+  signSessionToken,
+  verifySessionToken,
+  hashPassword,
+  verifyPassword,
+  setSessionCookie,
+  clearSessionCookie,
+  getAdminSession,
+  getCustomerSession,
+  getAdminSetupStatus,
+  authenticateAdmin,
+  claimFirstAdmin,
+  createCustomerAccessLink,
+  redeemCustomerAccessLink
+};

@@ -1,0 +1,265 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { ROOT_DIR, DEFAULT_PUBLIC_SETTINGS, readLocalSeedServices } = require('./config');
+
+let adminSdk = null;
+let firestoreInstance = null;
+let storageBucketInstance = null;
+let initialized = false;
+
+const LOCAL_STORE_DIR = process.env.FIXFLY_RUNTIME_DIR || path.join(ROOT_DIR, '.fixfly-runtime');
+const LOCAL_DB_PATH = path.join(LOCAL_STORE_DIR, 'store.json');
+
+function initFirebaseAdmin() {
+  if (initialized) return;
+  initialized = true;
+
+  const hasJson = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const hasParts = Boolean(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
+  if (!hasJson && !hasParts) return;
+
+  try {
+    adminSdk = require('firebase-admin');
+    if (!adminSdk.apps.length) {
+      let credObj = null;
+      if (hasJson) {
+        credObj = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      } else {
+        credObj = {
+          projectId: process.env.FIREBASE_PROJECT_ID,
+          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+          privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n')
+        };
+      }
+      const opts = { credential: adminSdk.credential.cert(credObj) };
+      if (process.env.FIREBASE_STORAGE_BUCKET) opts.storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
+      adminSdk.initializeApp(opts);
+    }
+    firestoreInstance = adminSdk.firestore();
+    if (process.env.FIREBASE_STORAGE_BUCKET) {
+      storageBucketInstance = adminSdk.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET);
+    }
+  } catch (err) {
+    console.error('[Fixfly DB] Firebase Admin init error (falling back to local store):', err.message);
+    firestoreInstance = null;
+    storageBucketInstance = null;
+  }
+}
+
+function getLocalStore() {
+  try {
+    if (fs.existsSync(LOCAL_DB_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        parsed.collections = parsed.collections || {};
+        parsed.subcollections = parsed.subcollections || {};
+        parsed.counters = parsed.counters || {};
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return { collections: {}, subcollections: {}, counters: {} };
+}
+
+function saveLocalStore(store) {
+  fs.mkdirSync(LOCAL_STORE_DIR, { recursive: true });
+  const tmp = LOCAL_DB_PATH + '.tmp-' + process.pid + '-' + Date.now();
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmp, LOCAL_DB_PATH);
+}
+
+function isFirestoreActive() {
+  initFirebaseAdmin();
+  return Boolean(firestoreInstance);
+}
+
+function getStorageBucket() {
+  initFirebaseAdmin();
+  return storageBucketInstance;
+}
+
+function newId(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+async function getDoc(collection, id) {
+  if (!id) return null;
+  initFirebaseAdmin();
+  if (firestoreInstance) {
+    const snap = await firestoreInstance.collection(collection).doc(String(id)).get();
+    return snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null;
+  }
+  const store = getLocalStore();
+  const col = store.collections[collection] || {};
+  return col[id] ? JSON.parse(JSON.stringify(col[id])) : null;
+}
+
+async function setDoc(collection, id, data, merge = false) {
+  initFirebaseAdmin();
+  const docId = String(id || newId(collection.slice(0, 3)));
+  const payload = Object.assign({}, data, { id: docId });
+  if (firestoreInstance) {
+    await firestoreInstance.collection(collection).doc(docId).set(payload, { merge });
+    return getDoc(collection, docId);
+  }
+  const store = getLocalStore();
+  store.collections[collection] = store.collections[collection] || {};
+  if (merge && store.collections[collection][docId]) {
+    store.collections[collection][docId] = Object.assign({}, store.collections[collection][docId], payload);
+  } else {
+    store.collections[collection][docId] = payload;
+  }
+  saveLocalStore(store);
+  return JSON.parse(JSON.stringify(store.collections[collection][docId]));
+}
+
+async function deleteDoc(collection, id) {
+  if (!id) return false;
+  initFirebaseAdmin();
+  if (firestoreInstance) {
+    await firestoreInstance.collection(collection).doc(String(id)).delete();
+    return true;
+  }
+  const store = getLocalStore();
+  if (store.collections[collection] && store.collections[collection][id]) {
+    delete store.collections[collection][id];
+    saveLocalStore(store);
+    return true;
+  }
+  return false;
+}
+
+async function listCollection(collection, filterFn = null) {
+  initFirebaseAdmin();
+  let rows = [];
+  if (firestoreInstance) {
+    const snap = await firestoreInstance.collection(collection).get();
+    rows = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  } else {
+    const store = getLocalStore();
+    const col = store.collections[collection] || {};
+    rows = Object.values(col).map(r => JSON.parse(JSON.stringify(r)));
+  }
+  return typeof filterFn === 'function' ? rows.filter(filterFn) : rows;
+}
+
+async function setSubDoc(parentCollection, parentId, subCollection, docId, data, merge = false) {
+  initFirebaseAdmin();
+  const id = String(docId || newId(subCollection.slice(0, 3)));
+  const payload = Object.assign({}, data, { id });
+  if (firestoreInstance) {
+    await firestoreInstance
+      .collection(parentCollection)
+      .doc(String(parentId))
+      .collection(subCollection)
+      .doc(id)
+      .set(payload, { merge });
+    const snap = await firestoreInstance
+      .collection(parentCollection)
+      .doc(String(parentId))
+      .collection(subCollection)
+      .doc(id)
+      .get();
+    return snap.exists ? Object.assign({ id: snap.id }, snap.data()) : payload;
+  }
+  const store = getLocalStore();
+  const key = `${parentCollection}/${parentId}/${subCollection}`;
+  store.subcollections[key] = store.subcollections[key] || {};
+  if (merge && store.subcollections[key][id]) {
+    store.subcollections[key][id] = Object.assign({}, store.subcollections[key][id], payload);
+  } else {
+    store.subcollections[key][id] = payload;
+  }
+  saveLocalStore(store);
+  return JSON.parse(JSON.stringify(store.subcollections[key][id]));
+}
+
+async function listSubCollection(parentCollection, parentId, subCollection) {
+  initFirebaseAdmin();
+  if (firestoreInstance) {
+    const snap = await firestoreInstance
+      .collection(parentCollection)
+      .doc(String(parentId))
+      .collection(subCollection)
+      .get();
+    return snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+  }
+  const store = getLocalStore();
+  const key = `${parentCollection}/${parentId}/${subCollection}`;
+  const col = store.subcollections[key] || {};
+  return Object.values(col).map(r => JSON.parse(JSON.stringify(r)));
+}
+
+async function nextCounter(counterName) {
+  initFirebaseAdmin();
+  if (firestoreInstance) {
+    const ref = firestoreInstance.collection('counters').doc(String(counterName));
+    const nextVal = await firestoreInstance.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const current = snap.exists ? Number(snap.data().value || 0) : 0;
+      const updated = current + 1;
+      tx.set(ref, { value: updated, updatedAt: new Date().toISOString() }, { merge: true });
+      return updated;
+    });
+    return nextVal;
+  }
+  const store = getLocalStore();
+  const current = Number(store.counters[counterName] || 0);
+  const updated = current + 1;
+  store.counters[counterName] = updated;
+  saveLocalStore(store);
+  return updated;
+}
+
+async function getPublicSettings() {
+  const doc = await getDoc('businessSettings', 'public');
+  return Object.assign({}, DEFAULT_PUBLIC_SETTINGS, doc || {});
+}
+
+async function ensureSeedServices() {
+  const existing = await listCollection('services');
+  if (existing.length > 0) return existing;
+  const seed = readLocalSeedServices();
+  for (let i = 0; i < seed.length; i++) {
+    const s = seed[i];
+    const id = s.id || s.key || `svc_${i + 1}`;
+    await setDoc('services', id, Object.assign({ active: true, sortOrder: i + 1 }, s, { id }), true);
+  }
+  return listCollection('services');
+}
+
+async function getIdempotencyRecord(key) {
+  if (!key) return null;
+  const hash = crypto.createHash('sha256').update(String(key)).digest('hex');
+  return getDoc('idempotencyKeys', hash);
+}
+
+async function saveIdempotencyRecord(key, payload) {
+  if (!key) return null;
+  const hash = crypto.createHash('sha256').update(String(key)).digest('hex');
+  return setDoc('idempotencyKeys', hash, {
+    response: payload,
+    createdAt: new Date().toISOString()
+  });
+}
+
+module.exports = {
+  isFirestoreActive,
+  getStorageBucket,
+  newId,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  listCollection,
+  setSubDoc,
+  listSubCollection,
+  nextCounter,
+  getPublicSettings,
+  ensureSeedServices,
+  getIdempotencyRecord,
+  saveIdempotencyRecord,
+  LOCAL_STORE_DIR
+};

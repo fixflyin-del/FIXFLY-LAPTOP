@@ -92,6 +92,10 @@
       </div>
 
       <div class="flex items-center gap-3">
+        <span id="admin-header-user" class="hidden text-xs font-semibold text-slate-300"></span>
+        <button type="button" id="admin-header-signout" onclick="FixflyAdmin.logout()" class="hidden bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 text-xs font-bold py-2 px-3.5 rounded-xl transition">
+          Sign Out
+        </button>
         <a href="/" class="bg-white/10 hover:bg-white/20 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center gap-1.5">
           <span>← Back to Live Website</span>
         </a>
@@ -99,6 +103,17 @@
     </div>
   </header>
 
+  <!-- AUTHENTICATION GATE (Always enforced before Operational Tabs or Website CMS) -->
+  <section id="admin-auth-gate" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6"></section>
+
+  <!-- 13-TAB MASTER OPERATIONAL ADMIN CONSOLE (Hidden until verified) -->
+  <section id="fixfly-ops-admin" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-8 space-y-5">
+    <div id="ops-admin-tabs" class="flex flex-wrap items-center gap-2 pb-3 border-b border-slate-200"></div>
+    <div id="ops-admin-content" class="space-y-6"></div>
+  </section>
+
+  <!-- PRESERVED LEGACY WEBSITE CMS (Accessible exclusively via authenticated Website CMS tab) -->
+  <div id="legacy-cms-container" class="hidden">
   <!-- MAIN ADMIN CONTAINER -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
     
@@ -845,6 +860,7 @@
     </div>
 
   </main>
+  </div>
 
   <!-- CLOUDINARY & MIGRATED WORDPRESS BLOGS SCRIPTS -->
   <script src="/cloudinary-config.js" onerror="var s=document.createElement('script');s.src='cloudinary-config.js';document.head.appendChild(s);"></script>
@@ -1236,8 +1252,8 @@
       software: JSON.parse(JSON.stringify(DefaultAdminSoftware)),
       services: JSON.parse(JSON.stringify(DefaultAdminServices)),
       payu: {
-        merchantKey: 'gtKFFx',
-        merchantSalt: 'eCwWELxi',
+        merchantKey: '',
+        merchantSalt: '',
         environment: 'sandbox'
       },
       experts: [
@@ -2777,5 +2793,6 @@
     }
 
   </script>
+  <script src="/fixfly-admin.js"></script>
 </body>
 </html>

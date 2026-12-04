@@ -213,6 +213,17 @@ const mimeTypes = {
   '.xml': 'application/xml; charset=utf-8'
 };
 
+const PLATFORM_API_ROUTES = {
+  '/api/health': require('./api/health'),
+  '/api/public': require('./api/public'),
+  '/api/auth': require('./api/auth'),
+  '/api/bookings': require('./api/bookings'),
+  '/api/invoices': require('./api/invoices'),
+  '/api/warranty': require('./api/warranty'),
+  '/api/admin': require('./api/admin'),
+  '/api/files': require('./api/files')
+};
+
 const server = http.createServer((req, res) => {
   const rawUrlPath = (req.url || '/').split('?')[0];
   let urlPath = rawUrlPath;
@@ -220,10 +231,21 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(200, {
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Idempotency-Key'
     });
     res.end();
+    return;
+  }
+
+  const normalizedApiPath = urlPath.replace(/\/+$/, '');
+  if (PLATFORM_API_ROUTES[normalizedApiPath]) {
+    Promise.resolve(PLATFORM_API_ROUTES[normalizedApiPath](req, res)).catch(err => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: (err && err.message) || 'Internal Server Error' }));
+      }
+    });
     return;
   }
 
@@ -513,6 +535,10 @@ const server = http.createServer((req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Fixfly web server with SSR SEO metadata running on port ${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Fixfly web server with SSR SEO metadata running on port ${PORT}`);
+  });
+}
+
+module.exports = { server };

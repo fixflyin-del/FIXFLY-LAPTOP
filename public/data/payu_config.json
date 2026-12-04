@@ -1,6 +1,5 @@
 {
-  "merchantKey": "gtKFFx",
-  "merchantSalt": "eCwWELxi",
-  "environment": "sandbox",
-  "updatedAt": "2026-11-03T21:00:00.000Z"
+  "enabled": false,
+  "environment": "unconfigured",
+  "note": "Payment gateway credentials must be configured exclusively via server-side environment variables."
 }

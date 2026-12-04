@@ -1,0 +1,79 @@
+'use strict';
+
+function setCommonHeaders(res) {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+}
+
+function sendJson(res, statusCode, payload) {
+  setCommonHeaders(res);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+function sendError(res, statusCode, message, details = null) {
+  const body = { ok: false, error: message || 'Request failed' };
+  if (details) body.details = details;
+  return sendJson(res, statusCode, body);
+}
+
+function parseQuery(req) {
+  if (req && req.query && typeof req.query === 'object') return req.query;
+  const out = {};
+  try {
+    const u = new URL(req.url || '/', 'http://localhost');
+    for (const [k, v] of u.searchParams.entries()) {
+      out[k] = v;
+    }
+  } catch (e) {}
+  return out;
+}
+
+async function readJsonBody(req, maxBytes = 14 * 1024 * 1024) {
+  if (req && req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  if (req && typeof req.body === 'string') {
+    return req.body ? JSON.parse(req.body) : {};
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Request payload exceeds maximum allowed size.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (e) {
+        reject(new Error('Invalid JSON payload.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function getIdempotencyKey(req, body) {
+  const h = req && req.headers && (req.headers['x-idempotency-key'] || req.headers['idempotency-key']);
+  if (h && String(h).trim()) return String(h).trim();
+  if (body && body.idempotencyKey && String(body.idempotencyKey).trim()) return String(body.idempotencyKey).trim();
+  return null;
+}
+
+module.exports = {
+  setCommonHeaders,
+  sendJson,
+  sendError,
+  parseQuery,
+  readJsonBody,
+  getIdempotencyKey
+};
