@@ -823,5 +823,26 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
 
   const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
   assert.ok(appJs.includes("window.location.protocol === 'file:'"), 'fixfly-app.js must route file:// offline WebView calls to live API_BASE');
+
+  // Verify index.html & admin.html are actually wired to fixfly-app.js / fixfly-admin.js and synced everywhere
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(indexHtml.includes('<script src="/fixfly-app.js"></script>'), 'index.html must load /fixfly-app.js');
+  assert.ok(indexHtml.includes('id="view-my-bookings"') && indexHtml.includes('id="my-bookings-root"'), 'index.html must include My Bookings view');
+  assert.ok(indexHtml.includes('id="view-amc"') && indexHtml.includes('id="amc-enquiry-form"'), 'index.html must include AMC view');
+  assert.ok(indexHtml.includes('id="modal-booking-form"'), 'index.html booking modal must be wired to FixflyPlatform');
+  assert.ok(adminHtml.includes('<script src="/fixfly-admin.js"></script>'), 'admin.html must load /fixfly-admin.js');
+
+  for (const rel of ['public/index.html', '404.html', 'my-bookings/index.html', 'amc/index.html', 'app/src/main/assets/index.html']) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(html.includes('<script src="/fixfly-app.js"></script>'), `${rel} must be synced with /fixfly-app.js`);
+  }
+
+  // Verify vercel.json is valid for Vercel production deployment (no invalid @vercel/node runtime, explicit outputDirectory=".", no stale public/vercel.json)
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  assert.equal(vercelCfg.outputDirectory, '.', 'vercel.json must pin outputDirectory to "."');
+  assert.ok(!vercelCfg.functions['api/*.js'].runtime, 'vercel.json must NOT set invalid runtime on built-in api/*.js functions');
+  assert.ok(vercelCfg.functions['api/*.js'].includeFiles, 'vercel.json must bundle data/** and migrated_blogs.json for serverless functions');
+  assert.ok(!fs.existsSync(path.join(ROOT, 'public', 'vercel.json')), 'Stale public/vercel.json must not exist');
 });
 

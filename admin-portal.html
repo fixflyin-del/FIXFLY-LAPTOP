@@ -230,6 +230,8 @@
         </a>
         <a href="#experts" onclick="scrollToExperts(); return false;" class="hover:text-brandBlue transition py-1">Experts</a>
         <a href="#products" onclick="navigate('products'); return false;" class="hover:text-brandBlue transition py-1">Products</a>
+        <a href="#amc" onclick="navigate('amc'); return false;" class="hover:text-brandBlue transition py-1">AMC</a>
+        <a href="#my-bookings" onclick="navigate('my-bookings'); return false;" class="text-emerald-700 font-extrabold hover:text-emerald-800 transition py-1 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">My Bookings</a>
         <a href="#blog" onclick="navigate('blog'); return false;" class="hover:text-brandBlue transition py-1">Blog</a>
         <a href="#contact" onclick="navigate('contact'); return false;" class="hover:text-brandBlue transition py-1">Contact</a>
       </nav>
@@ -288,6 +290,17 @@
         <a href="#experts" onclick="scrollToExperts(); closeSidebar(); return false;" class="flex items-center gap-3 p-3 rounded-2xl hover:bg-blue-50 hover:text-brandBlue transition">
           <span class="text-base">👨‍🔧</span>
           <span>Meet Our Experts</span>
+        </a>
+        <a href="#my-bookings" onclick="navigate('my-bookings'); closeSidebar(); return false;" class="flex items-center justify-between p-3 rounded-2xl bg-emerald-50/80 text-emerald-800 transition border border-emerald-200/70">
+          <div class="flex items-center gap-3">
+            <span class="text-base">📋</span>
+            <span>My Bookings, Invoices &amp; Warranty</span>
+          </div>
+          <span class="text-[9px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full uppercase">Track</span>
+        </a>
+        <a href="#amc" onclick="navigate('amc'); closeSidebar(); return false;" class="flex items-center gap-3 p-3 rounded-2xl hover:bg-blue-50 hover:text-brandBlue transition">
+          <span class="text-base">🛡️</span>
+          <span>Annual Maintenance (AMC)</span>
         </a>
         <a href="#blog" onclick="navigate('blog'); closeSidebar(); return false;" class="flex items-center gap-3 p-3 rounded-2xl hover:bg-blue-50 hover:text-brandBlue transition">
           <span class="text-base">📚</span>
@@ -1739,6 +1752,76 @@
       </article>
     </div>
 
+    <!-- VIEW: MY BOOKINGS, STANDARD INVOICES & WARRANTY CLAIMS -->
+    <div id="view-my-bookings" class="spa-view hidden py-10 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">Verified Customer Portal</span>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-brandNavy mt-2 font-heading">My Bookings, Invoices &amp; Warranty</h1>
+          <p class="text-xs sm:text-sm text-slate-500 mt-1">Track doorstep service status, download standard service invoice PDFs, and raise active warranty claims.</p>
+        </div>
+        <button type="button" onclick="openCustomBookingModal('Doorstep Laptop & Computer Repair', '₹249')" class="bg-brandBlue hover:bg-[#0665af] text-white font-bold text-xs sm:text-sm py-2.5 px-5 rounded-xl shadow transition whitespace-nowrap">
+          + Book New Repair
+        </button>
+      </div>
+      <div id="my-bookings-root" class="min-h-[260px]">
+        <div class="p-8 text-center text-sm text-slate-500">Loading your bookings portal...</div>
+      </div>
+    </div>
+
+    <!-- VIEW: ANNUAL MAINTENANCE CONTRACTS (AMC) -->
+    <div id="view-amc" class="spa-view hidden py-10 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto space-y-8">
+      <div class="text-center space-y-3">
+        <span class="text-xs font-bold uppercase tracking-wider text-brandBlue bg-blue-50 px-3 py-1 rounded-full border border-blue-200">Office &amp; Home Maintenance</span>
+        <h1 class="text-2xl sm:text-4xl font-extrabold text-brandNavy font-heading">Annual Maintenance Contracts (AMC)</h1>
+        <p id="amc-dynamic-intro" class="text-sm text-slate-600 max-w-2xl mx-auto">Fixfly Innovations Pvt. Ltd. offers customized Annual Maintenance Contracts (AMC) for offices, startups, schools, and home users covering Laptops, Desktop PCs, All-in-One PCs, and Gaming PCs.</p>
+      </div>
+      <form id="amc-enquiry-form" onsubmit="window.FixflyPlatform && window.FixflyPlatform.submitAmcEnquiry(event)" class="bg-white rounded-3xl p-6 sm:p-8 shadow-lg border border-slate-200 space-y-4">
+        <div id="amc-form-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
+        <div id="amc-form-success" class="hidden"></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
+            <input type="text" id="amc-name" required class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Company / Organization</label>
+            <input type="text" id="amc-company" placeholder="Optional for home users" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Phone / WhatsApp *</label>
+            <input type="tel" id="amc-phone" required class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+            <input type="email" id="amc-email" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">City *</label>
+            <input type="text" id="amc-city" placeholder="Mumbai, Thane, Navi Mumbai, Pune..." required class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Total Devices *</label>
+            <input type="number" id="amc-count" min="1" value="5" required class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-2">Device Types</label>
+          <div class="flex flex-wrap gap-3 text-xs font-semibold text-slate-700">
+            <label class="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200"><input type="checkbox" name="amc-device-type" value="Laptop" checked> Laptop</label>
+            <label class="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200"><input type="checkbox" name="amc-device-type" value="Desktop PC"> Desktop PC</label>
+            <label class="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200"><input type="checkbox" name="amc-device-type" value="All-in-One PC"> All-in-One PC</label>
+            <label class="flex items-center gap-1.5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200"><input type="checkbox" name="amc-device-type" value="Gaming PC"> Gaming PC</label>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Maintenance Requirements</label>
+          <textarea id="amc-notes" rows="3" placeholder="Mention preventive visits, software support, or SLA preferences..." class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5"></textarea>
+        </div>
+        <button type="submit" id="amc-submit-btn" class="w-full bg-brandBlue hover:bg-[#0665af] text-white font-extrabold text-sm py-3.5 rounded-xl shadow-lg transition">Submit AMC Enquiry</button>
+      </form>
+    </div>
+
     <!-- SEPARATE DEDICATED ADMIN PANEL (ACCESSED VIA #admin-portal ONLY, REMOVED FROM PUBLIC NAV) -->
     <div id="view-admin-portal" class="spa-view hidden py-12 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8">
       
@@ -2030,40 +2113,74 @@
         <p class="text-xs text-slate-500 mt-1">Direct engineer dispatch • Call: 9931354354.</p>
       </div>
 
-      <form onsubmit="handleCustomBookingSubmit(event)" class="space-y-3.5">
+      <div id="modal-booking-error" class="hidden mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
+      <div id="modal-booking-result" class="hidden"></div>
+
+      <form id="modal-booking-form" onsubmit="if(window.FixflyPlatform){window.FixflyPlatform.submitBookingForm(event);}else{handleCustomBookingSubmit(event);}" class="space-y-3">
+        <input type="hidden" id="modal-service-id">
         <input type="hidden" id="modal-service-name">
         <input type="hidden" id="modal-service-price">
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Your Name</label>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Your Name *</label>
             <input type="text" id="modal-cust-name" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Mobile</label>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Mobile *</label>
             <input type="tel" id="modal-cust-phone" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Device Model</label>
-            <input type="text" id="modal-device-model" placeholder="e.g. Dell XPS, MacBook Air M2" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
+            <input type="email" id="modal-cust-email" placeholder="For invoice PDF &amp; updates" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none">
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">City & Area</label>
-            <input type="text" id="modal-cust-area" placeholder="e.g. Mumbai, Pune, Bangalore" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Device Category *</label>
+            <select id="modal-device-category" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none">
+              <option value="Laptop">Laptop</option>
+              <option value="Desktop PC">Desktop PC</option>
+              <option value="All-in-One PC">All-in-One PC</option>
+              <option value="Gaming PC">Gaming PC</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Preferred Date *</label>
+            <input type="date" id="modal-preferred-date" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Preferred Time Slot *</label>
+            <select id="modal-preferred-slot" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none">
+              <option value="9:00 AM - 12:00 PM">9:00 AM - 12:00 PM</option>
+              <option value="12:00 PM - 3:00 PM" selected>12:00 PM - 3:00 PM</option>
+              <option value="3:00 PM - 6:00 PM">3:00 PM - 6:00 PM</option>
+              <option value="6:00 PM - 9:00 PM">6:00 PM - 9:00 PM</option>
+            </select>
           </div>
         </div>
 
         <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Describe Fault</label>
-          <textarea id="modal-fault-desc" rows="2" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required></textarea>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Full Doorstep Address (City &amp; Area) *</label>
+          <input type="text" id="modal-cust-area" placeholder="Flat/Office, Area, Landmark, City" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required>
         </div>
 
-        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-lg transition flex items-center justify-center gap-2 mt-2">
-          <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.711 2.598 2.669-.699c.969.54 1.772.82 2.791.82 3.18 0 5.767-2.587 5.767-5.766.001-3.181-2.585-5.766-5.767-5.766zm9.969 5.766c0 5.523-4.477 10-10 10-1.748 0-3.387-.45-4.821-1.238l-7.179 1.88 1.909-6.974c-.9-1.49-1.409-3.238-1.409-5.168 0-5.523 4.477-10 10-10 5.522 0 10 4.477 10 10z"/></svg>
-          <span>Send Booking to WhatsApp</span>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Device Brand/Model &amp; Issue *</label>
+          <textarea id="modal-fault-desc" rows="2" placeholder="e.g. Dell XPS 15 — screen flickering / battery draining fast" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none" required></textarea>
+        </div>
+
+        <label class="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
+          <input type="checkbox" id="modal-wa-optin" checked class="rounded border-slate-300">
+          <span>Send booking confirmation, tracking link &amp; invoice updates on WhatsApp</span>
+        </label>
+
+        <button type="submit" id="modal-booking-submit-btn" class="w-full bg-brandBlue hover:bg-[#0665af] text-white font-bold text-xs sm:text-sm py-3 px-4 rounded-xl shadow-lg transition flex items-center justify-center gap-2 mt-2">
+          <span>Confirm Doorstep Booking</span>
         </button>
       </form>
     </div>
@@ -3186,7 +3303,7 @@
     }
 
     function resolveCurrentRoute() {
-      const validViews = ['home', 'services', 'support', 'software', 'software-product', 'products', 'laptop-repair', 'macbook-repair', 'desktop-repair', 'deep-cleaning', 'buy-products', 'blog', 'about', 'contact', 'admin-portal', 'warranty', 'terms', 'privacy'];
+      const validViews = ['home', 'services', 'support', 'software', 'software-product', 'products', 'laptop-repair', 'macbook-repair', 'desktop-repair', 'all-in-one-pc-repair', 'gaming-pc-repair', 'deep-cleaning', 'my-bookings', 'amc', 'buy-products', 'blog', 'about', 'contact', 'admin-portal', 'warranty', 'terms', 'privacy'];
 
       // 1. Check path (for static server rewrites like /software/sw-win11-pro or /laptop-repair-service-in-kharghar/)
       const pathRaw = window.location.pathname.replace(/^\/+|\/+$/g, '');
@@ -3326,6 +3443,17 @@
         description: "Understand how Fixfly Innovations Pvt. Ltd. collects, uses, and protects booking contact information and device privacy during service.",
         path: "/privacy"
       },
+      "my-bookings": {
+        title: "My Bookings, Standard Invoices & Warranty Claims | Fixfly Innovations",
+        description: "Track your Fixfly doorstep repair bookings, download standard service invoice PDFs, and submit warranty claims.",
+        path: "/my-bookings",
+        robots: "noindex, nofollow"
+      },
+      amc: {
+        title: "Annual Maintenance Contracts (AMC) for Laptops & Desktops | Fixfly Innovations",
+        description: "Customized AMC maintenance plans for offices, startups, schools, and home users covering Laptops, Desktop PCs, All-in-One PCs, and Gaming PCs.",
+        path: "/amc"
+      },
       "admin-portal": {
         title: "Admin Portal | Fixfly Innovations Pvt. Ltd.",
         description: "Internal management portal for Fixfly Innovations Pvt. Ltd.",
@@ -3445,6 +3573,8 @@
         'laptop-repair': 'laptop',
         'macbook-repair': 'macbook',
         'desktop-repair': 'desktop',
+        'all-in-one-pc-repair': 'desktop',
+        'gaming-pc-repair': 'desktop',
         'deep-cleaning': 'cleaning'
       };
       const domViewName = serviceCategoryAlias[viewName] ? 'services' : (viewName === 'buy-products' ? 'products' : viewName);
@@ -3470,6 +3600,10 @@
         loadSavedCustomerProfile();
       } else if (domViewName === 'software') {
         loadSoftwareCatalog();
+      } else if (domViewName === 'my-bookings' && window.FixflyPlatform) {
+        window.FixflyPlatform.loadMyBookingsView();
+      } else if (domViewName === 'amc' && window.FixflyPlatform) {
+        window.FixflyPlatform.loadAmcView();
       }
     }
 
@@ -4884,7 +5018,11 @@
       alert('Thank you! Your service review has been added successfully.');
     }
 
-    function openCustomBookingModal(serviceName, servicePrice) {
+    function openCustomBookingModal(serviceName, servicePrice, serviceId, deviceCategory) {
+      if (window.FixflyPlatform && typeof window.FixflyPlatform.openBookingModal === 'function') {
+        window.FixflyPlatform.openBookingModal(serviceName, servicePrice, serviceId, deviceCategory);
+        return;
+      }
       document.getElementById('modal-service-name').value = serviceName;
       document.getElementById('modal-service-price').value = servicePrice;
       document.getElementById('modal-service-title').innerText = serviceName;
@@ -5743,5 +5881,6 @@
 
     
   </script>
+  <script src="/fixfly-app.js"></script>
 </body>
 </html>
