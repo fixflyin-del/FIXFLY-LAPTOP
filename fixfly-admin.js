@@ -45,6 +45,7 @@
     amcEnquiries: [],
     warrantyClaims: [],
     notificationLogs: [],
+    whatsappMessages: [],
     overview: null,
     reports: null,
     settings: null,
@@ -408,6 +409,7 @@
         STATE.reports = rRes;
         STATE.warrantyClaims = wRes.claims || [];
         STATE.notificationLogs = nRes.logs || [];
+        STATE.whatsappMessages = nRes.whatsappMessages || [];
         renderReportsAndWarrantyTab();
       } else if (tabId === 'settings') {
         const res = await apiFetch('/api/admin?view=settings');
@@ -1066,12 +1068,34 @@
                       <td class="py-2 pr-3 uppercase font-bold">${esc(l.channel)}</td>
                       <td class="py-2 pr-3 font-mono">${esc(l.templateKey)}</td>
                       <td class="py-2 pr-3">${esc(l.recipient)}</td>
-                      <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(l.status)}">${esc(l.status)} (${l.attempts || 1})</span></td>
+                      <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(l.status)}">${esc(l.status)} (${l.attempts || 1})</span>${l.deliveryStatus ? ` <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">${esc(l.deliveryStatus)}</span>` : ''}</td>
                       <td class="py-2 pr-3 text-slate-500 max-w-xs truncate" title="${esc(l.error || l.providerMessageId || '')}">${esc(l.error || l.providerMessageId || l.provider)}</td>
                       <td class="py-2 whitespace-nowrap space-x-1">
                         ${l.status !== 'sent' ? `<button type="button" onclick="FixflyAdmin.retryNotification('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-brandBlue text-white font-bold">Retry</button>` : ''}
                         ${l.fallbackUrl ? `<a href="${esc(l.fallbackUrl)}" target="_blank" rel="noopener" class="inline-block px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold">wa.me</a>` : ''}
                       </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>`}
+        </div>
+
+        <!-- Inbound WhatsApp Webhook Messages -->
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 overflow-x-auto">
+          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Incoming WhatsApp Messages (${STATE.whatsappMessages.length})</h2>
+          ${STATE.whatsappMessages.length === 0
+            ? '<div class="text-xs text-slate-500 py-2">No incoming WhatsApp messages received via /api/whatsapp-webhook yet.</div>'
+            : `<table class="w-full text-left text-xs border-collapse">
+                <thead><tr class="border-b border-slate-200 text-slate-500">
+                  <th class="py-2 pr-3">Received</th><th class="py-2 pr-3">From</th><th class="py-2 pr-3">Sender</th><th class="py-2 pr-3">Type</th><th class="py-2">Message</th>
+                </tr></thead>
+                <tbody>
+                  ${STATE.whatsappMessages.map(m => `
+                    <tr class="border-b border-slate-100">
+                      <td class="py-2 pr-3 whitespace-nowrap">${esc(formatDate(m.receivedAt || m.createdAt))}</td>
+                      <td class="py-2 pr-3 font-mono">${esc(m.fromDisplay || m.fromE164)}</td>
+                      <td class="py-2 pr-3">${esc(m.senderName || '—')}</td>
+                      <td class="py-2 pr-3 uppercase font-bold">${esc(m.type || 'text')}</td>
+                      <td class="py-2 text-slate-700">${esc(m.body)}</td>
                     </tr>`).join('')}
                 </tbody>
               </table>`}
@@ -1135,6 +1159,8 @@
             'Firebase Storage': r.firebaseStorage,
             'Email Sender (info@fixfly.in)': r.email,
             'WhatsApp Cloud API': r.whatsapp,
+            'WhatsApp Webhook': r.whatsappWebhook,
+            'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
             'Cloudinary Signed Uploads': r.cloudinary,
             'Session Signing Secret': r.sessionSecurity
           }).map(([label, obj]) => `

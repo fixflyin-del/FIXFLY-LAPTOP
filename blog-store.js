@@ -382,20 +382,30 @@
     }
   }
 
+  function getBlogAdminHeaders() {
+    const h = { 'Content-Type': 'application/json' };
+    try {
+      const tok = sessionStorage.getItem('fixfly_admin_token');
+      if (tok) h['Authorization'] = 'Bearer ' + tok;
+    } catch (e) {}
+    return h;
+  }
+
   async function pushToServerApi(payload) {
     try {
       const res = await fetchWithTimeout(
         '/api/blogs',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getBlogAdminHeaders(),
           body: JSON.stringify(payload)
         },
         10000
       );
       if (!res || !res.ok) return false;
       const json = await res.json().catch(() => null);
-      return Boolean(json && json.persistedToDisk === true);
+      return Boolean(json && (json.persistedToCloud === true || json.persistedToDisk === true));
     } catch (e) {
       return false;
     }
@@ -676,12 +686,13 @@
       try {
         const res = await fetchWithTimeout('/api/blogs/delete', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getBlogAdminHeaders(),
           body: JSON.stringify({ slug: targetSlug, customBlogs, deletedSlugs })
         }, 10000);
         if (!res || !res.ok) return false;
         const json = await res.json().catch(() => null);
-        return Boolean(json && json.persistedToDisk === true);
+        return Boolean(json && (json.persistedToCloud === true || json.persistedToDisk === true));
       } catch (e) {
         return false;
       }

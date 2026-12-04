@@ -140,6 +140,57 @@ module.exports = async function handler(req, res) {
         }
       }
 
+      if (action === 'firebase_login') {
+        try {
+          const decoded = await auth.verifyFirebaseIdToken(body.idToken);
+          const email = normalizeEmail(decoded.email);
+          const phone = normalizePhone(decoded.phone_number);
+
+          // Check if Firebase user has admin custom claim or exists in adminUsers
+          const isClaimAdmin = Boolean(decoded.admin === true || decoded.role === 'super_admin' || decoded.role === 'admin');
+          const matchedAdmins = email
+            ? await db.listCollection('adminUsers', a => a.active !== false && String(a.email || '').toLowerCase() === email)
+            : [];
+          if (isClaimAdmin || matchedAdmins.length > 0) {
+            const adm = matchedAdmins[0] || {
+              id: decoded.uid,
+              email: email || `${decoded.uid}@fixfly.in`,
+              name: decoded.name || 'Fixfly Admin',
+              role: decoded.role || 'super_admin'
+            };
+            const token = auth.signSessionToken({
+              scope: 'admin',
+              adminId: adm.id,
+              email: adm.email,
+              name: adm.name,
+              role: adm.role || 'super_admin'
+            });
+            auth.setSessionCookie(res, auth.ADMIN_COOKIE_NAME, token, req);
+            return sendJson(res, 200, { ok: true, scope: 'admin', admin: adm, token });
+          }
+
+          // Otherwise link/sign-in matching customer
+          const matchedCustomers = await db.listCollection('customers', c => {
+            if (c.firebaseUid && c.firebaseUid === decoded.uid) return true;
+            if (phone.e164 && c.phoneE164 === phone.e164) return true;
+            if (email && c.email && String(c.email).toLowerCase() === email) return true;
+            return false;
+          });
+          let customer = matchedCustomers[0] || null;
+          if (customer && customer.firebaseUid !== decoded.uid) {
+            customer = await db.setDoc('customers', customer.id, { firebaseUid: decoded.uid, updatedAt: new Date().toISOString() }, true);
+          }
+          if (!customer) {
+            return sendError(res, 404, 'No Fixfly account matches this Firebase user yet. Create a booking first.');
+          }
+          const token = auth.signSessionToken({ scope: 'customer', customerId: customer.id });
+          auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, token, req);
+          return sendJson(res, 200, { ok: true, scope: 'customer', customer, token });
+        } catch (err) {
+          return sendError(res, 401, err.message || 'Firebase authentication failed.');
+        }
+      }
+
       if (action === 'logout') {
         const scope = String(body.scope || 'all').toLowerCase();
         if (scope === 'admin' || scope === 'all') {

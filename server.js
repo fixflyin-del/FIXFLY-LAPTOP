@@ -221,7 +221,10 @@ const PLATFORM_API_ROUTES = {
   '/api/invoices': require('./api/invoices'),
   '/api/warranty': require('./api/warranty'),
   '/api/admin': require('./api/admin'),
-  '/api/files': require('./api/files')
+  '/api/files': require('./api/files'),
+  '/api/whatsapp-webhook': require('./api/whatsapp-webhook'),
+  '/api/blogs': require('./api/blogs'),
+  '/api/blogs/delete': require('./api/blogs')
 };
 
 const server = http.createServer((req, res) => {

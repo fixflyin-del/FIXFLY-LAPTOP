@@ -81,6 +81,16 @@ function getStorageBucket() {
   return storageBucketInstance;
 }
 
+function getAuthAdmin() {
+  initFirebaseAdmin();
+  if (!adminSdk || !adminSdk.apps || !adminSdk.apps.length) return null;
+  try {
+    return adminSdk.auth();
+  } catch (e) {
+    return null;
+  }
+}
+
 function newId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
@@ -249,6 +259,7 @@ async function saveIdempotencyRecord(key, payload) {
 module.exports = {
   isFirestoreActive,
   getStorageBucket,
+  getAuthAdmin,
   newId,
   getDoc,
   setDoc,

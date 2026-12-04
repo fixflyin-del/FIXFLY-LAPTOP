@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const RUNTIME_DIR = path.join(ROOT, '.fixfly-runtime');
@@ -607,3 +608,220 @@ test('11. Static security, ZERO-GST, SEO, Analytics & 51 Blogs preservation chec
     assert.ok(!/BEGIN PRIVATE KEY|eCwWELxi|RESEND_API_KEY\s*[:=]\s*['"]re_/i.test(content), `Potential secret found in ${name}`);
   }
 });
+
+test('12. Signed short-lived invoice PDF download works for Android without cookies and rejects tampering', async () => {
+  const bRes = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(bookingA1Id)}`, { token: customerAToken });
+  assert.equal(bRes.status, 200);
+  const signedPdfUrl = bRes.data.booking.invoice && bRes.data.booking.invoice.pdfUrl;
+  assert.ok(signedPdfUrl && signedPdfUrl.includes('dl='), 'Hydrated invoice.pdfUrl must include short-lived signed dl token');
+
+  // External downloader (Android DownloadManager / PDF viewer) without cookies or Authorization header
+  const pdfResp = await fetch(baseUrl + signedPdfUrl);
+  assert.equal(pdfResp.status, 200);
+  assert.ok((pdfResp.headers.get('content-type') || '').includes('application/pdf'));
+  const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
+  assert.ok(pdfBuf.subarray(0, 5).toString('utf8') === '%PDF-', 'Signed download must return valid PDF bytes');
+
+  // Tampered dl token must be rejected
+  const tamperedUrl = signedPdfUrl.replace(/dl=[^&]+/, 'dl=invalid.tampered.token');
+  const badResp = await fetch(baseUrl + tamperedUrl);
+  assert.equal(badResp.status, 401);
+
+  // Scoped dl token for a different invoice ID must be rejected
+  const wrongScopeUrl = signedPdfUrl.replace(encodeURIComponent(invoiceA1Id), 'inv_wrong_target_123');
+  const wrongScopeResp = await fetch(baseUrl + wrongScopeUrl);
+  assert.ok(wrongScopeResp.status === 401 || wrongScopeResp.status === 403);
+});
+
+test('13. Official WhatsApp Cloud API Webhook (GET verify, HMAC-SHA256 POST, delivery status, inbound message) & Admin Booking Alerts', async () => {
+  const prevVerify = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+  const prevSecret = process.env.WHATSAPP_APP_SECRET;
+  const prevAdminRecip = process.env.WHATSAPP_ADMIN_RECIPIENTS;
+  process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = 'test_fixfly_verify_token';
+  process.env.WHATSAPP_APP_SECRET = 'test_fixfly_meta_app_secret';
+  process.env.WHATSAPP_ADMIN_RECIPIENTS = '+919931354354';
+
+  try {
+    // GET webhook verification succeeds on exact token
+    const okVerify = await fetch(`${baseUrl}/api/whatsapp-webhook?hub.mode=subscribe&hub.verify_token=test_fixfly_verify_token&hub.challenge=challenge_xyz_999`);
+    assert.equal(okVerify.status, 200);
+    assert.equal(await okVerify.text(), 'challenge_xyz_999');
+
+    // GET webhook verification rejects wrong token
+    const badVerify = await fetch(`${baseUrl}/api/whatsapp-webhook?hub.mode=subscribe&hub.verify_token=wrong_token&hub.challenge=challenge_xyz_999`);
+    assert.equal(badVerify.status, 403);
+
+    // Seed a notificationLog with providerMessageId to test delivery status update
+    await db.setDoc('notificationLogs', 'nlog_wa_webhook_test', {
+      id: 'nlog_wa_webhook_test',
+      channel: 'whatsapp',
+      eventType: 'booking_confirmed',
+      recipient: '+919876543210',
+      customerId: customerAId,
+      bookingId: bookingA1Id,
+      status: 'sent',
+      deliveryStatus: 'sent',
+      provider: 'whatsapp_cloud_api',
+      providerMessageId: 'wamid.test_fixfly_12345',
+      attempts: 1,
+      createdAt: new Date().toISOString()
+    });
+
+    const webhookPayload = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{
+        id: 'WABA_TEST',
+        changes: [{
+          field: 'messages',
+          value: {
+            messaging_product: 'whatsapp',
+            statuses: [{
+              id: 'wamid.test_fixfly_12345',
+              status: 'delivered',
+              timestamp: String(Math.floor(Date.now() / 1000)),
+              recipient_id: '919876543210'
+            }],
+            contacts: [{ wa_id: '919876543210', profile: { name: 'Rohan Mehta' } }],
+            messages: [{
+              id: 'wamid.inbound_fixfly_987',
+              from: '919876543210',
+              timestamp: String(Math.floor(Date.now() / 1000)),
+              type: 'text',
+              text: { body: 'Please arrive around 4 PM today.' }
+            }]
+          }
+        }]
+      }]
+    });
+
+    // POST without valid HMAC signature is rejected (401)
+    const unsignedResp = await fetch(`${baseUrl}/api/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=0000000000000000000000000000000000000000000000000000000000000000' },
+      body: webhookPayload
+    });
+    assert.equal(unsignedResp.status, 401);
+
+    // POST with valid HMAC-SHA256 signature updates delivery status & records inbound customer message
+    const sig = 'sha256=' + crypto.createHmac('sha256', process.env.WHATSAPP_APP_SECRET).update(Buffer.from(webhookPayload, 'utf8')).digest('hex');
+    const signedResp = await fetch(`${baseUrl}/api/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig },
+      body: webhookPayload
+    });
+    assert.equal(signedResp.status, 200);
+    const signedJson = await signedResp.json();
+    assert.equal(signedJson.ok, true);
+    assert.equal(signedJson.statusesProcessed, 1);
+    assert.equal(signedJson.messagesStored, 1);
+
+    const updatedLog = await db.getDoc('notificationLogs', 'nlog_wa_webhook_test');
+    assert.equal(updatedLog.deliveryStatus, 'delivered');
+
+    // Verify creating a booking triggers admin WhatsApp alert log to WHATSAPP_ADMIN_RECIPIENTS
+    const alertBooking = await reqJson('/api/bookings', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        source: 'customer_web',
+        customerName: 'Sneha Kulkarni',
+        customerPhone: '9820778899',
+        customerEmail: 'sneha@example.com',
+        serviceAddress: 'Dadar West, Mumbai',
+        deviceCategory: 'Laptop',
+        serviceTitle: 'Battery Replacement',
+        issueSummary: 'Apple MacBook Air M2 battery drains rapidly',
+        preferredDate: '2026-12-26',
+        preferredTime: '11:00 AM - 01:00 PM',
+        whatsappOptIn: true
+      }
+    });
+    assert.equal(alertBooking.status, 201);
+
+    // Admin Notifications view exposes updated delivery logs, inbound WA messages, and admin WA alert log
+    const notifView = await reqJson('/api/admin?view=notifications', { token: adminToken });
+    assert.equal(notifView.status, 200);
+    assert.ok(Array.isArray(notifView.data.whatsappMessages));
+    const inbound = notifView.data.whatsappMessages.find(m => m.waMessageId === 'wamid.inbound_fixfly_987');
+    assert.ok(inbound, 'Inbound WhatsApp message must be stored and returned to Admin Console');
+    assert.equal(inbound.customerId, customerAId);
+    assert.equal(inbound.body, 'Please arrive around 4 PM today.');
+
+    const adminWaAlert = notifView.data.logs.find(l => l.channel === 'whatsapp' && l.templateKey === 'admin_new_booking' && l.recipient === '+919931354354');
+    assert.ok(adminWaAlert, 'Admin WhatsApp booking alert must be dispatched & logged');
+  } finally {
+    if (prevVerify === undefined) delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN; else process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = prevVerify;
+    if (prevSecret === undefined) delete process.env.WHATSAPP_APP_SECRET; else process.env.WHATSAPP_APP_SECRET = prevSecret;
+    if (prevAdminRecip === undefined) delete process.env.WHATSAPP_ADMIN_RECIPIENTS; else process.env.WHATSAPP_ADMIN_RECIPIENTS = prevAdminRecip;
+  }
+});
+
+test('14. Vercel & Firestore-compatible Blog CMS API enforces admin auth and CRUD persistence', async () => {
+  const list1 = await reqJson('/api/blogs');
+  assert.equal(list1.status, 200);
+  assert.equal(list1.data.ok, true);
+  assert.equal(list1.data.persistedToCloud, true);
+  assert.ok(Array.isArray(list1.data.articles) && list1.data.articles.length >= 51);
+
+  // Unauthenticated writes & deletes must fail with 401
+  const unauthPost = await reqJson('/api/blogs', {
+    method: 'POST',
+    body: { slug: 'unauth-blog', title: 'Should Fail', content: 'Blocked' }
+  });
+  assert.equal(unauthPost.status, 401);
+
+  const unauthDel = await reqJson('/api/blogs/delete', {
+    method: 'POST',
+    body: { slug: 'unauth-blog' }
+  });
+  assert.equal(unauthDel.status, 401);
+
+  // Authenticated admin create
+  const createRes = await reqJson('/api/blogs', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      slug: 'test-vercel-firestore-blog',
+      title: 'How to Keep Your Laptop Cool in Mumbai Summers',
+      category: 'Hardware Care',
+      excerpt: 'Thermal paste and dust cleaning tips from Fixfly engineers.',
+      content: '<p>Regular thermal maintenance extends laptop lifespan significantly.</p>',
+      date: 'Dec 04, 2026'
+    }
+  });
+  assert.equal(createRes.status, 200);
+  assert.equal(createRes.data.ok, true);
+  assert.equal(createRes.data.persistedToCloud, true);
+
+  const list2 = await reqJson('/api/blogs');
+  assert.ok(list2.data.articles.some(a => a.slug === 'test-vercel-firestore-blog'));
+
+  // Authenticated admin delete
+  const delRes = await reqJson('/api/blogs/delete', {
+    method: 'POST',
+    token: adminToken,
+    body: { slug: 'test-vercel-firestore-blog' }
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.ok, true);
+
+  const list3 = await reqJson('/api/blogs');
+  assert.ok(!list3.data.articles.some(a => a.slug === 'test-vercel-firestore-blog'));
+});
+
+test('15. Zero mock/sample customer data and Android multi-image + authenticated download parity checks', async () => {
+  const ordersRaw = fs.readFileSync(path.join(ROOT, 'data', 'orders.json'), 'utf8');
+  const customersRaw = fs.readFileSync(path.join(ROOT, 'data', 'customers.json'), 'utf8');
+  assert.deepEqual(JSON.parse(ordersRaw), []);
+  assert.deepEqual(JSON.parse(customersRaw), []);
+  assert.ok(!/Sample Booking|Aakash Sharma/i.test(ordersRaw + customersRaw));
+
+  const mainActivity = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
+  assert.ok(mainActivity.includes('PickMultipleVisualMedia(2)'), 'Android must support up to 2 images via Photo Picker');
+  assert.ok(mainActivity.includes('DownloadManager.Request'), 'Android must support DownloadManager invoice PDF downloads');
+  assert.ok(mainActivity.includes('CookieManager.getInstance()'), 'Android must attach session cookies on downloads');
+
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.ok(appJs.includes("window.location.protocol === 'file:'"), 'fixfly-app.js must route file:// offline WebView calls to live API_BASE');
+});
+

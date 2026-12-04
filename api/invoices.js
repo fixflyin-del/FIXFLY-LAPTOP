@@ -8,24 +8,47 @@ const { notifyBookingEvent } = require('./_lib/notifications');
 const { PAYMENT_METHODS, PAYMENT_RECORD_STATUSES, roundMoney } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
 
+function buildSignedPdfUrl(invoice, actor) {
+  const dl = auth.signDownloadToken({
+    invoiceId: invoice.id,
+    customerId: invoice.customerId,
+    actor: actor || 'customer'
+  });
+  return `/api/invoices?invoiceId=${encodeURIComponent(invoice.id)}&format=pdf&dl=${encodeURIComponent(dl)}`;
+}
+
 module.exports = async function handler(req, res) {
   try {
     const adminSession = auth.getAdminSession(req);
     const customerSession = auth.getCustomerSession(req);
 
     if (req.method === 'GET') {
-      if (!adminSession && !customerSession) {
+      const q = parseQuery(req);
+      const dlToken = q.dl ? auth.verifyDownloadToken(q.dl) : null;
+
+      if (!adminSession && !customerSession && !dlToken) {
         return sendError(res, 401, 'Authentication required.');
       }
 
-      const q = parseQuery(req);
       if (q.invoiceId) {
+        if (!adminSession && !customerSession) {
+          if (q.format !== 'pdf' || !dlToken || dlToken.invoiceId !== q.invoiceId) {
+            return sendError(res, 403, 'Download token is not valid for this invoice.');
+          }
+        }
         const invoice = await db.getDoc('invoices', q.invoiceId);
         if (!invoice) return sendError(res, 404, 'Invoice not found.');
 
         const isAdmin = Boolean(adminSession);
         const isOwner = Boolean(customerSession && invoice.customerId === customerSession.customerId);
-        if (!isAdmin && !isOwner) {
+        const isValidSignedDownload = Boolean(
+          q.format === 'pdf' &&
+          dlToken &&
+          dlToken.invoiceId === invoice.id &&
+          (dlToken.actor === 'admin' || dlToken.customerId === invoice.customerId)
+        );
+
+        if (!isAdmin && !isOwner && !isValidSignedDownload) {
           return sendError(res, 403, 'Access denied to this invoice.');
         }
 
@@ -62,9 +85,13 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, {
           ok: true,
           invoice: Object.assign({}, invoice, {
-            pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoice.id)}&format=pdf`
+            pdfUrl: buildSignedPdfUrl(invoice, isAdmin ? 'admin' : 'customer')
           })
         });
+      }
+
+      if (!adminSession && !customerSession) {
+        return sendError(res, 401, 'Authentication required.');
       }
 
       let invoices = await db.listCollection('invoices');
@@ -73,7 +100,7 @@ module.exports = async function handler(req, res) {
       }
       invoices.sort((a, b) => String(b.issuedAt || '').localeCompare(String(a.issuedAt || '')));
       invoices = invoices.map(inv => Object.assign({}, inv, {
-        pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(inv.id)}&format=pdf`
+        pdfUrl: buildSignedPdfUrl(inv, adminSession ? 'admin' : 'customer')
       }));
       return sendJson(res, 200, { ok: true, invoices });
     }

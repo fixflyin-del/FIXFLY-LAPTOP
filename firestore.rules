@@ -86,7 +86,18 @@ service cloud.firestore {
     match /engineers/{engineerId} { allow read: if isAdmin(); allow write: if false; }
     match /amcEnquiries/{enquiryId} { allow read: if isAdmin(); allow write: if false; }
     match /notificationLogs/{logId} { allow read: if isAdmin(); allow write: if false; }
+    match /whatsappMessages/{msgId} { allow read: if isAdmin(); allow write: if false; }
     match /adminUsers/{adminId} { allow read: if isAdmin(); allow write: if false; }
+
+    match /cmsBlogs/{slug} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /cmsDeletedBlogs/{slug} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
 
     match /accessTokens/{tokenId} { allow read, write: if false; }
     match /idempotencyKeys/{keyId} { allow read, write: if false; }

@@ -156,6 +156,18 @@ function formatDisplayDate(isoOrYmd) {
   }) + ' IST';
 }
 
+const WHATSAPP_TEMPLATE_SPECS = [
+  { key: 'booking_confirmed', envVar: 'WHATSAPP_TPL_BOOKING_CONFIRMED', defaultName: 'fixfly_booking_confirmed', category: 'UTILITY', params: ['customerName', 'bookingCode', 'deviceCategory', 'slot'] },
+  { key: 'booking_rescheduled', envVar: 'WHATSAPP_TPL_BOOKING_RESCHEDULED', defaultName: 'fixfly_booking_rescheduled', category: 'UTILITY', params: ['customerName', 'bookingCode', 'newSlot', 'reason'] },
+  { key: 'booking_cancelled', envVar: 'WHATSAPP_TPL_BOOKING_CANCELLED', defaultName: 'fixfly_booking_cancelled', category: 'UTILITY', params: ['customerName', 'bookingCode', 'cancellationReason'] },
+  { key: 'booking_completed', envVar: 'WHATSAPP_TPL_BOOKING_COMPLETED', defaultName: 'fixfly_booking_completed', category: 'UTILITY', params: ['customerName', 'bookingCode', 'invoiceNumber', 'grandTotalInr'] },
+  { key: 'warranty_claim_received', envVar: 'WHATSAPP_TPL_WARRANTY_CLAIM', defaultName: 'fixfly_warranty_claim_received', category: 'UTILITY', params: ['customerName', 'claimCode', 'coveredItemName'] },
+  { key: 'warranty_claim_status', envVar: 'WHATSAPP_TPL_WARRANTY_STATUS', defaultName: 'fixfly_warranty_claim_status', category: 'UTILITY', params: ['customerName', 'claimCode', 'claimStatus'] },
+  { key: 'payment_update', envVar: 'WHATSAPP_TPL_PAYMENT_UPDATE', defaultName: 'fixfly_payment_update', category: 'UTILITY', params: ['customerName', 'invoiceNumber', 'amountPaidInr', 'balanceDueInr'] },
+  { key: 'access_link', envVar: 'WHATSAPP_TPL_ACCESS_LINK', defaultName: 'fixfly_booking_access_link', category: 'AUTHENTICATION', params: ['customerName', 'singleUseAccessUrl'] },
+  { key: 'admin_new_booking', envVar: 'WHATSAPP_TPL_ADMIN_NEW_BOOKING', defaultName: 'fixfly_admin_new_booking', category: 'UTILITY', params: ['bookingCode', 'customerName', 'customerPhone', 'deviceAndSlot'] }
+];
+
 function getIntegrationReadiness() {
   const hasFirebaseJson = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
   const hasFirebaseParts = Boolean(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
@@ -165,6 +177,8 @@ function getIntegrationReadiness() {
     ? 'resend'
     : (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS ? 'smtp' : 'unconfigured');
   const whatsappConfigured = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
+  const whatsappWebhookConfigured = Boolean(process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN && process.env.WHATSAPP_APP_SECRET);
+  const whatsappAdminConfigured = Boolean(whatsappConfigured && process.env.WHATSAPP_ADMIN_RECIPIENTS);
   const cloudinarySigned = Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
 
   return {
@@ -172,6 +186,8 @@ function getIntegrationReadiness() {
     firebaseStorage: { status: (firebaseConfigured && storageBucket) ? 'configured' : 'pending_config', mode: (firebaseConfigured && storageBucket) ? 'gcs_bucket' : 'local_fallback' },
     email: { status: emailProvider !== 'unconfigured' ? 'configured' : 'pending_config', provider: emailProvider, from: process.env.EMAIL_FROM || 'Fixfly Innovations <info@fixfly.in>' },
     whatsapp: { status: whatsappConfigured ? 'configured' : 'pending_config', apiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0' },
+    whatsappWebhook: { status: whatsappWebhookConfigured ? 'configured' : 'pending_config', endpoint: '/api/whatsapp-webhook' },
+    whatsappAdminAlerts: { status: whatsappAdminConfigured ? 'configured' : 'pending_config' },
     cloudinary: { status: cloudinarySigned ? 'configured_signed' : 'pending_config' },
     sessionSecurity: { status: process.env.SESSION_SECRET ? 'configured' : 'pending_config' }
   };
@@ -202,6 +218,7 @@ module.exports = {
   DEFAULT_PUBLIC_SETTINGS,
   ALLOWED_PUBLIC_SETTING_KEYS,
   FORBIDDEN_SETTING_PATTERN,
+  WHATSAPP_TEMPLATE_SPECS,
   getAppBaseUrl,
   normalizePhone,
   normalizeEmail,

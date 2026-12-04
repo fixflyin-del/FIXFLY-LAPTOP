@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('./db');
-const { formatInr, formatDisplayDate } = require('./config');
+const { formatInr, formatDisplayDate, normalizePhone } = require('./config');
 
 let nodemailer = null;
 try {
@@ -25,7 +25,8 @@ function getWhatsAppTemplateName(eventKey) {
     warranty_claim_received: process.env.WHATSAPP_TPL_WARRANTY_CLAIM || 'fixfly_warranty_claim_received',
     warranty_claim_status: process.env.WHATSAPP_TPL_WARRANTY_STATUS || 'fixfly_warranty_claim_status',
     payment_update: process.env.WHATSAPP_TPL_PAYMENT_UPDATE || 'fixfly_payment_update',
-    access_link: 'fixfly_booking_access_link'
+    access_link: process.env.WHATSAPP_TPL_ACCESS_LINK || 'fixfly_booking_access_link',
+    admin_new_booking: process.env.WHATSAPP_TPL_ADMIN_NEW_BOOKING || 'fixfly_admin_new_booking'
   };
   return map[eventKey] || 'fixfly_service_update';
 }
@@ -339,13 +340,67 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     });
   }
 
+  if (eventKey === 'booking_confirmed') {
+    results.adminWhatsApp = await dispatchAdminWhatsAppAlerts({
+      bookingId: booking.id,
+      customerId: customer.id,
+      bodyParams: [code, customer.name, customer.phoneDisplay || customer.phoneE164 || '-', `${device} (${slot})`],
+      fallbackText: `[Fixfly Admin Alert] New Booking ${code}: ${customer.name} (${customer.phoneDisplay || customer.phoneE164}) • ${device} • ${slot} • Issue: ${booking.issueSummary}`
+    });
+  }
+
   return results;
+}
+
+async function dispatchAdminWhatsAppAlerts({ bookingId = null, customerId = null, bodyParams = [], fallbackText = '' }) {
+  const rawList = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || '').trim();
+  if (!rawList) return [];
+  const recipients = rawList
+    .split(/[\s,;]+/)
+    .map(p => normalizePhone(p).e164)
+    .filter(Boolean);
+  const unique = Array.from(new Set(recipients));
+  const out = [];
+  for (const phoneE164 of unique) {
+    const rec = await dispatchWhatsApp({
+      bookingId,
+      customerId,
+      templateKey: 'admin_new_booking',
+      toPhoneE164: phoneE164,
+      bodyParams,
+      fallbackText
+    });
+    out.push(rec);
+  }
+  return out;
+}
+
+async function updateNotificationDeliveryStatus({ providerMessageId, deliveryStatus, timestampIso, error = '' }) {
+  if (!providerMessageId) return null;
+  const matches = await db.listCollection('notificationLogs', l => l.providerMessageId === providerMessageId);
+  if (!matches.length) return null;
+  const target = matches[0];
+  const patch = {
+    deliveryStatus,
+    webhookUpdatedAt: timestampIso || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  if (deliveryStatus === 'delivered') patch.deliveredAt = timestampIso || new Date().toISOString();
+  if (deliveryStatus === 'read') patch.readAt = timestampIso || new Date().toISOString();
+  if (deliveryStatus === 'failed') {
+    patch.status = 'failed';
+    if (error) patch.error = error;
+  }
+  return db.setDoc('notificationLogs', target.id, patch, true);
 }
 
 module.exports = {
   buildManualWhatsappUrl,
+  getWhatsAppTemplateName,
   dispatchEmail,
   dispatchWhatsApp,
+  dispatchAdminWhatsAppAlerts,
   retryNotificationLog,
-  notifyBookingEvent
+  notifyBookingEvent,
+  updateNotificationDeliveryStatus
 };

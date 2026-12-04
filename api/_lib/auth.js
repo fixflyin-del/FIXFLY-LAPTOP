@@ -254,11 +254,42 @@ async function redeemCustomerAccessLink(rawToken) {
   return { customer, bookingId: rec.bookingId || null };
 }
 
+const DOWNLOAD_TOKEN_TTL_MS = 1000 * 60 * 10; // 10 minutes
+
+function signDownloadToken({ invoiceId = null, fileId = null, customerId = null, actor = 'customer' }, ttlMs = DOWNLOAD_TOKEN_TTL_MS) {
+  return signSessionToken({
+    scope: 'download',
+    invoiceId: invoiceId || null,
+    fileId: fileId || null,
+    customerId: customerId || null,
+    actor
+  }, ttlMs);
+}
+
+function verifyDownloadToken(token) {
+  const data = verifySessionToken(token);
+  if (!data || data.scope !== 'download') return null;
+  return data;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const raw = String(idToken || '').trim();
+  if (!raw) throw new Error('Missing Firebase ID token.');
+  const authAdmin = db.getAuthAdmin();
+  if (!authAdmin) {
+    throw new Error('Firebase Admin SDK is not configured on the server yet.');
+  }
+  return authAdmin.verifyIdToken(raw, true);
+}
+
 module.exports = {
   ADMIN_COOKIE_NAME,
   CUSTOMER_COOKIE_NAME,
   signSessionToken,
   verifySessionToken,
+  signDownloadToken,
+  verifyDownloadToken,
+  verifyFirebaseIdToken,
   hashPassword,
   verifyPassword,
   setSessionCookie,

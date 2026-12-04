@@ -8,6 +8,7 @@ const {
   AMC_STATUSES,
   ALLOWED_PUBLIC_SETTING_KEYS,
   FORBIDDEN_SETTING_PATTERN,
+  WHATSAPP_TEMPLATE_SPECS,
   getTodayIstYmd,
   roundMoney,
   getIntegrationReadiness
@@ -216,9 +217,18 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'notifications') {
-        const logs = await db.listCollection('notificationLogs');
+        const [logs, inboundMessages] = await Promise.all([
+          db.listCollection('notificationLogs'),
+          db.listCollection('whatsappMessages')
+        ]);
         logs.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
-        return sendJson(res, 200, { ok: true, logs: logs.slice(0, 150) });
+        inboundMessages.sort((a, b) => String(b.receivedAt || b.createdAt || '').localeCompare(String(a.receivedAt || a.createdAt || '')));
+        return sendJson(res, 200, {
+          ok: true,
+          logs: logs.slice(0, 150),
+          whatsappMessages: inboundMessages.slice(0, 100),
+          whatsappTemplates: WHATSAPP_TEMPLATE_SPECS
+        });
       }
 
       if (view === 'settings') {

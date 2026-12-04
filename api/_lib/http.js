@@ -62,6 +62,28 @@ async function readJsonBody(req, maxBytes = 14 * 1024 * 1024) {
   });
 }
 
+async function readRawBody(req, maxBytes = 2 * 1024 * 1024) {
+  if (req && Buffer.isBuffer(req.rawBody)) return req.rawBody;
+  if (req && Buffer.isBuffer(req.body)) return req.body;
+  if (req && typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+  if (req && req.body && typeof req.body === 'object') return Buffer.from(JSON.stringify(req.body), 'utf8');
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Request payload exceeds maximum allowed size.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 function getIdempotencyKey(req, body) {
   const h = req && req.headers && (req.headers['x-idempotency-key'] || req.headers['idempotency-key']);
   if (h && String(h).trim()) return String(h).trim();
@@ -75,5 +97,6 @@ module.exports = {
   sendError,
   parseQuery,
   readJsonBody,
+  readRawBody,
   getIdempotencyKey
 };

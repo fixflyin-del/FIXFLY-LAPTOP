@@ -56,7 +56,15 @@ async function hydrateBooking(booking, { includePrivateAdmin = false } = {}) {
     hasEligibleWarranty,
     warrantyClaims,
     invoice: invoice
-      ? Object.assign({}, invoice, { pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoice.id)}&format=pdf` })
+      ? Object.assign({}, invoice, {
+          pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoice.id)}&format=pdf&dl=${encodeURIComponent(
+            auth.signDownloadToken({
+              invoiceId: invoice.id,
+              customerId: invoice.customerId,
+              actor: includePrivateAdmin ? 'admin' : 'customer'
+            })
+          )}`
+        })
       : null
   });
 

@@ -1,10 +1,15 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -12,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +59,64 @@ class MainActivity : ComponentActivity() {
   }
 }
 
+private fun enqueueAuthenticatedDownload(
+  context: Context,
+  url: String,
+  userAgent: String?,
+  contentDisposition: String?,
+  mimeType: String?
+) {
+  val safeUrl = url.trim()
+  if (safeUrl.isEmpty()) return
+
+  try {
+    val uri = Uri.parse(safeUrl)
+    val resolvedMime = when {
+      !mimeType.isNullOrBlank() -> mimeType
+      safeUrl.contains("format=pdf", ignoreCase = true) -> "application/pdf"
+      else -> "application/octet-stream"
+    }
+    val fileName = URLUtil.guessFileName(safeUrl, contentDisposition, resolvedMime).let { guessed ->
+      if (resolvedMime == "application/pdf" && !guessed.endsWith(".pdf", ignoreCase = true)) {
+        "Fixfly-Invoice.pdf"
+      } else {
+        guessed
+      }
+    }
+
+    val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+    if (dm != null && (safeUrl.startsWith("https://") || safeUrl.startsWith("http://"))) {
+      val request = DownloadManager.Request(uri).apply {
+        setMimeType(resolvedMime)
+        setTitle(fileName)
+        setDescription("Downloading from Fixfly")
+        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        val cookies = CookieManager.getInstance().getCookie(safeUrl)
+        if (!cookies.isNullOrBlank()) {
+          addRequestHeader("Cookie", cookies)
+        }
+        if (!userAgent.isNullOrBlank()) {
+          addRequestHeader("User-Agent", userAgent)
+        }
+      }
+      dm.enqueue(request)
+      Toast.makeText(context, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+      return
+    }
+  } catch (e: Exception) {
+    e.printStackTrace()
+  }
+
+  // Fallback to external browser/PDF viewer (works seamlessly via short-lived signed `dl` token)
+  try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+    context.startActivity(intent)
+  } catch (e: Exception) {
+    e.printStackTrace()
+  }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
@@ -60,10 +124,20 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
   var canGoBack by remember { mutableStateOf(false) }
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
-  val photoPickerLauncher = rememberLauncherForActivityResult(
+  // Zero-permission Android Photo Picker: single image & multi-image (up to 2 images for warranty claims & reschedules)
+  val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia()
   ) { uri: Uri? ->
     pendingFileCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+    pendingFileCallback = null
+  }
+
+  val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickMultipleVisualMedia(2)
+  ) { uris: List<Uri> ->
+    pendingFileCallback?.onReceiveValue(
+      if (uris.isNotEmpty()) uris.take(2).toTypedArray() else null
+    )
     pendingFileCallback = null
   }
 
@@ -84,6 +158,12 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           ViewGroup.LayoutParams.MATCH_PARENT
         )
 
+        val webView = this
+        CookieManager.getInstance().apply {
+          setAcceptCookie(true)
+          setAcceptThirdPartyCookies(webView, true)
+        }
+
         settings.apply {
           javaScriptEnabled = true
           domStorageEnabled = true
@@ -98,14 +178,9 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           setGeolocationEnabled(true)
         }
 
-        setDownloadListener { url, _, _, _, _ ->
+        setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
           if (!url.isNullOrBlank()) {
-            try {
-              val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-              context.startActivity(intent)
-            } catch (e: Exception) {
-              e.printStackTrace()
-            }
+            enqueueAuthenticatedDownload(context, url, userAgent, contentDisposition, mimeType)
           }
         }
 
@@ -124,10 +199,14 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           ): Boolean {
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = filePathCallback
+            val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
             return try {
-              photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              )
+              val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+              if (allowMultiple) {
+                multiPhotoPickerLauncher.launch(request)
+              } else {
+                singlePhotoPickerLauncher.launch(request)
+              }
               true
             } catch (e: Exception) {
               pendingFileCallback?.onReceiveValue(null)
@@ -144,12 +223,23 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           ): Boolean {
             val url = request?.url?.toString() ?: return false
 
+            // Route authenticated PDF invoice links directly to DownloadManager / viewer
+            if (url.contains("/api/invoices", ignoreCase = true) && url.contains("format=pdf", ignoreCase = true)) {
+              enqueueAuthenticatedDownload(
+                context = context,
+                url = url,
+                userAgent = view?.settings?.userAgentString,
+                contentDisposition = null,
+                mimeType = "application/pdf"
+              )
+              return true
+            }
+
             // Route phone calls, WhatsApp, mailto, and external web links to Android system intents
             return when {
               url.startsWith("tel:") -> {
                 try {
-                  val intent = Intent(Intent.ACTION_DIAL, Uri.parse(url))
-                  context.startActivity(intent)
+                  context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(url)))
                 } catch (e: Exception) {
                   e.printStackTrace()
                 }
@@ -157,8 +247,7 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
               }
               url.startsWith("mailto:") -> {
                 try {
-                  val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(url))
-                  context.startActivity(intent)
+                  context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(url)))
                 } catch (e: Exception) {
                   e.printStackTrace()
                 }
@@ -166,8 +255,7 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
               }
               url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") -> {
                 try {
-                  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                  context.startActivity(intent)
+                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 } catch (e: Exception) {
                   e.printStackTrace()
                 }
@@ -180,19 +268,14 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
               url.startsWith("https://www.instagram.com/") ||
               url.startsWith("https://x.com/") -> {
                 try {
-                  val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                  context.startActivity(intent)
+                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 } catch (e: Exception) {
                   e.printStackTrace()
                 }
                 true
               }
-              url.startsWith("https://fixfly.in") -> {
-                false
-              }
-              url.startsWith("file:///android_asset/") -> {
-                false
-              }
+              url.startsWith("https://fixfly.in") -> false
+              url.startsWith("file:///android_asset/") -> false
               else -> false
             }
           }
@@ -203,7 +286,6 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
             error: WebResourceError?
           ) {
             super.onReceivedError(view, request, error)
-            // If live website main frame is unavailable or user is offline, seamlessly fallback to local asset
             val failingUrl = request?.url?.toString()
             if (request?.isForMainFrame == true && failingUrl?.startsWith("https://fixfly.in") == true) {
               view?.loadUrl("file:///android_asset/index.html")
@@ -216,7 +298,7 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
           }
         }
 
-        // Load live website so any changes in Admin Panel reflect in the Android App in real-time!
+        // Load live website so any changes in Admin Panel reflect in the Android App in real-time
         loadUrl("https://fixfly.in")
         webViewInstance = this
       }

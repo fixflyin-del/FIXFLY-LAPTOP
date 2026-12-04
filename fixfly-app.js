@@ -79,10 +79,20 @@
     return headers;
   }
 
+  const API_BASE = (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:')
+    ? 'https://fixfly.in'
+    : '';
+
+  function resolveApiUrl(url) {
+    if (!url) return url;
+    if (/^https?:\/\//i.test(url)) return url;
+    return API_BASE + url;
+  }
+
   async function apiFetch(url, options) {
     const opts = Object.assign({ credentials: 'include' }, options || {});
     opts.headers = getAuthHeaders(opts.headers);
-    const resp = await fetch(url, opts);
+    const resp = await fetch(resolveApiUrl(url), opts);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       throw new Error(data.error || ('Request failed (' + resp.status + ')'));

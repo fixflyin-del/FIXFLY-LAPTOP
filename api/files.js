@@ -10,13 +10,15 @@ module.exports = async function handler(req, res) {
       return sendError(res, 405, 'Method not allowed.');
     }
 
+    const q = parseQuery(req);
     const adminSession = auth.getAdminSession(req);
     const customerSession = auth.getCustomerSession(req);
-    if (!adminSession && !customerSession) {
+    const dlToken = q.dl ? auth.verifyDownloadToken(q.dl) : null;
+
+    if (!adminSession && !customerSession && !dlToken) {
       return sendError(res, 401, 'Authentication required.');
     }
 
-    const q = parseQuery(req);
     const fileId = String(q.id || '').trim();
     if (!fileId) return sendError(res, 400, 'Missing file id.');
 
@@ -25,10 +27,16 @@ module.exports = async function handler(req, res) {
       return sendError(res, 404, 'File not found.');
     }
 
-    if (!adminSession) {
-      if (!customerSession || found.meta.ownerCustomerId !== customerSession.customerId) {
-        return sendError(res, 403, 'Access denied to this private file.');
-      }
+    const isAdmin = Boolean(adminSession);
+    const isOwner = Boolean(customerSession && found.meta.ownerCustomerId === customerSession.customerId);
+    const isSignedMatch = Boolean(
+      dlToken &&
+      dlToken.fileId === fileId &&
+      (dlToken.actor === 'admin' || dlToken.customerId === found.meta.ownerCustomerId)
+    );
+
+    if (!isAdmin && !isOwner && !isSignedMatch) {
+      return sendError(res, 403, 'Access denied to this private file.');
     }
 
     res.statusCode = 200;
