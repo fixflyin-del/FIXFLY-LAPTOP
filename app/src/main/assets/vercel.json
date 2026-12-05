@@ -3,7 +3,24 @@
   "version": 2,
   "outputDirectory": ".",
   "cleanUrls": true,
+  "functions": {
+    "api/*.js": {
+      "maxDuration": 30,
+      "includeFiles": "{data/**,migrated_blogs.json}"
+    }
+  },
   "rewrites": [
+    { "source": "/api/auth", "destination": "/api/auth.js" },
+    { "source": "/api/bookings", "destination": "/api/bookings.js" },
+    { "source": "/api/invoices", "destination": "/api/invoices.js" },
+    { "source": "/api/warranty", "destination": "/api/warranty.js" },
+    { "source": "/api/admin", "destination": "/api/admin.js" },
+    { "source": "/api/public", "destination": "/api/public.js" },
+    { "source": "/api/files", "destination": "/api/files.js" },
+    { "source": "/api/health", "destination": "/api/health.js" },
+    { "source": "/api/whatsapp-webhook", "destination": "/api/whatsapp-webhook.js" },
+    { "source": "/api/blogs", "destination": "/api/blogs.js" },
+    { "source": "/api/blogs/delete", "destination": "/api/blogs.js" },
     { "source": "/api/services", "destination": "/data/services.json" },
     { "source": "/api/software", "destination": "/data/software_products.json" },
     { "source": "/api/rates", "destination": "/data/rates.json" },
@@ -14,51 +31,36 @@
     { "source": "/api/all-reviews", "destination": "/data/service_reviews.json" },
     { "source": "/api/service-reviews", "destination": "/data/service_reviews.json" },
     { "source": "/api/orders", "destination": "/data/orders.json" },
-    { "source": "/api/blogs", "destination": "/data/custom_blogs.json" },
     { "source": "/api/deleted-blogs", "destination": "/data/deleted_blogs.json" },
     { "source": "/assets/(.*)", "destination": "/public/assets/$1" },
     { "source": "/admin", "destination": "/admin.html" },
     { "source": "/admin/(.*)", "destination": "/admin.html" },
+    { "source": "/admin-portal", "destination": "/admin.html" },
+    { "source": "/admin-portal/(.*)", "destination": "/admin.html" },
     { "source": "/download", "destination": "/download.html" },
     { "source": "/download-zip", "destination": "/fixfly-netlify-ready.zip" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
-    {
-      "source": "/blog-store.js",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-      ]
-    },
-    {
-      "source": "/migrated_blogs.js",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-      ]
-    },
-    {
-      "source": "/data/(.*)",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-      ]
-    },
+    { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/fixfly-app.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/fixfly-admin.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/blog-store.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/migrated_blogs.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/data/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     {
       "source": "/api/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Access-Control-Allow-Origin", "value": "https://appassets.androidplatform.net" },
+        { "key": "Access-Control-Allow-Credentials", "value": "true" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET,POST,PATCH,PUT,DELETE,OPTIONS" },
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization, X-Fixfly-Admin, X-Idempotency-Key" }
       ]
     },
-    {
-      "source": "/admin",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-      ]
-    },
-    {
-      "source": "/admin.html",
-      "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
-      ]
-    }
+    { "source": "/admin", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/admin.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/admin-portal", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
   ]
 }

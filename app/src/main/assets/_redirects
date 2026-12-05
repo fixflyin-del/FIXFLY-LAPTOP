@@ -18,6 +18,8 @@
 /assets/*               /public/assets/:splat         200
 /admin                  /admin.html                   200
 /admin/*                /admin.html                   200
+/admin-portal           /admin.html                   200
+/admin-portal/*         /admin.html                   200
 /download               /download.html                200
 /download-zip           /fixfly-netlify-ready.zip     200
 

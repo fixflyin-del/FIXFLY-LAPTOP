@@ -153,20 +153,25 @@ function validateAndComputeBilling(body, todayYmd = getTodayIstYmd()) {
 }
 
 async function upsertCustomer({ name, phone, email, address }) {
-  const existing = await db.listCollection('customers', c => {
-    if (phone.e164 && c.phoneE164 === phone.e164) return true;
-    if (!phone.e164 && email && c.email && String(c.email).toLowerCase() === email) return true;
-    return false;
-  });
+  const safePhone = phone || { e164: '', display: '', digits10: '' };
+  const safeEmail = email || '';
+  let existing = [];
+  if (safePhone.e164 || safeEmail) {
+    existing = await db.listCollection('customers', c => {
+      if (safePhone.e164 && c.phoneE164 === safePhone.e164) return true;
+      if (!safePhone.e164 && safeEmail && c.email && String(c.email).toLowerCase() === safeEmail) return true;
+      return false;
+    });
+  }
 
   const now = new Date().toISOString();
   if (existing.length > 0) {
     const prev = existing[0];
     const updated = await db.setDoc('customers', prev.id, {
-      name: name || prev.name,
-      phoneE164: phone.e164 || prev.phoneE164,
-      phoneDisplay: phone.display || prev.phoneDisplay,
-      email: email || prev.email || '',
+      name: (name && name !== 'Walk-in Customer') ? name : (prev.name || name || 'Walk-in Customer'),
+      phoneE164: safePhone.e164 || prev.phoneE164 || '',
+      phoneDisplay: safePhone.display || prev.phoneDisplay || '',
+      email: safeEmail || prev.email || '',
       address: address || prev.address || '',
       updatedAt: now
     }, true);
@@ -175,10 +180,10 @@ async function upsertCustomer({ name, phone, email, address }) {
 
   const id = db.newId('cust');
   const createdRec = await db.setDoc('customers', id, {
-    name,
-    phoneE164: phone.e164,
-    phoneDisplay: phone.display,
-    email: email || '',
+    name: name || 'Walk-in Customer',
+    phoneE164: safePhone.e164 || '',
+    phoneDisplay: safePhone.display || '',
+    email: safeEmail,
     address: address || '',
     createdAt: now,
     updatedAt: now
@@ -231,7 +236,9 @@ module.exports = async function handler(req, res) {
 
       let rows = await db.listCollection('bookings');
       const statusFilter = String(q.status || '').trim().toLowerCase();
-      if (statusFilter === 'open') {
+      if (statusFilter === 'pending') {
+        rows = rows.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status));
+      } else if (statusFilter === 'open') {
         rows = rows.filter(b => OPEN_STATUSES.includes(b.status));
       } else if (statusFilter === 'rescheduled') {
         rows = rows.filter(b => b.status === 'Rescheduled');
@@ -246,7 +253,7 @@ module.exports = async function handler(req, res) {
       const search = String(q.q || '').trim().toLowerCase();
       if (search) {
         rows = rows.filter(b =>
-          [b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.deviceCategory, b.serviceTitle, b.issueSummary, b.serviceAddress, b.invoiceNumber]
+          [b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.deviceCategory, b.deviceModel, b.serviceTitle, b.issueSummary, b.serviceAddress, b.invoiceNumber]
             .some(v => String(v || '').toLowerCase().includes(search))
         );
       }
@@ -275,28 +282,72 @@ module.exports = async function handler(req, res) {
           return sendError(res, 401, 'Admin authentication required to create manual bookings.');
         }
 
-        const customerName = String(body.customerName || '').trim();
-        const phone = normalizePhone(body.customerPhone);
+        const isAdminManual = source === 'admin_manual';
+        const rawCustomerName = String(body.customerName || '').trim();
+        const customerName = rawCustomerName || (isAdminManual ? 'Walk-in Customer' : '');
+        const rawPhoneStr = String(body.customerPhone || '').trim();
+        const phone = rawPhoneStr ? normalizePhone(rawPhoneStr) : { e164: '', display: '', digits10: '' };
         const email = normalizeEmail(body.customerEmail);
-        const deviceCategory = String(body.deviceCategory || 'Laptop').trim();
+        const rawDevice = String(body.deviceCategory || '').trim();
+        const deviceModel = String(body.deviceModel || '').trim();
+        const deviceCategoryMap = {
+          'laptop': 'Laptop',
+          'desktop': 'Desktop PC',
+          'desktop pc': 'Desktop PC',
+          'all-in-one': 'All-in-One PC',
+          'all-in-one pc': 'All-in-One PC',
+          'gaming pc': 'Gaming PC'
+        };
+        const deviceCategory = rawDevice
+          ? (deviceCategoryMap[rawDevice.toLowerCase()] || rawDevice)
+          : (isAdminManual ? (deviceModel ? 'Computer / Device' : 'General Device') : 'Laptop');
         const serviceId = String(body.serviceId || '').trim();
-        const serviceTitle = String(body.serviceTitle || `${deviceCategory} Repair`).trim();
-        const issueSummary = String(body.issueSummary || '').trim();
+        const serviceTitle = String(body.serviceTitle || (deviceModel ? `${deviceModel} Repair` : `${deviceCategory} Repair`)).trim();
+        const rawIssue = String(body.issueSummary || '').trim();
+        const issueSummary = rawIssue || (isAdminManual ? 'General service / inspection' : '');
         const serviceAddress = String(body.serviceAddress || '').trim();
-        const preferredDate = String(body.preferredDate || getTodayIstYmd()).trim();
-        const preferredTime = String(body.preferredTime || '12:00 PM - 3:00 PM').trim();
+        const rawDate = body.preferredDate == null ? '' : String(body.preferredDate).trim();
+        const preferredDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+        const preferredDateLabel = preferredDate || 'Flexible / Earliest Available';
+        const preferredTime = String(body.preferredTime || (preferredDate ? '12:00 PM - 3:00 PM' : '')).trim();
 
-        if (!customerName) return sendError(res, 400, 'Customer name is required.');
-        if (!phone.e164) return sendError(res, 400, 'Please enter a valid 10-digit mobile/WhatsApp number.');
-        if (!issueSummary) return sendError(res, 400, 'Please describe the device issue.');
-        if (!serviceAddress) return sendError(res, 400, 'Full service address is required.');
+        if (!isAdminManual) {
+          if (!customerName) return sendError(res, 400, 'Customer name is required.');
+          if (!phone.e164) return sendError(res, 400, 'Please enter a valid 10-digit mobile/WhatsApp number.');
+          if (!issueSummary) return sendError(res, 400, 'Please select or describe the device issue.');
+          if (!serviceAddress) return sendError(res, 400, 'Full service address is required.');
+        } else if (rawPhoneStr && !phone.e164) {
+          return sendError(res, 400, 'WhatsApp number format looks invalid. Enter a valid 10-digit mobile number or leave it blank.');
+        }
 
-        const { customer, created } = await upsertCustomer({
-          name: customerName,
-          phone,
-          email,
-          address: serviceAddress
-        });
+        // If booking is submitted by an already signed-in Google customer, update & bind to their customer record
+        let customer;
+        let created = false;
+        if (source === 'customer_web' && customerSession && customerSession.customerId) {
+          const existingSignedIn = await db.getDoc('customers', customerSession.customerId);
+          if (existingSignedIn) {
+            const nowPatch = new Date().toISOString();
+            customer = await db.setDoc('customers', existingSignedIn.id, {
+              name: customerName || existingSignedIn.name,
+              phoneDisplay: phone.display || existingSignedIn.phoneDisplay,
+              phoneE164: phone.e164 || existingSignedIn.phoneE164,
+              phoneDigits10: phone.digits10 || existingSignedIn.phoneDigits10,
+              email: email || existingSignedIn.email || '',
+              address: serviceAddress || existingSignedIn.address || '',
+              updatedAt: nowPatch
+            }, true);
+          }
+        }
+        if (!customer) {
+          const upserted = await upsertCustomer({
+            name: customerName,
+            phone,
+            email,
+            address: serviceAddress
+          });
+          customer = upserted.customer;
+          created = upserted.created;
+        }
 
         let assignedEngineerId = '';
         let assignedEngineerName = '';
@@ -319,16 +370,19 @@ module.exports = async function handler(req, res) {
           source,
           status: 'New',
           customerId: customer.id,
+          customerUid: customer.firebaseUid || null,
           customerName: customer.name,
-          customerPhone: customer.phoneDisplay,
-          customerPhoneE164: customer.phoneE164,
+          customerPhone: customer.phoneDisplay || '',
+          customerPhoneE164: customer.phoneE164 || '',
           customerEmail: customer.email || '',
           deviceCategory,
+          deviceModel,
           serviceId,
           serviceTitle,
           issueSummary,
           serviceAddress,
           preferredDate,
+          preferredDateLabel,
           preferredTime,
           previousDate: null,
           previousTime: null,
@@ -358,8 +412,9 @@ module.exports = async function handler(req, res) {
 
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'created',
+          visibility: 'customer',
           actorLabel: source === 'admin_manual' ? (adminSession.email || 'Admin') : 'Customer Web',
-          note: `Booking registered (${deviceCategory}) for ${preferredDate} ${preferredTime}.`,
+          note: `Booking registered (${deviceCategory}) — ${preferredDate ? (preferredDate + (preferredTime ? ' ' + preferredTime : '')) : 'Flexible Date'}.`,
           createdAt: now
         });
 
@@ -379,6 +434,40 @@ module.exports = async function handler(req, res) {
           accessUrl: accessLink.url
         });
 
+        const notificationSummary = {
+          whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+          whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+          whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+          emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+          emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+          trackingUrl: accessLink.url,
+          updatedAt: now
+        };
+        const updatedBookingWithNotif = await db.setDoc('bookings', booking.id, { notificationSummary }, true);
+
+        // Persistent Admin Console live notification entry
+        const adminWaResults = Array.isArray(notifications.adminWhatsApp) ? notifications.adminWhatsApp : [];
+        const adminWaStatus = adminWaResults.length > 0
+          ? (adminWaResults.some(r => r && r.status === 'sent') ? 'sent' : (adminWaResults[0] && adminWaResults[0].status) || 'pending_config')
+          : 'unconfigured';
+
+        await db.setDoc('adminNotifications', db.newId('admnotif'), {
+          type: 'new_booking',
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerPhone: customer.phoneDisplay || '',
+          deviceCategory: booking.deviceCategory,
+          deviceModel: booking.deviceModel || '',
+          issueSummary: booking.issueSummary,
+          preferredDate: booking.preferredDate,
+          preferredDateLabel: booking.preferredDateLabel,
+          whatsappAdminStatus: adminWaStatus,
+          read: false,
+          createdAt: now
+        });
+
         const customerToken = auth.signSessionToken({
           scope: 'customer',
           customerId: customer.id
@@ -387,12 +476,13 @@ module.exports = async function handler(req, res) {
           auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, customerToken, req);
         }
 
-        const hydrated = await hydrateBooking(booking, { includePrivateAdmin: source === 'admin_manual' });
+        const hydrated = await hydrateBooking(updatedBookingWithNotif, { includePrivateAdmin: source === 'admin_manual' });
         const payload = {
           ok: true,
           booking: hydrated,
           customer: Object.assign({}, customer, { created }),
           customerToken: source === 'admin_manual' ? undefined : customerToken,
+          trackingUrl: accessLink.url,
           notifications
         };
 

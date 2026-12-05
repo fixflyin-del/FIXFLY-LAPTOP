@@ -4,7 +4,7 @@
   "private": true,
   "description": "Fixfly Innovations Pvt. Ltd. — Customer Web App, 13-Tab Admin Panel, Booking, NON-GST Invoice PDF, Warranty Claims, Email & WhatsApp Cloud API platform deployed on Vercel.",
   "engines": {
-    "node": "26.x"
+    "node": "22.x"
   },
   "scripts": {
     "start": "node server.js",

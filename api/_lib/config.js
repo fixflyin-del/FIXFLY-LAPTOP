@@ -168,10 +168,25 @@ const WHATSAPP_TEMPLATE_SPECS = [
   { key: 'admin_new_booking', envVar: 'WHATSAPP_TPL_ADMIN_NEW_BOOKING', defaultName: 'fixfly_admin_new_booking', category: 'UTILITY', params: ['bookingCode', 'customerName', 'customerPhone', 'deviceAndSlot'] }
 ];
 
+function getFirebaseWebConfig() {
+  const apiKey = String(process.env.FIREBASE_WEB_API_KEY || '').trim();
+  const projectId = String(process.env.FIREBASE_WEB_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (!apiKey || !projectId) return null;
+  return {
+    apiKey,
+    authDomain: String(process.env.FIREBASE_WEB_AUTH_DOMAIN || `${projectId}.firebaseapp.com`).trim(),
+    projectId,
+    storageBucket: String(process.env.FIREBASE_WEB_STORAGE_BUCKET || process.env.FIREBASE_STORAGE_BUCKET || `${projectId}.appspot.com`).trim(),
+    messagingSenderId: String(process.env.FIREBASE_WEB_MESSAGING_SENDER_ID || '').trim(),
+    appId: String(process.env.FIREBASE_WEB_APP_ID || '').trim()
+  };
+}
+
 function getIntegrationReadiness() {
   const hasFirebaseJson = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
   const hasFirebaseParts = Boolean(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
   const firebaseConfigured = hasFirebaseJson || hasFirebaseParts;
+  const firebaseWebConfigured = Boolean(getFirebaseWebConfig());
   const storageBucket = process.env.FIREBASE_STORAGE_BUCKET || '';
   const emailProvider = process.env.RESEND_API_KEY
     ? 'resend'
@@ -183,6 +198,7 @@ function getIntegrationReadiness() {
 
   return {
     firebaseAdmin: { status: firebaseConfigured ? 'configured' : 'pending_config', mode: firebaseConfigured ? 'firestore' : 'local_fallback' },
+    firebaseWebAuth: { status: firebaseWebConfigured ? 'configured' : 'pending_config', provider: 'google' },
     firebaseStorage: { status: (firebaseConfigured && storageBucket) ? 'configured' : 'pending_config', mode: (firebaseConfigured && storageBucket) ? 'gcs_bucket' : 'local_fallback' },
     email: { status: emailProvider !== 'unconfigured' ? 'configured' : 'pending_config', provider: emailProvider, from: process.env.EMAIL_FROM || 'Fixfly Innovations <info@fixfly.in>' },
     whatsapp: { status: whatsappConfigured ? 'configured' : 'pending_config', apiVersion: process.env.WHATSAPP_API_VERSION || 'v21.0' },
@@ -228,6 +244,7 @@ module.exports = {
   roundMoney,
   formatInr,
   formatDisplayDate,
+  getFirebaseWebConfig,
   getIntegrationReadiness,
   readLocalSeedServices
 };

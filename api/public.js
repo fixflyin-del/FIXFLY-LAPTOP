@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('./_lib/db');
-const { WARRANTY_OPTIONS, normalizePhone, normalizeEmail } = require('./_lib/config');
+const { WARRANTY_OPTIONS, normalizePhone, normalizeEmail, getFirebaseWebConfig } = require('./_lib/config');
 const { sendJson, sendError, readJsonBody } = require('./_lib/http');
 const { dispatchEmail } = require('./_lib/notifications');
 
@@ -20,7 +20,8 @@ module.exports = async function handler(req, res) {
         ok: true,
         settings,
         services,
-        warrantyOptions: WARRANTY_OPTIONS
+        warrantyOptions: WARRANTY_OPTIONS,
+        firebaseWebConfig: getFirebaseWebConfig()
       });
     }
 

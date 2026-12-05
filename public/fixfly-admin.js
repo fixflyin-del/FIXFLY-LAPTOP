@@ -1,24 +1,14 @@
-/* Fixfly Master Operational Admin Console (13 Tabs + Website CMS Toggle) */
+/* Fixfly App-Like Mobile-First Admin Panel (Home 3 Task Cards, All-Optional Add Task, Real Notifications, Billing & More Hub) */
 (function () {
   'use strict';
 
   const ADMIN_TOKEN_KEY = 'fixfly_admin_token';
 
-  const TABS = [
-    { id: 'overview', label: '1. Overview' },
-    { id: 'open', label: '2. Open Bookings' },
-    { id: 'rescheduled', label: '3. Rescheduled' },
-    { id: 'completed', label: '4. Completed' },
-    { id: 'cancelled', label: '5. Cancelled' },
-    { id: 'customers', label: '6. Customers' },
-    { id: 'payments', label: '7. Payments' },
-    { id: 'invoices', label: '8. Invoices' },
-    { id: 'services', label: '9. Services' },
-    { id: 'engineers', label: '10. Engineers' },
-    { id: 'amc', label: '11. AMC' },
-    { id: 'reports', label: '12. Reports & Warranty' },
-    { id: 'settings', label: '13. Settings' },
-    { id: 'cms', label: 'Website CMS' }
+  const PRIMARY_NAV = [
+    { id: 'tasks', label: 'Tasks' },
+    { id: 'customers', label: 'Customers' },
+    { id: 'billing', label: 'Billing' },
+    { id: 'more', label: 'More' }
   ];
 
   // Strict 5 approved warranty durations (+ explicit No Warranty)
@@ -34,7 +24,9 @@
   const STATE = {
     admin: null,
     setupStatus: null,
-    activeTab: 'overview',
+    activeTab: 'tasks',
+    taskFilter: 'pending', // 'pending' | 'completed' | 'cancelled'
+    billingSubTab: 'invoices', // 'invoices' | 'payments'
     bookings: [],
     engineers: [],
     services: [],
@@ -55,10 +47,16 @@
     modalBooking: null,
     modalInvoice: null,
     modalClaim: null,
+    newTaskDeviceType: '',
     completeSpares: [],
     completeIdemKey: null,
     completeSubmitting: false,
-    rescheduleImages: []
+    rescheduleImages: [],
+    alerts: [],
+    unreadAlertsCount: 0,
+    seenAlertIds: {},
+    alertsInitialized: false,
+    alertsTimer: null
   };
 
   function esc(val) {
@@ -80,7 +78,7 @@
   }
 
   function formatDate(str) {
-    if (!str) return '—';
+    if (!str) return 'Flexible Date';
     const s = String(str);
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
       const p = s.split('-').map(Number);
@@ -97,11 +95,10 @@
       timeZone: 'Asia/Kolkata',
       day: '2-digit',
       month: 'short',
-      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
       hour12: true
-    }) + ' IST';
+    });
   }
 
   function getTodayYmd() {
@@ -116,8 +113,32 @@
       parts.find(p => p.type === 'day').value;
   }
 
+  function formatDeviceDisplay(b) {
+    if (!b) return 'General Device';
+    const model = String(b.deviceModel || '').trim();
+    const cat = String(b.deviceCategory || '').trim();
+    if (model && cat && cat !== 'General Device' && cat !== 'Computer / Device') {
+      return cat + ' • ' + model;
+    }
+    return model || cat || 'General Device';
+  }
+
+  function notifStatusMeta(status) {
+    const s = String(status || 'skipped').toLowerCase();
+    if (s === 'sent' || s === 'delivered' || s === 'read') {
+      return { label: 'Sent ✓', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    }
+    if (s === 'pending_config') {
+      return { label: 'API Setup Pending', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+    }
+    if (s === 'failed') {
+      return { label: 'Failed', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
+    }
+    return { label: 'Not Sent (No Contact)', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+  }
+
   function getHeaders(extra) {
-    const h = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
+    const h = Object.assign({ 'Content-Type': 'application/json', 'X-Fixfly-Admin': '1' }, extra || {});
     try {
       const tok = sessionStorage.getItem(ADMIN_TOKEN_KEY);
       if (tok) h['Authorization'] = 'Bearer ' + tok;
@@ -125,16 +146,17 @@
     return h;
   }
 
+  const API_BASE = (typeof window !== 'undefined' && window.location && (window.location.protocol === 'file:' || window.location.hostname === 'appassets.androidplatform.net'))
+    ? 'https://fixfly.in'
+    : '';
+
   async function apiFetch(url, options) {
     const opts = Object.assign({ credentials: 'include' }, options || {});
     opts.headers = getHeaders(opts.headers);
-    const resp = await fetch(url, opts);
+    const fullUrl = /^https?:\/\//i.test(url) ? url : (API_BASE + url);
+    const resp = await fetch(fullUrl, opts);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      if (resp.status === 401 && url !== '/api/auth?scope=admin') {
-        STATE.admin = null;
-        renderAuthState();
-      }
       throw new Error(data.error || ('Request failed (' + resp.status + ')'));
     }
     return data;
@@ -173,15 +195,24 @@
     if (!el) {
       el = document.createElement('div');
       el.id = 'fixfly-admin-toast';
-      el.className = 'fixed bottom-5 right-5 z-[90] max-w-sm px-4 py-3 rounded-2xl shadow-xl text-xs font-bold border transition';
+      el.className = 'fixed bottom-24 md:bottom-6 right-4 left-4 sm:left-auto z-[90] max-w-sm px-4 py-3 rounded-2xl shadow-xl text-xs font-bold border transition';
       document.body.appendChild(el);
     }
-    el.className = 'fixed bottom-5 right-5 z-[90] max-w-sm px-4 py-3 rounded-2xl shadow-xl text-xs font-bold border transition ' +
+    el.className = 'fixed bottom-24 md:bottom-6 right-4 left-4 sm:left-auto z-[90] max-w-sm px-4 py-3 rounded-2xl shadow-xl text-xs font-bold border transition ' +
       (isError ? 'bg-rose-600 text-white border-rose-700' : 'bg-brandNavy text-white border-slate-700');
     el.textContent = message;
     el.classList.remove('hidden');
     clearTimeout(el._t);
     el._t = setTimeout(() => el.classList.add('hidden'), 4200);
+  }
+
+  function copyText(text, label) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => showToast((label || 'Link') + ' copied!')).catch(() => showToast('Copy failed', true));
+    } else {
+      showToast('Copy not supported on this device', true);
+    }
   }
 
   function fileToDataUrl(file) {
@@ -200,155 +231,214 @@
     });
   }
 
-  // ==================== AUTH GATE ====================
-  async function checkAuth() {
-    try {
-      const res = await apiFetch('/api/auth?scope=admin');
-      STATE.setupStatus = res.setupStatus || {};
-      STATE.admin = res.authenticated ? res.admin : null;
-    } catch (e) {
-      STATE.admin = null;
-      STATE.setupStatus = { requiresFirstRunClaim: false };
-    }
-    renderAuthState();
-    if (STATE.admin) {
-      await switchOpsTab(STATE.activeTab || 'overview');
-    }
-  }
-
-  function renderAuthState() {
-    const gate = document.getElementById('admin-auth-gate');
+  // ==================== DIRECT OPEN ADMIN BOOT (NO ID / PASSWORD GATE) ====================
+  async function bootAdminApp() {
+    STATE.admin = { id: 'direct_admin', email: 'admin@fixfly.in', name: 'Fixfly Admin', role: 'super_admin' };
     const ops = document.getElementById('fixfly-ops-admin');
-    const cms = document.getElementById('legacy-cms-container');
-    const signOutBtn = document.getElementById('admin-header-signout');
+    const alertsWrap = document.getElementById('admin-alerts-wrap');
+    const headerAddBtn = document.getElementById('admin-header-add-btn');
+    const bottomNav = document.getElementById('admin-bottom-nav');
+    const mobileFab = document.getElementById('admin-mobile-fab');
     const userBadge = document.getElementById('admin-header-user');
-
-    if (!STATE.admin) {
-      if (ops) ops.classList.add('hidden');
-      if (cms) cms.classList.add('hidden');
-      if (signOutBtn) signOutBtn.classList.add('hidden');
-      if (userBadge) userBadge.classList.add('hidden');
-      if (gate) {
-        gate.classList.remove('hidden');
-        const isFirstRun = Boolean(STATE.setupStatus && STATE.setupStatus.requiresFirstRunClaim);
-        gate.innerHTML = `
-          <div class="max-w-md mx-auto my-12 bg-white rounded-3xl p-7 sm:p-8 shadow-lg border border-slate-200 space-y-5">
-            <div class="space-y-1">
-              <span class="text-[11px] font-bold uppercase tracking-wider text-brandBlue bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-                ${isFirstRun ? 'First-Run Security Setup' : 'Authorized Personnel Only'}
-              </span>
-              <h1 class="text-2xl font-extrabold text-brandNavy font-heading mt-2">
-                ${isFirstRun ? 'Create Master Admin Account' : 'Fixfly Admin Sign In'}
-              </h1>
-              <p class="text-xs text-slate-500">
-                ${isFirstRun
-                  ? 'No admin credentials are configured yet. Create your master owner account to unlock the 13-tab operational dashboard and Website CMS.'
-                  : 'Sign in with your authorized Fixfly Admin credentials to manage bookings, standard invoices, warranty claims, and Website CMS.'}
-              </p>
-            </div>
-            <form id="admin-auth-form" onsubmit="FixflyAdmin.handleAuthSubmit(event, ${isFirstRun ? 'true' : 'false'})" class="space-y-3.5">
-              ${isFirstRun ? `
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">Owner / Admin Name *</label>
-                  <input type="text" id="auth-name" required placeholder="Fixfly Owner" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
-                </div>` : ''}
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Admin Email *</label>
-                <input type="email" id="auth-email" required placeholder="admin@fixfly.in" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Password ${isFirstRun ? '(Min 8 characters) *' : '*'}</label>
-                <input type="password" id="auth-password" required minlength="${isFirstRun ? '8' : '4'}" placeholder="••••••••" class="w-full text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5">
-              </div>
-              <div id="admin-auth-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
-              <button type="submit" id="admin-auth-submit" class="w-full bg-brandNavy hover:bg-slate-800 text-white font-bold text-sm py-3 rounded-xl shadow transition">
-                ${isFirstRun ? 'Claim Master Admin Access' : 'Sign In to Admin Console'}
-              </button>
-            </form>
-          </div>`;
-      }
-      return;
-    }
-
-    if (gate) gate.classList.add('hidden');
     if (ops) ops.classList.remove('hidden');
-    if (signOutBtn) signOutBtn.classList.remove('hidden');
+    if (alertsWrap) alertsWrap.classList.remove('hidden');
+    if (headerAddBtn) headerAddBtn.classList.remove('hidden');
+    if (bottomNav) bottomNav.classList.remove('hidden');
+    if (mobileFab) mobileFab.classList.remove('hidden');
     if (userBadge) {
-      userBadge.textContent = STATE.admin.email || STATE.admin.name || 'Admin';
+      userBadge.textContent = 'Direct Admin Console';
       userBadge.classList.remove('hidden');
     }
-    renderTabNav();
-  }
+    renderNavState();
+    // Paint the 3 Task Cards immediately so UI is instant even before network responds
+    renderTasksHome();
 
-  async function handleAuthSubmit(event, isFirstRun) {
-    event.preventDefault();
-    const errEl = document.getElementById('admin-auth-error');
-    const btn = document.getElementById('admin-auth-submit');
-    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
-
-    const email = (document.getElementById('auth-email') || {}).value || '';
-    const password = (document.getElementById('auth-password') || {}).value || '';
-    const name = (document.getElementById('auth-name') || {}).value || 'Fixfly Admin';
-
-    if (btn) { btn.disabled = true; btn.textContent = 'Verifying...'; }
     try {
-      const res = await apiFetch('/api/auth', {
-        method: 'POST',
-        body: JSON.stringify({
-          action: isFirstRun ? 'admin_claim' : 'admin_login',
-          name,
-          email,
-          password
-        })
-      });
-      if (res.token) {
+      const res = await apiFetch('/api/auth?scope=admin');
+      if (res && res.token) {
         try { sessionStorage.setItem(ADMIN_TOKEN_KEY, res.token); } catch (e) {}
       }
-      STATE.admin = res.admin;
-      renderAuthState();
-      await switchOpsTab('overview');
-    } catch (e) {
-      if (errEl) {
-        errEl.textContent = e.message || 'Authentication failed.';
-        errEl.classList.remove('hidden');
+      if (res && res.admin) {
+        STATE.admin = res.admin;
       }
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = isFirstRun ? 'Claim Master Admin Access' : 'Sign In to Admin Console'; }
+    } catch (e) {
+      // Continue cleanly without blocking UI behind any login wall
+    }
+
+    startAlertsPolling();
+    await switchOpsTab('tasks');
+  }
+
+  // ==================== LIVE BOOKING NOTIFICATIONS ====================
+  function renderAlertsUi() {
+    const badge = document.getElementById('admin-alerts-badge');
+    const list = document.getElementById('admin-alerts-list');
+    if (badge) {
+      if (STATE.unreadAlertsCount > 0) {
+        badge.textContent = STATE.unreadAlertsCount > 99 ? '99+' : String(STATE.unreadAlertsCount);
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+    if (!list) return;
+    if (!STATE.alerts.length) {
+      list.innerHTML = '<div class="p-4 text-center text-slate-400">No booking alerts yet.</div>';
+      return;
+    }
+    list.innerHTML = STATE.alerts.map(a => `
+      <div class="p-3.5 ${a.read ? 'bg-white' : 'bg-blue-50/70'} hover:bg-slate-50 transition space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono font-extrabold text-brandNavy">${esc(a.bookingCode || 'NEW')}</span>
+          <span class="text-[10px] text-slate-400">${esc(formatDate(a.createdAt))}</span>
+        </div>
+        <div class="font-bold text-slate-800">${esc(a.customerName)} • <span class="text-brandBlue">${esc(a.deviceModel || a.deviceCategory)}</span></div>
+        <div class="text-[11px] text-slate-600 line-clamp-2">${esc(a.issueSummary)}</div>
+        <div class="flex items-center justify-between pt-1">
+          <span class="text-[10px] text-slate-500">WhatsApp: <strong>${esc(a.whatsappAdminStatus || 'pending_config')}</strong></span>
+          <button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(a.id)}')" class="text-[11px] font-bold text-brandBlue hover:underline">Open Task →</button>
+        </div>
+      </div>`).join('');
+  }
+
+  async function pollAdminAlerts() {
+    if (!STATE.admin) return;
+    try {
+      const res = await apiFetch('/api/admin?view=alerts');
+      const incoming = Array.isArray(res.alerts) ? res.alerts : [];
+      if (STATE.alertsInitialized) {
+        incoming.forEach(a => {
+          if (!a.read && !STATE.seenAlertIds[a.id]) {
+            showToast('🔔 New Booking ' + (a.bookingCode || '') + ' — ' + (a.customerName || 'Customer'));
+          }
+        });
+      }
+      incoming.forEach(a => { STATE.seenAlertIds[a.id] = true; });
+      STATE.alertsInitialized = true;
+      STATE.alerts = incoming;
+      STATE.unreadAlertsCount = Number(res.unreadCount || 0);
+      renderAlertsUi();
+    } catch (e) {}
+  }
+
+  function startAlertsPolling() {
+    if (STATE.alertsTimer) return;
+    pollAdminAlerts();
+    STATE.alertsTimer = setInterval(pollAdminAlerts, 15000);
+  }
+
+  function stopAlertsPolling() {
+    if (STATE.alertsTimer) {
+      clearInterval(STATE.alertsTimer);
+      STATE.alertsTimer = null;
+    }
+    STATE.alertsInitialized = false;
+  }
+
+  function toggleAlertsDropdown() {
+    const dd = document.getElementById('admin-alerts-dropdown');
+    if (!dd) return;
+    dd.classList.toggle('hidden');
+    if (!dd.classList.contains('hidden')) {
+      pollAdminAlerts();
     }
   }
 
-  async function logout() {
+  async function markAllAlertsRead() {
     try {
-      await apiFetch('/api/auth', { method: 'POST', body: JSON.stringify({ action: 'logout', scope: 'admin' }) });
-    } catch (e) {}
-    try { sessionStorage.removeItem(ADMIN_TOKEN_KEY); } catch (e) {}
-    STATE.admin = null;
-    renderAuthState();
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'mark_notifications_read', ids: [] })
+      });
+      STATE.alerts = STATE.alerts.map(a => Object.assign({}, a, { read: true }));
+      STATE.unreadAlertsCount = 0;
+      renderAlertsUi();
+    } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== TAB NAVIGATION ====================
-  function renderTabNav() {
+  async function openBookingFromAlert(alertId) {
+    const dd = document.getElementById('admin-alerts-dropdown');
+    if (dd) dd.classList.add('hidden');
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'mark_notifications_read', ids: [alertId] })
+      });
+    } catch (e) {}
+    await pollAdminAlerts();
+    STATE.taskFilter = 'pending';
+    await switchOpsTab('tasks');
+  }
+
+  // ==================== APP NAVIGATION (4 CLEAN TABS + SUBVIEWS) ====================
+  function getPrimaryNavKey(tabId) {
+    if (['tasks', 'overview', 'open', 'rescheduled', 'completed', 'cancelled'].includes(tabId)) return 'tasks';
+    if (tabId === 'customers') return 'customers';
+    if (['billing', 'invoices', 'payments'].includes(tabId)) return 'billing';
+    return 'more';
+  }
+
+  function renderNavState() {
+    const activePrimary = getPrimaryNavKey(STATE.activeTab);
+
+    // Desktop compact pill switcher
     const nav = document.getElementById('ops-admin-tabs');
-    if (!nav) return;
-    nav.innerHTML = TABS.map(t => {
-      const active = STATE.activeTab === t.id;
-      const cls = active
-        ? 'bg-brandBlue text-white shadow-sm border-brandBlue'
-        : (t.id === 'cms'
-            ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50');
-      return `<button type="button" onclick="FixflyAdmin.switchOpsTab('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold border transition whitespace-nowrap ${cls}">${esc(t.label)}</button>`;
-    }).join('');
+    if (nav) {
+      nav.innerHTML = PRIMARY_NAV.map(t => {
+        const active = activePrimary === t.id;
+        return `<button type="button" onclick="FixflyAdmin.switchOpsTab('${t.id}')" class="px-4 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${active ? 'bg-brandNavy text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}">${esc(t.label)}</button>`;
+      }).join('');
+    }
+
+    // Mobile bottom bar
+    const bnav = document.getElementById('admin-bottom-nav');
+    if (bnav) {
+      bnav.querySelectorAll('.admin-bnav-btn').forEach(btn => {
+        const match = btn.getAttribute('data-anav') === activePrimary;
+        btn.classList.toggle('is-active', match);
+        btn.setAttribute('aria-current', match ? 'page' : 'false');
+      });
+    }
+  }
+
+  async function selectTaskFilter(filter) {
+    STATE.taskFilter = filter; // 'pending' | 'completed' | 'cancelled'
+    await switchOpsTab('tasks');
   }
 
   async function switchOpsTab(tabId) {
+    // Map legacy aliases seamlessly to the clean app layout
+    if (tabId === 'overview' || tabId === 'open' || tabId === 'rescheduled') {
+      STATE.taskFilter = 'pending';
+      tabId = 'tasks';
+    } else if (tabId === 'completed') {
+      STATE.taskFilter = 'completed';
+      tabId = 'tasks';
+    } else if (tabId === 'cancelled') {
+      STATE.taskFilter = 'cancelled';
+      tabId = 'tasks';
+    } else if (tabId === 'invoices') {
+      STATE.billingSubTab = 'invoices';
+      tabId = 'billing';
+    } else if (tabId === 'payments') {
+      STATE.billingSubTab = 'payments';
+      tabId = 'billing';
+    }
+
     STATE.activeTab = tabId;
-    renderTabNav();
+    renderNavState();
 
     const content = document.getElementById('ops-admin-content');
     const cms = document.getElementById('legacy-cms-container');
     if (tabId === 'cms') {
-      if (content) content.classList.add('hidden');
+      if (content) {
+        content.classList.remove('hidden');
+        content.innerHTML = `
+          <div class="flex items-center justify-between bg-white rounded-2xl p-3.5 border border-slate-200">
+            <button type="button" onclick="FixflyAdmin.switchOpsTab('more')" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue">← Back to More</button>
+            <span class="text-xs font-bold text-slate-500">Website CMS Mode</span>
+          </div>`;
+      }
       if (cms) cms.classList.remove('hidden');
       return;
     }
@@ -356,34 +446,40 @@
     if (cms) cms.classList.add('hidden');
     if (content) {
       content.classList.remove('hidden');
-      content.innerHTML = `<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 text-sm text-slate-500 font-semibold">Loading ${esc(tabId)}...</div>`;
+      content.innerHTML = `
+        <div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-2.5">
+          <div class="w-7 h-7 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <div class="text-xs text-slate-500 font-semibold">Loading...</div>
+        </div>`;
     }
 
     try {
-      if (tabId === 'overview') {
-        STATE.overview = await apiFetch('/api/admin?view=overview');
-        renderOverview();
-      } else if (['open', 'rescheduled', 'completed', 'cancelled'].includes(tabId)) {
-        const [bRes, eRes] = await Promise.all([
-          apiFetch('/api/bookings?status=' + encodeURIComponent(tabId) + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : '')),
+      if (tabId === 'tasks') {
+        const [ovRes, bRes, eRes] = await Promise.all([
+          apiFetch('/api/admin?view=overview'),
+          apiFetch('/api/bookings?status=' + encodeURIComponent(STATE.taskFilter) + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : '')),
           apiFetch('/api/admin?view=engineers')
         ]);
+        STATE.overview = ovRes;
         STATE.bookings = bRes.bookings || [];
         STATE.engineers = eRes.engineers || [];
-        renderBookingsTab(tabId);
+        renderTasksHome();
       } else if (tabId === 'customers') {
         const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : ''));
         STATE.customers = res.customers || [];
         renderCustomersTab();
-      } else if (tabId === 'payments') {
-        const res = await apiFetch('/api/admin?view=payments');
-        STATE.payments = res.payments || [];
-        STATE.outstandingInvoices = res.outstandingInvoices || [];
-        renderPaymentsTab();
-      } else if (tabId === 'invoices') {
-        const res = await apiFetch('/api/invoices');
-        STATE.invoices = res.invoices || [];
-        renderInvoicesTab();
+      } else if (tabId === 'billing') {
+        const [invRes, payRes] = await Promise.all([
+          apiFetch('/api/invoices'),
+          apiFetch('/api/admin?view=payments')
+        ]);
+        STATE.invoices = invRes.invoices || [];
+        STATE.payments = payRes.payments || [];
+        STATE.outstandingInvoices = payRes.outstandingInvoices || [];
+        renderBillingTab();
+      } else if (tabId === 'more') {
+        STATE.overview = await apiFetch('/api/admin?view=overview');
+        renderMoreHub();
       } else if (tabId === 'services') {
         const res = await apiFetch('/api/admin?view=services');
         STATE.services = res.services || [];
@@ -400,7 +496,6 @@
         const qs = new URLSearchParams({ view: 'reports' });
         if (STATE.reportFilters.dateFrom) qs.set('dateFrom', STATE.reportFilters.dateFrom);
         if (STATE.reportFilters.dateTo) qs.set('dateTo', STATE.reportFilters.dateTo);
-        if (STATE.reportFilters.status) qs.set('status', STATE.reportFilters.status);
         const [rRes, wRes, nRes] = await Promise.all([
           apiFetch('/api/admin?' + qs.toString()),
           apiFetch('/api/warranty'),
@@ -418,225 +513,157 @@
         renderSettingsTab();
       }
     } catch (err) {
-      if (content) {
-        content.innerHTML = `<div class="bg-rose-50 border border-rose-200 rounded-3xl p-6 text-sm text-rose-700 font-semibold">${esc(err.message)}</div>`;
+      if (tabId === 'tasks') {
+        renderTasksHome(err.message);
+      } else if (content) {
+        content.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-3xl p-5 text-xs sm:text-sm text-amber-900 font-semibold space-y-1.5">
+          <div>Backend sync note: ${esc(err.message)}</div>
+          <div class="text-[11px] font-normal text-amber-800">Push & redeploy this latest code to Vercel so live API endpoints sync automatically.</div>
+        </div>`;
       }
     }
   }
 
-  // ==================== 1. OVERVIEW TAB ====================
-  function renderOverview() {
+  // ==================== 1. ADMIN HOME DASHBOARD (3 BIG TASK CARDS + ADD NEW TASK) ====================
+  function renderTasksHome(syncNotice) {
     const el = document.getElementById('ops-admin-content');
-    const ov = STATE.overview || {};
-    const k = ov.kpis || {};
-    const r = ov.readiness || {};
+    if (!el) return;
+    const k = (STATE.overview && STATE.overview.kpis) || {};
+    const pendingCount = k.pendingTasks != null ? k.pendingTasks : ((k.openBookings || 0) + (k.rescheduledBookings || 0));
+    const completedCount = k.completedBookings || 0;
+    const cancelledCount = k.cancelledBookings || 0;
 
-    const kpiCard = (label, value, tone) => `
-      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">${esc(label)}</div>
-        <div class="text-2xl font-extrabold font-heading mt-1 ${tone || 'text-brandNavy'}">${esc(value)}</div>
-      </div>`;
-
-    el.innerHTML = `
-      <div class="space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">Operational Overview</h2>
-            <p class="text-xs text-slate-500">Live figures in INR (₹), Asia/Kolkata time. Cancelled bookings are strictly excluded from revenue.</p>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2.5 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Create Manual Booking</button>
-            <button type="button" onclick="FixflyAdmin.switchOpsTab('overview')" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold">↻ Refresh</button>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          ${kpiCard('Open Bookings', k.openBookings || 0, 'text-brandBlue')}
-          ${kpiCard("Today's Bookings", k.todayBookings || 0, 'text-indigo-700')}
-          ${kpiCard('Rescheduled', k.rescheduledBookings || 0, 'text-amber-700')}
-          ${kpiCard('Completed', k.completedBookings || 0, 'text-emerald-700')}
-          ${kpiCard('Cancelled', k.cancelledBookings || 0, 'text-rose-700')}
-          ${kpiCard('Customers', k.customerCount || 0, 'text-brandNavy')}
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          ${kpiCard('Total Billed (Completed)', formatInr(k.totalBilled || 0), 'text-brandNavy')}
-          ${kpiCard('Amount Received', formatInr(k.amountReceived || 0), 'text-emerald-700')}
-          ${kpiCard('Pending Balance', formatInr(k.pendingBalance || 0), Number(k.pendingBalance || 0) > 0 ? 'text-rose-600' : 'text-slate-700')}
-          ${kpiCard('Open Warranty Claims', k.openWarrantyClaims || 0, 'text-amber-700')}
-        </div>
-
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold text-brandNavy">Server Integration Readiness (Vercel Env Vars)</h3>
-            <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Standard Service Billing Active</span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            ${['firebaseAdmin', 'firebaseStorage', 'email', 'whatsapp'].map(key => {
-              const item = r[key] || { status: 'pending_config' };
-              const names = { firebaseAdmin: 'Firebase Firestore', firebaseStorage: 'Firebase Storage', email: 'Email (info@fixfly.in)', whatsapp: 'WhatsApp Cloud API' };
-              return `
-                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                  <div>
-                    <div class="font-bold text-brandNavy">${names[key]}</div>
-                    <div class="text-[11px] text-slate-500">${esc(item.provider || item.mode || '')}</div>
-                  </div>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(item.status)}">${esc(item.status)}</span>
-                </div>`;
-            }).join('')}
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-extrabold text-brandNavy">Recent Bookings</h3>
-              <button type="button" onclick="FixflyAdmin.switchOpsTab('open')" class="text-xs font-bold text-brandBlue hover:underline">View Open →</button>
-            </div>
-            ${(ov.recentBookings || []).length === 0
-              ? '<div class="text-xs text-slate-500 py-4">No bookings yet.</div>'
-              : `<div class="space-y-2">${ov.recentBookings.map(b => `
-                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                    <div>
-                      <div class="font-bold text-brandNavy">${esc(b.bookingCode)} — ${esc(b.customerName)}</div>
-                      <div class="text-slate-500">${esc(b.deviceCategory)} • ${esc(b.issueSummary).slice(0, 60)}</div>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(b.status)}">${esc(b.status)}</span>
-                  </div>`).join('')}</div>`}
-          </div>
-
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-extrabold text-brandNavy">Recent Warranty Claims</h3>
-              <button type="button" onclick="FixflyAdmin.switchOpsTab('reports')" class="text-xs font-bold text-brandBlue hover:underline">Manage Claims →</button>
-            </div>
-            ${(ov.recentClaims || []).length === 0
-              ? '<div class="text-xs text-slate-500 py-4">No warranty claims submitted yet.</div>'
-              : `<div class="space-y-2">${ov.recentClaims.map(c => `
-                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
-                    <div>
-                      <div class="font-bold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)}</div>
-                      <div class="text-slate-500">${esc(c.customerName)} (${esc(c.bookingCode)})</div>
-                    </div>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(c.status)}">${esc(c.status)}</span>
-                  </div>`).join('')}</div>`}
-          </div>
-        </div>
-      </div>`;
-  }
-
-  // ==================== 2-5. BOOKINGS TABS (Open, Rescheduled, Completed, Cancelled) ====================
-  function renderBookingsTab(tabId) {
-    const el = document.getElementById('ops-admin-content');
-    const titles = {
-      open: 'Open Bookings (New / Confirmed / In Progress)',
-      rescheduled: 'Rescheduled Bookings',
-      completed: 'Completed Bookings & Standard Invoices',
-      cancelled: 'Cancelled Bookings (Preserved History)'
+    const filterTitles = {
+      pending: 'Pending Tasks',
+      completed: 'Completed Tasks',
+      cancelled: 'Cancelled Tasks'
     };
 
-    const cards = STATE.bookings.map(b => {
-      const canAct = ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status);
-      const reschedEvents = (b.events || []).filter(e => e.type === 'rescheduled');
-      const privateNotes = Array.isArray(b.privateAdminNotes) ? b.privateAdminNotes : [];
-      const items = Array.isArray(b.items) ? b.items : [];
+    const cardsHtml = STATE.bookings.map(b => {
+      const deviceText = formatDeviceDisplay(b);
+      const ns = b.notificationSummary || null;
+      const waMeta = ns ? notifStatusMeta(ns.whatsappStatus) : null;
+      const emMeta = ns ? notifStatusMeta(ns.emailStatus) : null;
+      const waDigits = String(b.customerPhoneE164 || b.customerPhone || '').replace(/\D+/g, '');
 
       return `
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-2xs space-y-3">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass(b.status)}">${esc(b.status)}</span>
-                <span class="text-[11px] text-slate-500">${b.source === 'admin_manual' ? 'Admin Created' : 'Customer Web'}</span>
-                ${b.invoiceNumber ? `<span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">${esc(b.invoiceNumber)}</span>` : ''}
-              </div>
-              <h3 class="text-base font-extrabold text-brandNavy font-heading mt-1.5">${esc(b.customerName)} • <span class="text-brandBlue">${esc(b.deviceCategory)}</span></h3>
-              <div class="text-xs text-slate-600 mt-0.5">${esc(b.customerPhone)} ${b.customerEmail ? '• ' + esc(b.customerEmail) : ''}</div>
+        <div onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="admin-task-card bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-brandBlue/40 cursor-pointer space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-mono text-[11px] font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${badgeClass(b.status)}">${esc(b.status)}</span>
             </div>
-            <div class="text-left sm:text-right text-xs">
-              <div class="font-bold text-slate-800">${esc(formatDate(b.preferredDate))}</div>
-              <div class="text-slate-500">${esc(b.preferredTime || '')}</div>
-              ${b.assignedEngineerName ? `<div class="mt-1 font-semibold text-brandBlue">Engineer: ${esc(b.assignedEngineerName)}</div>` : ''}
-            </div>
+            <span class="text-[11px] font-semibold text-slate-400 whitespace-nowrap">${esc(formatDate(b.preferredDate || b.createdAt))}</span>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-slate-700 bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
-            <div><strong>Issue:</strong> ${esc(b.issueSummary)}</div>
-            <div><strong>Address:</strong> ${esc(b.serviceAddress)}</div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-base font-extrabold text-brandNavy font-heading truncate">${esc(b.customerName || 'Walk-in Customer')}</div>
+              ${b.invoiceNumber ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 flex-shrink-0">${esc(b.invoiceNumber)}</span>` : ''}
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <div class="inline-flex items-center gap-1.5 font-bold ${b.customerPhone ? 'text-emerald-700' : 'text-slate-400'}">
+                <span>📱</span>
+                <span>${esc(b.customerPhone || 'No WhatsApp')}</span>
+              </div>
+              <div class="inline-flex items-center gap-1.5 font-bold text-brandBlue">
+                <span>💻</span>
+                <span>${esc(deviceText)}</span>
+              </div>
+            </div>
+
+            <p class="text-xs text-slate-600 line-clamp-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+              <span class="font-bold text-slate-700">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}
+            </p>
           </div>
 
-          ${reschedEvents.length > 0 ? `
-            <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs space-y-2">
-              <div class="font-extrabold text-amber-900">Reschedule History (${reschedEvents.length})</div>
-              ${reschedEvents.map(ev => `
-                <div class="border-t border-amber-200/70 pt-2 first:border-0 first:pt-0 space-y-1">
-                  <div><strong>${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)} → ${esc(formatDate(ev.newDate))} ${esc(ev.newTime)}</strong></div>
-                  <div>Reason: ${esc(ev.reason)} <span class="text-amber-700">(${esc(ev.actorLabel)})</span></div>
-                  ${Array.isArray(ev.images) && ev.images.length > 0 ? `
-                    <div class="flex flex-wrap gap-2 pt-1">
-                      ${ev.images.map(img => `<a href="${esc(img.url)}" target="_blank" rel="noopener"><img src="${esc(img.url)}" alt="${esc(img.fileName)}" class="w-20 h-16 object-cover rounded-lg border border-amber-300"></a>`).join('')}
-                    </div>` : ''}
-                </div>`).join('')}
+          ${ns ? `
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: ${esc(waMeta.label)}</span>
+              <span class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls}">Email: ${esc(emMeta.label)}</span>
             </div>` : ''}
 
-          ${b.status === 'Completed' ? `
-            <div class="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200 text-xs space-y-2">
-              <div><strong>Resolution Note:</strong> ${esc(b.resolutionNote)}</div>
-              <div class="flex flex-wrap gap-4">
-                <span>Total: <strong>${esc(formatInr(b.grandTotal))}</strong></span>
-                <span>Paid: <strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong> (${esc(b.paymentStatus)})</span>
-                <span>Balance: <strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></span>
-              </div>
-              ${items.length > 0 ? `
-                <div class="pt-1 border-t border-emerald-200/70 space-y-1">
-                  <div class="font-bold text-brandNavy">Spare Parts &amp; Warranty:</div>
-                  ${items.map(it => `<div>• ${esc(it.partName)} × ${esc(it.quantity)} (${esc(formatInr(it.lineTotal))}) — <strong>${esc(it.warrantyLabel)}</strong>${it.warrantyExpiry ? ' (till ' + esc(formatDate(it.warrantyExpiry)) + ')' : ''}</div>`).join('')}
-                </div>` : ''}
-            </div>` : ''}
-
-          ${b.status === 'Cancelled' ? `
-            <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
-              <div><strong>Cancellation Reason:</strong> ${esc(b.cancellationReason)}</div>
-              ${b.cancellationCustomerNote ? `<div><strong>Customer Note:</strong> ${esc(b.cancellationCustomerNote)}</div>` : ''}
-              <div><strong>Payment Status:</strong> ${esc(b.paymentStatus || 'Unpaid')} • Cancelled on ${esc(formatDate(b.cancelledAt))}</div>
-            </div>` : ''}
-
-          ${privateNotes.length > 0 ? `
-            <div class="p-3 rounded-2xl bg-slate-100 border border-slate-200 text-[11px] text-slate-700 space-y-1">
-              <div class="font-extrabold text-slate-600 uppercase tracking-wider">Private Internal Admin Notes (Hidden from Customer)</div>
-              ${privateNotes.map(n => `<div>• ${esc(n.note)} <span class="text-slate-400">(${esc(n.createdBy)})</span></div>`).join('')}
-            </div>` : ''}
-
-          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-            ${canAct ? `
-              <button type="button" onclick="FixflyAdmin.openCompleteModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition">✓ Complete Task</button>
-              <button type="button" onclick="FixflyAdmin.openRescheduleModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-2xs transition">📅 Reschedule Task</button>
-              <button type="button" onclick="FixflyAdmin.openCancelModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition">✕ Cancel Task</button>
-              <button type="button" onclick="FixflyAdmin.openStatusModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">👤 Assign / Status</button>
-            ` : ''}
-            ${b.invoice ? `
-              <a href="${esc(b.invoice.pdfUrl)}" target="_blank" rel="noopener" class="px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-bold transition">📄 View Invoice PDF</a>
-              <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(b.invoice.id)}', '${esc(b.invoice.invoiceNumber)}', ${Number(b.invoice.balanceDue || 0)})" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue border border-blue-200 text-xs font-bold transition">💳 Record Payment</button>
-            ` : ''}
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100" onclick="event.stopPropagation()">
+            <div class="flex items-center gap-1.5">
+              ${waDigits ? `
+                <a href="tel:+${esc(waDigits)}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📞 Call</a>
+                <a href="https://wa.me/${esc(waDigits)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
+              ` : ''}
+            </div>
+            <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer">
+              Update Task →
+            </button>
           </div>
         </div>`;
     }).join('');
 
     el.innerHTML = `
       <div class="space-y-4">
+        ${syncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-2">
+          <span><strong>Live API Sync:</strong> ${esc(syncNotice)} — deploy latest backend to Vercel for live data.</span>
+          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0">Retry</button>
+        </div>` : ''}
+        <!-- Prominent + Add New Task CTA -->
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">${esc(titles[tabId] || 'Bookings')} (${STATE.bookings.length})</h2>
+            <h1 class="text-xl sm:text-2xl font-extrabold text-brandNavy font-heading">Tasks Dashboard</h1>
+            <p class="text-xs text-slate-500">Tap any card to view tasks or update status</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search ID, name, phone..." oninput="FixflyAdmin.handleSearchInput(this.value, '${tabId}')" class="text-xs bg-white border border-slate-300 rounded-xl px-3.5 py-2 w-56">
-            ${tabId === 'open' ? `<button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Create Manual Booking</button>` : ''}
-          </div>
+          <button type="button" id="dashboard-add-task-btn" onclick="FixflyAdmin.openCreateBookingModal()" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-brandBlue to-brandSky hover:brightness-105 text-white font-extrabold text-sm py-3.5 px-6 rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.98] transition cursor-pointer">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
+            <span>Add New Task</span>
+          </button>
         </div>
+
+        <!-- 3 BIG CLEAN TASK CARDS (Pending / Completed / Cancelled) -->
+        <div id="admin-home-task-cards" class="grid grid-cols-3 gap-2.5 sm:gap-4">
+          <button type="button" id="task-tab-pending" onclick="FixflyAdmin.selectTaskFilter('pending')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'pending' ? 'bg-blue-50/90 border-brandBlue shadow-md ring-2 ring-brandBlue/15' : 'bg-white border-slate-200 hover:border-brandBlue/40'}">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'pending' ? 'bg-brandBlue text-white' : 'bg-blue-50 text-brandBlue'} flex items-center justify-center mb-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </div>
+            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-brandNavy leading-none">${pendingCount}</div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Pending Tasks</div>
+          </button>
+
+          <button type="button" id="task-tab-completed" onclick="FixflyAdmin.selectTaskFilter('completed')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'completed' ? 'bg-emerald-50/90 border-emerald-600 shadow-md ring-2 ring-emerald-600/15' : 'bg-white border-slate-200 hover:border-emerald-400'}">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'completed' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-600'} flex items-center justify-center mb-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"/></svg>
+            </div>
+            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-emerald-700 leading-none">${completedCount}</div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Completed Tasks</div>
+          </button>
+
+          <button type="button" id="task-tab-cancelled" onclick="FixflyAdmin.selectTaskFilter('cancelled')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'cancelled' ? 'bg-rose-50/90 border-rose-500 shadow-md ring-2 ring-rose-500/15' : 'bg-white border-slate-200 hover:border-rose-300'}">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'cancelled' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'} flex items-center justify-center mb-2">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </div>
+            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-rose-700 leading-none">${cancelledCount}</div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Cancelled Tasks</div>
+          </button>
+        </div>
+
+        <!-- Search + Active Section Title -->
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search ${esc(filterTitles[STATE.taskFilter])} by name, phone, model, ID..." oninput="FixflyAdmin.handleSearchInput(this.value, 'tasks')" class="w-full text-xs sm:text-sm bg-white border border-slate-200 focus:border-brandBlue rounded-2xl pl-10 pr-4 py-3 text-slate-800 focus:outline-none shadow-2xs">
+          </div>
+          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" aria-label="Refresh Tasks" class="p-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 shadow-2xs transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-sm font-extrabold text-brandNavy uppercase tracking-wider">${esc(filterTitles[STATE.taskFilter])} (${STATE.bookings.length})</h2>
+        </div>
+
         ${STATE.bookings.length === 0
-          ? `<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 text-sm text-slate-500">No bookings found in this status.</div>`
-          : `<div class="space-y-4">${cards}</div>`}
+          ? `<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-3">
+               <div class="text-sm font-bold text-slate-600">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
+               ${STATE.taskFilter === 'pending' ? `<button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-5 py-2.5 rounded-2xl bg-brandBlue text-white text-xs font-extrabold shadow">+ Add New Task</button>` : ''}
+             </div>`
+          : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">${cardsHtml}</div>`}
       </div>`;
   }
 
@@ -647,35 +674,175 @@
     searchDebounce = setTimeout(() => switchOpsTab(tabId), 260);
   }
 
-  // ==================== 6. CUSTOMERS TAB ====================
+  // ==================== TASK DETAIL & QUICK ACTION SHEET ====================
+  function openTaskDetailModal(bookingId) {
+    const b = STATE.bookings.find(x => x.id === bookingId);
+    if (!b) return;
+    STATE.modalBooking = b;
+    const canAct = ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status);
+    const deviceText = formatDeviceDisplay(b);
+    const ns = b.notificationSummary || {};
+    const waMeta = notifStatusMeta(ns.whatsappStatus);
+    const emMeta = notifStatusMeta(ns.emailStatus);
+    const reschedEvents = (b.events || []).filter(e => e.type === 'rescheduled');
+    const items = Array.isArray(b.items) ? b.items : [];
+    const engOpts = STATE.engineers.map(e => `<option value="${esc(e.id)}" ${b.assignedEngineerId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.city)})</option>`).join('');
+
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
+              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${badgeClass(b.status)}">${esc(b.status)}</span>
+            </div>
+            <h3 class="text-lg font-extrabold text-brandNavy font-heading mt-1.5">${esc(b.customerName || 'Walk-in Customer')}</h3>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold">✕</button>
+        </div>
+
+        <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 text-xs space-y-2 text-slate-700">
+          <div class="flex justify-between gap-2"><span class="text-slate-500">WhatsApp:</span><strong class="text-brandNavy">${esc(b.customerPhone || 'Not provided')}</strong></div>
+          <div class="flex justify-between gap-2"><span class="text-slate-500">Email:</span><strong class="text-brandNavy">${esc(b.customerEmail || 'Not provided')}</strong></div>
+          <div class="flex justify-between gap-2"><span class="text-slate-500">Device / Model:</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
+          <div class="flex justify-between gap-2"><span class="text-slate-500">Schedule:</span><strong>${esc(formatDate(b.preferredDate))}${b.preferredTime ? ' • ' + esc(b.preferredTime) : ''}</strong></div>
+          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+          <div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
+        </div>
+
+        <!-- Honest Customer Notification Status -->
+        <div class="rounded-2xl p-3.5 bg-white border border-slate-200 text-xs space-y-2">
+          <div class="font-extrabold text-brandNavy">Customer Notification Delivery</div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-600">WhatsApp:</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${waMeta.cls}">${esc(waMeta.label)}</span>
+          </div>
+          ${ns.whatsappError && ns.whatsappStatus !== 'sent' ? `<div class="text-[11px] text-slate-500">${esc(ns.whatsappError)}</div>` : ''}
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-600">Email:</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${emMeta.cls}">${esc(emMeta.label)}</span>
+          </div>
+          ${ns.emailError && ns.emailStatus !== 'sent' ? `<div class="text-[11px] text-slate-500">${esc(ns.emailError)}</div>` : ''}
+          <div class="flex flex-wrap gap-2 pt-1">
+            ${ns.whatsappFallbackUrl ? `<a href="${esc(ns.whatsappFallbackUrl)}" target="_blank" rel="noopener" class="flex-1 text-center py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold text-[11px]">💬 Send on WhatsApp</a>` : ''}
+            ${ns.trackingUrl ? `<button type="button" onclick="FixflyAdmin.copyText('${esc(ns.trackingUrl)}', 'Tracking link')" class="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-[11px]">🔗 Copy Status Link</button>` : ''}
+          </div>
+        </div>
+
+        ${canAct ? `
+          <!-- Quick Status & Engineer Bar -->
+          <div class="rounded-2xl p-3.5 bg-blue-50/50 border border-blue-200 space-y-2.5 text-xs">
+            <div class="font-extrabold text-brandNavy">Quick Status Update</div>
+            <div class="grid grid-cols-3 gap-2">
+              ${['New', 'Confirmed', 'In Progress'].map(st => `
+                <button type="button" onclick="FixflyAdmin.quickSetStatus('${esc(b.id)}', '${st}')" class="py-2.5 px-2 rounded-xl font-bold text-xs border transition cursor-pointer ${b.status === st ? 'bg-brandBlue text-white border-brandBlue shadow-xs' : 'bg-white text-slate-700 border-slate-200 hover:border-brandBlue'}">${st}</button>
+              `).join('')}
+            </div>
+            <div class="flex gap-2">
+              <select id="td-eng-id" class="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                <option value="">Assign Engineer (Optional)</option>
+                ${engOpts}
+              </select>
+              <button type="button" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-brandNavy text-white font-bold text-xs">Save</button>
+            </div>
+          </div>
+
+          <!-- Large Touch-Friendly Lifecycle Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <button type="button" onclick="FixflyAdmin.openCompleteModal('${esc(b.id)}')" class="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs active:scale-95 transition">✓ Complete Task</button>
+            <button type="button" onclick="FixflyAdmin.openRescheduleModal('${esc(b.id)}')" class="py-3 px-4 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-xs active:scale-95 transition">📅 Reschedule</button>
+            <button type="button" onclick="FixflyAdmin.openCancelModal('${esc(b.id)}')" class="py-3 px-4 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold active:scale-95 transition">✕ Cancel Task</button>
+          </div>` : ''}
+
+        ${b.status === 'Completed' ? `
+          <div class="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-xs space-y-2">
+            <div><strong>Work Done:</strong> ${esc(b.resolutionNote)}</div>
+            <div class="flex flex-wrap gap-3">
+              <span>Total: <strong>${esc(formatInr(b.grandTotal))}</strong></span>
+              <span>Paid: <strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></span>
+              <span>Balance: <strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></span>
+            </div>
+            ${items.length > 0 ? `<div class="pt-1 border-t border-emerald-200/70 space-y-0.5">${items.map(it => `<div>• ${esc(it.partName)} × ${esc(it.quantity)} (${esc(formatInr(it.lineTotal))}) — <strong>${esc(it.warrantyLabel)}</strong></div>`).join('')}</div>` : ''}
+            ${b.invoice ? `
+              <div class="flex gap-2 pt-2">
+                <a href="${esc(b.invoice.pdfUrl)}" target="_blank" rel="noopener" class="flex-1 text-center py-2.5 rounded-xl bg-brandNavy text-white font-bold">📄 Invoice PDF</a>
+                <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(b.invoice.id)}', '${esc(b.invoice.invoiceNumber)}', ${Number(b.invoice.balanceDue || 0)})" class="flex-1 py-2.5 rounded-xl bg-brandBlue text-white font-bold">💳 Record Payment</button>
+              </div>` : ''}
+          </div>` : ''}
+
+        ${b.status === 'Cancelled' ? `
+          <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
+            <div><strong>Cancellation Reason:</strong> ${esc(b.cancellationReason || 'Cancelled')}</div>
+            ${b.cancellationCustomerNote ? `<div><strong>Note:</strong> ${esc(b.cancellationCustomerNote)}</div>` : ''}
+          </div>` : ''}
+
+        ${reschedEvents.length > 0 ? `
+          <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 text-xs space-y-2">
+            <div class="font-extrabold text-amber-900">Reschedule History (${reschedEvents.length})</div>
+            ${reschedEvents.map(ev => `
+              <div class="border-t border-amber-200/70 pt-1.5 first:border-0 first:pt-0">
+                <div><strong>${esc(formatDate(ev.newDate))} ${esc(ev.newTime)}</strong> — ${esc(ev.reason)}</div>
+              </div>`).join('')}
+          </div>` : ''}
+      </div>`);
+  }
+
+  async function quickSetStatus(bookingId, newStatus) {
+    try {
+      await apiFetch('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'update_status', bookingId, status: newStatus })
+      });
+      showToast('Status updated to ' + newStatus);
+      closeModal();
+      await switchOpsTab('tasks');
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  async function quickAssignEngineer(bookingId) {
+    const sel = document.getElementById('td-eng-id');
+    const engId = sel ? sel.value : '';
+    try {
+      await apiFetch('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({ action: 'update_status', bookingId, assignedEngineerId: engId })
+      });
+      showToast('Engineer updated.');
+      closeModal();
+      await switchOpsTab('tasks');
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  // ==================== 2. CUSTOMERS TAB ====================
   function renderCustomersTab() {
     const el = document.getElementById('ops-admin-content');
     el.innerHTML = `
       <div class="space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h2 class="text-xl font-extrabold text-brandNavy font-heading">Customers (${STATE.customers.length})</h2>
-          <input type="search" value="${esc(STATE.searchQuery)}" placeholder="Search customer name, phone, email..." oninput="FixflyAdmin.handleSearchInput(this.value, 'customers')" class="text-xs bg-white border border-slate-300 rounded-xl px-3.5 py-2 w-64">
+          <h1 class="text-xl font-extrabold text-brandNavy font-heading">Customers (${STATE.customers.length})</h1>
+          <input type="search" value="${esc(STATE.searchQuery)}" placeholder="Search customer name, WhatsApp, email..." oninput="FixflyAdmin.handleSearchInput(this.value, 'customers')" class="text-xs bg-white border border-slate-200 rounded-2xl px-4 py-2.5 w-full sm:w-64">
         </div>
         ${STATE.customers.length === 0
-          ? '<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 text-sm text-slate-500">No customers registered yet.</div>'
+          ? '<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 text-sm text-slate-500">No customers yet.</div>'
           : `<div class="space-y-3">${STATE.customers.map(c => `
-              <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-2">
+              <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 space-y-2">
                 <div class="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div class="text-base font-extrabold text-brandNavy">${esc(c.name)}</div>
-                    <div class="text-xs text-slate-600">${esc(c.phoneDisplay || c.phoneE164)} ${c.email ? '• ' + esc(c.email) : ''}</div>
-                    <div class="text-[11px] text-slate-500 mt-0.5">${esc(c.address || 'No address saved')}</div>
+                    <div class="text-xs text-slate-600">${esc(c.phoneDisplay || 'No WhatsApp')} ${c.email ? '• ' + esc(c.email) : ''}</div>
+                    ${c.address ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(c.address)}</div>` : ''}
                   </div>
                   <div class="text-left sm:text-right text-xs space-y-0.5">
-                    <div>Bookings: <strong>${esc(c.bookingCount)}</strong> • Devices: <strong>${esc((c.devices || []).join(', ') || '—')}</strong></div>
-                    <div>Billed: <strong>${esc(formatInr(c.totalBilled))}</strong> • Paid: <strong class="text-emerald-700">${esc(formatInr(c.totalPaid))}</strong> • Pending: <strong class="${Number(c.pendingBalance || 0) > 0 ? 'text-rose-600' : 'text-slate-700'}">${esc(formatInr(c.pendingBalance))}</strong></div>
+                    <div>Tasks: <strong>${esc(c.bookingCount)}</strong></div>
+                    <div>Billed: <strong>${esc(formatInr(c.totalBilled))}</strong> • Paid: <strong class="text-emerald-700">${esc(formatInr(c.totalPaid))}</strong></div>
                   </div>
                 </div>
                 ${(c.bookings || []).length > 0 ? `
-                  <div class="pt-2 border-t border-slate-100 flex flex-wrap gap-2">
+                  <div class="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
                     ${c.bookings.map(b => `
-                      <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200">
-                        <strong class="font-mono">${esc(b.bookingCode)}</strong> ${esc(b.deviceCategory)}
+                      <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200">
+                        <strong class="font-mono">${esc(b.bookingCode)}</strong>
                         <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${badgeClass(b.status)}">${esc(b.status)}</span>
                       </span>`).join('')}
                   </div>` : ''}
@@ -683,130 +850,176 @@
       </div>`;
   }
 
-  // ==================== 7. PAYMENTS TAB ====================
-  function renderPaymentsTab() {
-    const el = document.getElementById('ops-admin-content');
-    el.innerHTML = `
-      <div class="space-y-6">
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Outstanding Invoices (${STATE.outstandingInvoices.length})</h2>
-          ${STATE.outstandingInvoices.length === 0
-            ? '<div class="text-xs text-slate-500 py-2">All completed invoices are fully settled.</div>'
-            : `<div class="space-y-2">${STATE.outstandingInvoices.map(inv => `
-                <div class="p-3.5 rounded-2xl bg-amber-50/60 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div class="font-bold text-brandNavy">${esc(inv.invoiceNumber)} • ${esc(inv.customerName)} (${esc(inv.bookingCode)})</div>
-                    <div class="text-slate-600">Total: ${esc(formatInr(inv.grandTotal))} • Paid: ${esc(formatInr(inv.amountPaid))} • Balance: <strong class="text-rose-700">${esc(formatInr(inv.balanceDue))}</strong></div>
-                  </div>
-                  <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(inv.id)}', '${esc(inv.invoiceNumber)}', ${Number(inv.balanceDue || 0)})" class="px-3.5 py-2 rounded-xl bg-brandBlue text-white text-xs font-bold">Record Payment</button>
-                </div>`).join('')}</div>`}
-        </div>
-
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 overflow-x-auto">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Payment Ledger (${STATE.payments.length})</h2>
-          ${STATE.payments.length === 0
-            ? '<div class="text-xs text-slate-500 py-2">No payment records logged yet.</div>'
-            : `<table class="w-full text-left text-xs border-collapse">
-                <thead><tr class="border-b border-slate-200 text-slate-500">
-                  <th class="py-2 pr-3">Date</th><th class="py-2 pr-3">Invoice / Booking</th><th class="py-2 pr-3">Customer</th><th class="py-2 pr-3">Amount</th><th class="py-2 pr-3">Method</th><th class="py-2 pr-3">Ref #</th><th class="py-2">Status</th>
-                </tr></thead>
-                <tbody>
-                  ${STATE.payments.map(p => `
-                    <tr class="border-b border-slate-100">
-                      <td class="py-2.5 pr-3 whitespace-nowrap">${esc(formatDate(p.paidAt || p.createdAt))}</td>
-                      <td class="py-2.5 pr-3 font-mono font-bold">${esc(p.invoiceNumber || p.bookingCode)}</td>
-                      <td class="py-2.5 pr-3">${esc(p.customerName)}</td>
-                      <td class="py-2.5 pr-3 font-extrabold text-brandNavy">${esc(formatInr(p.amount))}</td>
-                      <td class="py-2.5 pr-3">${esc(p.method)}</td>
-                      <td class="py-2.5 pr-3 font-mono text-slate-500">${esc(p.referenceNo || '—')}</td>
-                      <td class="py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(p.status)}">${esc(p.status)}</span></td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>`}
-        </div>
-      </div>`;
+  // ==================== 3. BILLING TAB (INVOICES + PAYMENTS) ====================
+  function setBillingSubTab(sub) {
+    STATE.billingSubTab = sub;
+    renderBillingTab();
   }
 
-  // ==================== 8. INVOICES TAB ====================
-  function renderInvoicesTab() {
+  function renderBillingTab() {
     const el = document.getElementById('ops-admin-content');
+    const isInv = STATE.billingSubTab !== 'payments';
+
     el.innerHTML = `
-      <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4 overflow-x-auto">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">Standard Service Invoices (${STATE.invoices.length})</h2>
-            <p class="text-xs text-slate-500">Branded standard service bills in INR (₹).</p>
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h1 class="text-xl font-extrabold text-brandNavy font-heading">Billing &amp; Invoices</h1>
+          <div class="flex bg-white p-1 rounded-2xl border border-slate-200 text-xs font-bold">
+            <button type="button" onclick="FixflyAdmin.setBillingSubTab('invoices')" class="px-4 py-2 rounded-xl transition ${isInv ? 'bg-brandBlue text-white shadow-xs' : 'text-slate-600'}">Invoices (${STATE.invoices.length})</button>
+            <button type="button" onclick="FixflyAdmin.setBillingSubTab('payments')" class="px-4 py-2 rounded-xl transition ${!isInv ? 'bg-brandBlue text-white shadow-xs' : 'text-slate-600'}">Payments (${STATE.payments.length})</button>
           </div>
         </div>
-        ${STATE.invoices.length === 0
-          ? '<div class="text-sm text-slate-500 py-6 text-center">No invoices generated yet. Complete an open booking to generate a Standard Service Invoice PDF.</div>'
-          : `<table class="w-full text-left text-xs border-collapse">
-              <thead><tr class="border-b border-slate-200 text-slate-500">
-                <th class="py-2 pr-3">Invoice #</th><th class="py-2 pr-3">Booking</th><th class="py-2 pr-3">Customer</th><th class="py-2 pr-3">Issued</th><th class="py-2 pr-3">Total</th><th class="py-2 pr-3">Paid</th><th class="py-2 pr-3">Balance</th><th class="py-2 pr-3">Status</th><th class="py-2">Actions</th>
-              </tr></thead>
-              <tbody>
-                ${STATE.invoices.map(inv => `
-                  <tr class="border-b border-slate-100">
-                    <td class="py-2.5 pr-3 font-mono font-bold text-brandNavy">${esc(inv.invoiceNumber)}</td>
-                    <td class="py-2.5 pr-3 font-mono">${esc(inv.bookingCode)}</td>
-                    <td class="py-2.5 pr-3">${esc(inv.customerName)}</td>
-                    <td class="py-2.5 pr-3 whitespace-nowrap">${esc(formatDate(inv.issuedAt))}</td>
-                    <td class="py-2.5 pr-3 font-bold">${esc(formatInr(inv.grandTotal))}</td>
-                    <td class="py-2.5 pr-3 text-emerald-700 font-bold">${esc(formatInr(inv.amountPaid))}</td>
-                    <td class="py-2.5 pr-3 font-bold ${Number(inv.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-slate-600'}">${esc(formatInr(inv.balanceDue))}</td>
-                    <td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(inv.paymentStatus)}">${esc(inv.paymentStatus)}</span></td>
-                    <td class="py-2.5 whitespace-nowrap space-x-1.5">
-                      <a href="${esc(inv.pdfUrl)}" target="_blank" rel="noopener" class="inline-block px-2.5 py-1 rounded-lg bg-brandNavy text-white font-bold">PDF</a>
-                      <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(inv.id)}', '${esc(inv.invoiceNumber)}', ${Number(inv.balanceDue || 0)})" class="px-2.5 py-1 rounded-lg bg-blue-50 text-brandBlue border border-blue-200 font-bold">Pay</button>
-                    </td>
-                  </tr>`).join('')}
-              </tbody>
-            </table>`}
+
+        ${isInv ? `
+          ${STATE.invoices.length === 0
+            ? '<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 text-sm text-slate-500">No invoices yet. Complete a pending task to generate a Standard Service Invoice PDF.</div>'
+            : `<div class="space-y-3">${STATE.invoices.map(inv => `
+                <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-extrabold text-brandNavy">${esc(inv.invoiceNumber)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(inv.paymentStatus)}">${esc(inv.paymentStatus)}</span>
+                    </div>
+                    <div class="font-bold text-slate-800">${esc(inv.customerName)} <span class="font-mono text-slate-400">(${esc(inv.bookingCode)})</span></div>
+                    <div class="text-slate-600">Total: <strong>${esc(formatInr(inv.grandTotal))}</strong> • Paid: <strong class="text-emerald-700">${esc(formatInr(inv.amountPaid))}</strong> • Balance: <strong class="${Number(inv.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-slate-600'}">${esc(formatInr(inv.balanceDue))}</strong></div>
+                  </div>
+                  <div class="flex gap-2">
+                    <a href="${esc(inv.pdfUrl)}" target="_blank" rel="noopener" class="px-4 py-2.5 rounded-xl bg-brandNavy text-white font-bold">📄 PDF</a>
+                    <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(inv.id)}', '${esc(inv.invoiceNumber)}', ${Number(inv.balanceDue || 0)})" class="px-4 py-2.5 rounded-xl bg-blue-50 text-brandBlue border border-blue-200 font-bold">💳 Pay</button>
+                  </div>
+                </div>`).join('')}</div>`}
+        ` : `
+          <div class="space-y-4">
+            ${STATE.outstandingInvoices.length > 0 ? `
+              <div class="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200 space-y-2.5">
+                <div class="text-sm font-extrabold text-amber-900">Outstanding Balances (${STATE.outstandingInvoices.length})</div>
+                ${STATE.outstandingInvoices.map(inv => `
+                  <div class="p-3 rounded-2xl bg-amber-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div class="font-bold text-brandNavy">${esc(inv.invoiceNumber)} • ${esc(inv.customerName)}</div>
+                      <div class="text-slate-600">Balance Due: <strong class="text-rose-700">${esc(formatInr(inv.balanceDue))}</strong></div>
+                    </div>
+                    <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(inv.id)}', '${esc(inv.invoiceNumber)}', ${Number(inv.balanceDue || 0)})" class="px-3.5 py-2 rounded-xl bg-brandBlue text-white font-bold">Record Payment</button>
+                  </div>`).join('')}
+              </div>` : ''}
+
+            <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 space-y-2.5">
+              <div class="text-sm font-extrabold text-brandNavy">Payment Ledger (${STATE.payments.length})</div>
+              ${STATE.payments.length === 0
+                ? '<div class="text-xs text-slate-500 py-3">No payments logged yet.</div>'
+                : `<div class="divide-y divide-slate-100 text-xs">${STATE.payments.map(p => `
+                    <div class="py-2.5 flex items-center justify-between gap-2">
+                      <div>
+                        <div class="font-bold text-brandNavy">${esc(p.customerName)} <span class="font-mono text-slate-400">(${esc(p.invoiceNumber || p.bookingCode)})</span></div>
+                        <div class="text-[11px] text-slate-500">${esc(formatDate(p.paidAt || p.createdAt))} • ${esc(p.method)} ${p.referenceNo ? '• ' + esc(p.referenceNo) : ''}</div>
+                      </div>
+                      <div class="text-right">
+                        <div class="font-extrabold text-emerald-700">${esc(formatInr(p.amount))}</div>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(p.status)}">${esc(p.status)}</span>
+                      </div>
+                    </div>`).join('')}</div>`}
+            </div>
+          </div>`}
       </div>`;
   }
 
-  // ==================== 9. SERVICES TAB ====================
+  // ==================== 4. MORE HUB (CLEAN APP MENU FOR ALL EXTRA TOOLS) ====================
+  function renderMoreHub() {
+    const el = document.getElementById('ops-admin-content');
+    const k = (STATE.overview && STATE.overview.kpis) || {};
+    const tiles = [
+      { id: 'reports', icon: '📊', title: 'Reports, Warranty & Logs', desc: 'Revenue, warranty claims & WA/Email delivery logs' },
+      { id: 'engineers', icon: '👨‍🔧', title: 'Engineers & Staff', desc: 'Manage doorstep technicians' },
+      { id: 'services', icon: '🛠️', title: 'Repair Services', desc: 'Catalog rates & categories' },
+      { id: 'amc', icon: '🏢', title: 'AMC Enquiries', desc: 'Office & bulk maintenance requests' },
+      { id: 'settings', icon: '⚙️', title: 'Settings & Integrations', desc: 'Business details & API status' },
+      { id: 'cms', icon: '🌐', title: 'Website CMS & Blogs', desc: 'Software, banners, reviews & 51+ blogs' }
+    ];
+
+    el.innerHTML = `
+      <div class="space-y-4">
+        <div class="bg-brandNavy text-white rounded-3xl p-5 shadow-md grid grid-cols-3 gap-3 text-center">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Total Billed</div>
+            <div class="text-lg sm:text-xl font-extrabold font-heading mt-0.5">${esc(formatInr(k.totalBilled || 0))}</div>
+          </div>
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-emerald-300 font-bold">Received</div>
+            <div class="text-lg sm:text-xl font-extrabold font-heading mt-0.5">${esc(formatInr(k.amountReceived || 0))}</div>
+          </div>
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-amber-300 font-bold">Pending</div>
+            <div class="text-lg sm:text-xl font-extrabold font-heading mt-0.5">${esc(formatInr(k.pendingBalance || 0))}</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          ${tiles.map(t => `
+            <button type="button" onclick="FixflyAdmin.switchOpsTab('${t.id}')" class="admin-task-card text-left bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 hover:border-brandBlue shadow-2xs flex items-center gap-4 cursor-pointer">
+              <div class="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0">${t.icon}</div>
+              <div class="min-w-0 flex-1">
+                <div class="text-sm font-extrabold text-brandNavy">${esc(t.title)}</div>
+                <div class="text-xs text-slate-500 mt-0.5">${esc(t.desc)}</div>
+              </div>
+              <span class="text-slate-400 font-bold">→</span>
+            </button>`).join('')}
+        </div>
+      </div>`;
+  }
+
+  function backToMoreBar(title) {
+    return `
+      <div class="flex items-center justify-between bg-white rounded-2xl p-3.5 border border-slate-200">
+        <button type="button" onclick="FixflyAdmin.switchOpsTab('more')" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue cursor-pointer">← Back</button>
+        <span class="text-xs font-extrabold text-brandNavy">${esc(title)}</span>
+      </div>`;
+  }
+
+  // ==================== MORE SUBVIEWS (SERVICES, ENGINEERS, AMC, REPORTS, SETTINGS) ====================
   function renderServicesTab() {
     const el = document.getElementById('ops-admin-content');
     el.innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Add / Edit Service</h2>
-          <form id="ops-service-form" onsubmit="FixflyAdmin.saveService(event)" class="space-y-3 text-xs">
-            <input type="hidden" id="svc-id">
-            <div><label class="block font-bold text-slate-700 mb-1">Service Title *</label><input type="text" id="svc-title" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div class="grid grid-cols-2 gap-2">
-              <div><label class="block font-bold text-slate-700 mb-1">Category</label>
-                <select id="svc-category" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-                  <option value="laptop">Laptop</option><option value="macbook">MacBook</option><option value="desktop">Desktop PC</option><option value="all-in-one">All-in-One PC</option><option value="gaming-pc">Gaming PC</option><option value="cleaning">Deep Cleaning</option><option value="motherboard">Motherboard</option>
-                </select>
+      <div class="space-y-4">
+        ${backToMoreBar('Repair Services Catalog')}
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Service</h2>
+            <form id="ops-service-form" onsubmit="FixflyAdmin.saveService(event)" class="space-y-3 text-xs">
+              <input type="hidden" id="svc-id">
+              <div><label class="block font-bold text-slate-700 mb-1">Service Title *</label><input type="text" id="svc-title" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="block font-bold text-slate-700 mb-1">Category</label>
+                  <select id="svc-category" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
+                    <option value="laptop">Laptop</option><option value="macbook">MacBook</option><option value="desktop">Desktop PC</option><option value="all-in-one">All-in-One PC</option><option value="gaming-pc">Gaming PC</option><option value="cleaning">Deep Cleaning</option><option value="motherboard">Motherboard</option>
+                  </select>
+                </div>
+                <div><label class="block font-bold text-slate-700 mb-1">Starting Rate</label><input type="text" id="svc-rate" placeholder="₹199" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
               </div>
-              <div><label class="block font-bold text-slate-700 mb-1">Starting Rate</label><input type="text" id="svc-rate" placeholder="₹199" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            </div>
-            <div><label class="block font-bold text-slate-700 mb-1">Description</label><textarea id="svc-desc" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-            <div><label class="block font-bold text-slate-700 mb-1">Inclusions (1 per line)</label><textarea id="svc-inclusions" rows="3" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-            <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="svc-active" checked> Active on booking catalog</label>
-            <div class="flex gap-2">
-              <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Service</button>
-              <button type="button" onclick="document.getElementById('ops-service-form').reset(); document.getElementById('svc-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
-            </div>
-          </form>
-        </div>
+              <div><label class="block font-bold text-slate-700 mb-1">Description</label><textarea id="svc-desc" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Inclusions (1 per line)</label><textarea id="svc-inclusions" rows="3" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="svc-active" checked> Active on booking catalog</label>
+              <div class="flex gap-2">
+                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Service</button>
+                <button type="button" onclick="document.getElementById('ops-service-form').reset(); document.getElementById('svc-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
+              </div>
+            </form>
+          </div>
 
-        <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Repair Services Catalog (${STATE.services.length})</h2>
-          <div class="space-y-2.5">
-            ${STATE.services.map(s => `
-              <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <div class="font-bold text-brandNavy">${esc(s.title)} <span class="text-brandBlue font-extrabold">(${esc(s.rate)})</span></div>
-                  <div class="text-slate-500">Slug: /${esc(s.id)} • Category: ${esc(s.category)} • ${s.active !== false ? 'Active' : 'Hidden'}</div>
-                </div>
-                <div class="flex gap-1.5">
-                  <button type="button" onclick="FixflyAdmin.editService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
-                  <button type="button" onclick="FixflyAdmin.deleteService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
-                </div>
-              </div>`).join('')}
+          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-brandNavy font-heading">Catalog (${STATE.services.length})</h2>
+            <div class="space-y-2.5">
+              ${STATE.services.map(s => `
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div class="font-bold text-brandNavy">${esc(s.title)} <span class="text-brandBlue font-extrabold">(${esc(s.rate)})</span></div>
+                    <div class="text-slate-500">/${esc(s.id)} • ${esc(s.category)}</div>
+                  </div>
+                  <div class="flex gap-1.5">
+                    <button type="button" onclick="FixflyAdmin.editService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
+                    <button type="button" onclick="FixflyAdmin.deleteService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
+                  </div>
+                </div>`).join('')}
+            </div>
           </div>
         </div>
       </div>`;
@@ -854,43 +1067,44 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== 10. ENGINEERS / STAFF TAB ====================
   function renderEngineersTab() {
     const el = document.getElementById('ops-admin-content');
     el.innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Add / Edit Engineer</h2>
-          <p class="text-[11px] text-slate-500">Engineer phone numbers remain private unless explicitly approved per booking.</p>
-          <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="space-y-3 text-xs">
-            <input type="hidden" id="eng-id">
-            <div><label class="block font-bold text-slate-700 mb-1">Full Name *</label><input type="text" id="eng-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold text-slate-700 mb-1">Phone Number</label><input type="tel" id="eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold text-slate-700 mb-1">City</label><input type="text" id="eng-city" placeholder="Mumbai" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold text-slate-700 mb-1">Specialty</label><input type="text" id="eng-spec" placeholder="Laptop, MacBook & Gaming PC" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician</label>
-            <div class="flex gap-2">
-              <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Engineer</button>
-              <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
-            </div>
-          </form>
-        </div>
+      <div class="space-y-4">
+        ${backToMoreBar('Engineers & Staff')}
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Engineer</h2>
+            <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="space-y-3 text-xs">
+              <input type="hidden" id="eng-id">
+              <div><label class="block font-bold text-slate-700 mb-1">Full Name *</label><input type="text" id="eng-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Phone Number</label><input type="tel" id="eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">City</label><input type="text" id="eng-city" placeholder="Mumbai" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Specialty</label><input type="text" id="eng-spec" placeholder="Laptop, MacBook & Gaming PC" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician</label>
+              <div class="flex gap-2">
+                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Engineer</button>
+                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
+              </div>
+            </form>
+          </div>
 
-        <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Engineers &amp; Staff (${STATE.engineers.length})</h2>
-          ${STATE.engineers.length === 0
-            ? '<div class="text-xs text-slate-500 py-4">No engineers added yet.</div>'
-            : `<div class="space-y-2.5">${STATE.engineers.map(e => `
-                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div class="font-bold text-brandNavy">${esc(e.name)} <span class="text-slate-500 font-normal">(${esc(e.city)})</span></div>
-                    <div class="text-slate-600">${esc(e.specialty)} ${e.phone ? '• ' + esc(e.phone) : ''}</div>
-                  </div>
-                  <div class="flex gap-1.5">
-                    <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
-                    <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
-                  </div>
-                </div>`).join('')}</div>`}
+          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
+            <h2 class="text-base font-extrabold text-brandNavy font-heading">Engineers (${STATE.engineers.length})</h2>
+            ${STATE.engineers.length === 0
+              ? '<div class="text-xs text-slate-500 py-4">No engineers added yet.</div>'
+              : `<div class="space-y-2.5">${STATE.engineers.map(e => `
+                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div class="font-bold text-brandNavy">${esc(e.name)} <span class="text-slate-500 font-normal">(${esc(e.city)})</span></div>
+                      <div class="text-slate-600">${esc(e.specialty)} ${e.phone ? '• ' + esc(e.phone) : ''}</div>
+                    </div>
+                    <div class="flex gap-1.5">
+                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
+                      <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
+                    </div>
+                  </div>`).join('')}</div>`}
+          </div>
         </div>
       </div>`;
   }
@@ -935,32 +1149,34 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== 11. AMC MANAGEMENT TAB ====================
   function renderAmcTab() {
     const el = document.getElementById('ops-admin-content');
     el.innerHTML = `
-      <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-        <h2 class="text-xl font-extrabold text-brandNavy font-heading">AMC Enquiries (${STATE.amcEnquiries.length})</h2>
-        ${STATE.amcEnquiries.length === 0
-          ? '<div class="text-sm text-slate-500 py-6 text-center">No AMC enquiries received yet.</div>'
-          : `<div class="space-y-3">${STATE.amcEnquiries.map(q => `
-              <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div class="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div class="font-bold text-brandNavy text-sm">${esc(q.name)} ${q.companyName ? '— ' + esc(q.companyName) : ''}</div>
-                    <div class="text-slate-600">${esc(q.phone)} ${q.email ? '• ' + esc(q.email) : ''} • ${esc(q.city)} • <strong>${esc(q.deviceCount)}</strong></div>
+      <div class="space-y-4">
+        ${backToMoreBar('AMC Enquiries')}
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+          <h2 class="text-lg font-extrabold text-brandNavy font-heading">AMC Enquiries (${STATE.amcEnquiries.length})</h2>
+          ${STATE.amcEnquiries.length === 0
+            ? '<div class="text-sm text-slate-500 py-6 text-center">No AMC enquiries received yet.</div>'
+            : `<div class="space-y-3">${STATE.amcEnquiries.map(q => `
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-brandNavy text-sm">${esc(q.name)} ${q.companyName ? '— ' + esc(q.companyName) : ''}</div>
+                      <div class="text-slate-600">${esc(q.phone)} ${q.email ? '• ' + esc(q.email) : ''} • ${esc(q.city)} • <strong>${esc(q.deviceCount)}</strong></div>
+                    </div>
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass(q.status)}">${esc(q.status)}</span>
                   </div>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass(q.status)}">${esc(q.status)}</span>
-                </div>
-                ${q.notes ? `<div class="text-slate-700"><strong>Notes:</strong> ${esc(q.notes)}</div>` : ''}
-                <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
-                  <select id="amc-st-${esc(q.id)}" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold">
-                    ${['New', 'Contacted', 'Quoted', 'Active', 'Closed'].map(st => `<option value="${st}" ${q.status === st ? 'selected' : ''}>${st}</option>`).join('')}
-                  </select>
-                  <input type="text" id="amc-note-${esc(q.id)}" value="${esc(q.adminNotes || '')}" placeholder="Internal admin note..." class="flex-1 min-w-[180px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
-                  <button type="button" onclick="FixflyAdmin.updateAmc('${esc(q.id)}')" class="px-3.5 py-1.5 rounded-lg bg-brandBlue text-white font-bold">Update</button>
-                </div>
-              </div>`).join('')}</div>`}
+                  ${q.notes ? `<div class="text-slate-700"><strong>Notes:</strong> ${esc(q.notes)}</div>` : ''}
+                  <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+                    <select id="amc-st-${esc(q.id)}" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold">
+                      ${['New', 'Contacted', 'Quoted', 'Active', 'Closed'].map(st => `<option value="${st}" ${q.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                    </select>
+                    <input type="text" id="amc-note-${esc(q.id)}" value="${esc(q.adminNotes || '')}" placeholder="Internal admin note..." class="flex-1 min-w-[160px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
+                    <button type="button" onclick="FixflyAdmin.updateAmc('${esc(q.id)}')" class="px-3.5 py-1.5 rounded-lg bg-brandBlue text-white font-bold">Update</button>
+                  </div>
+                </div>`).join('')}</div>`}
+        </div>
       </div>`;
   }
 
@@ -980,125 +1196,62 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== 12. REPORTS, WARRANTY CLAIMS & NOTIFICATION LOGS ====================
   function renderReportsAndWarrantyTab() {
     const el = document.getElementById('ops-admin-content');
     const rep = STATE.reports || {};
     const t = rep.totals || {};
 
     el.innerHTML = `
-      <div class="space-y-6">
-        <!-- Reports Section -->
+      <div class="space-y-4">
+        ${backToMoreBar('Reports, Warranty Claims & Delivery Logs')}
         <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-xl font-extrabold text-brandNavy font-heading">Management &amp; Revenue Reports</h2>
-              <p class="text-xs text-slate-500">Standard service billing summary in INR (₹). Cancelled bookings are excluded from revenue.</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 text-xs">
-              <input type="date" id="rep-from" value="${esc(STATE.reportFilters.dateFrom)}" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-lg font-extrabold text-brandNavy font-heading">Revenue Summary (INR)</h2>
+            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+              <input type="date" id="rep-from" value="${esc(STATE.reportFilters.dateFrom)}" class="bg-slate-50 border border-slate-300 rounded-xl px-2 py-1.5">
               <span>to</span>
-              <input type="date" id="rep-to" value="${esc(STATE.reportFilters.dateTo)}" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5">
-              <button type="button" onclick="FixflyAdmin.applyReportFilters()" class="px-3.5 py-1.5 rounded-xl bg-brandBlue text-white font-bold">Apply</button>
+              <input type="date" id="rep-to" value="${esc(STATE.reportFilters.dateTo)}" class="bg-slate-50 border border-slate-300 rounded-xl px-2 py-1.5">
+              <button type="button" onclick="FixflyAdmin.applyReportFilters()" class="px-3 py-1.5 rounded-xl bg-brandBlue text-white font-bold">Apply</button>
             </div>
           </div>
-
-          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Bookings</div><div class="text-xl font-extrabold text-brandNavy mt-0.5">${t.bookingsCount || 0}</div></div>
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Completed</div><div class="text-xl font-extrabold text-emerald-700 mt-0.5">${t.completedCount || 0}</div></div>
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Cancelled</div><div class="text-xl font-extrabold text-rose-700 mt-0.5">${t.cancelledCount || 0}</div></div>
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Total Billed</div><div class="text-xl font-extrabold text-brandNavy mt-0.5">${esc(formatInr(t.totalBilled || 0))}</div></div>
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Received</div><div class="text-xl font-extrabold text-emerald-700 mt-0.5">${esc(formatInr(t.totalReceived || 0))}</div></div>
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Outstanding</div><div class="text-xl font-extrabold text-rose-600 mt-0.5">${esc(formatInr(t.totalOutstanding || 0))}</div></div>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-              <div class="font-extrabold text-brandNavy">Device-Wise Summary</div>
-              ${Object.keys(rep.deviceBreakdown || {}).length === 0 ? '<div class="text-slate-500">No data in range.</div>' : Object.entries(rep.deviceBreakdown).map(([dev, d]) =>
-                `<div class="flex justify-between"><span>${esc(dev)} (${d.count})</span><strong>${esc(formatInr(d.completedRevenue))}</strong></div>`
-              ).join('')}
-            </div>
-            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-              <div class="font-extrabold text-brandNavy">Payment Method Breakdown</div>
-              ${Object.keys(rep.paymentMethodBreakdown || {}).length === 0 ? '<div class="text-slate-500">No received payments in range.</div>' : Object.entries(rep.paymentMethodBreakdown).map(([m, amt]) =>
-                `<div class="flex justify-between"><span>${esc(m)}</span><strong>${esc(formatInr(amt))}</strong></div>`
-              ).join('')}
-            </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Total Billed</div><div class="text-lg font-extrabold text-brandNavy">${esc(formatInr(t.totalBilled || 0))}</div></div>
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Received</div><div class="text-lg font-extrabold text-emerald-700">${esc(formatInr(t.totalReceived || 0))}</div></div>
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200"><div class="text-slate-500 font-bold">Outstanding</div><div class="text-lg font-extrabold text-rose-600">${esc(formatInr(t.totalOutstanding || 0))}</div></div>
           </div>
         </div>
 
-        <!-- Warranty Claims Manager -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Warranty Claims (${STATE.warrantyClaims.length})</h2>
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
+          <h2 class="text-base font-extrabold text-brandNavy font-heading">Warranty Claims (${STATE.warrantyClaims.length})</h2>
           ${STATE.warrantyClaims.length === 0
-            ? '<div class="text-xs text-slate-500 py-3">No warranty claims submitted yet.</div>'
-            : `<div class="space-y-3">${STATE.warrantyClaims.map(c => `
-                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2">
-                  <div class="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div class="font-extrabold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)} <span class="font-normal text-slate-500">(${esc(c.warrantyLabel)}, exp ${esc(formatDate(c.warrantyExpiry))})</span></div>
-                      <div class="text-slate-600">Booking: <strong>${esc(c.bookingCode)}</strong> • Customer: ${esc(c.customerName)} (${esc(c.customerPhone)})</div>
-                    </div>
-                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass(c.status)}">${esc(c.status)}</span>
+            ? '<div class="text-xs text-slate-500 py-2">No warranty claims yet.</div>'
+            : `<div class="space-y-2.5">${STATE.warrantyClaims.map(c => `
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="font-extrabold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)}</div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(c.status)}">${esc(c.status)}</span>
                   </div>
-                  <div><strong>Reason:</strong> ${esc(c.claimReason)}</div>
-                  ${c.expiredOverride ? `<div class="text-amber-800 font-semibold">Admin Expired Override Reason: ${esc(c.expiredOverrideReason)}</div>` : ''}
-                  ${Array.isArray(c.photoUrls) && c.photoUrls.length > 0 ? `
-                    <div class="flex gap-2">${c.photoUrls.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Claim photo" class="w-16 h-16 object-cover rounded-lg border border-slate-300"></a>`).join('')}</div>` : ''}
-                  <div class="pt-1">
-                    <button type="button" onclick="FixflyAdmin.openClaimReviewModal('${esc(c.id)}')" class="px-3.5 py-1.5 rounded-xl bg-brandBlue text-white font-bold">Review / Update Status</button>
-                  </div>
+                  <div class="text-slate-600">${esc(c.bookingCode)} • ${esc(c.customerName)} — ${esc(c.claimReason)}</div>
+                  <button type="button" onclick="FixflyAdmin.openClaimReviewModal('${esc(c.id)}')" class="px-3 py-1.5 rounded-xl bg-brandBlue text-white font-bold">Review Claim</button>
                 </div>`).join('')}</div>`}
         </div>
 
-        <!-- Notification Logs & Safe Retry -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4 overflow-x-auto">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Email &amp; WhatsApp Notification Logs (${STATE.notificationLogs.length})</h2>
-          ${STATE.notificationLogs.length === 0
-            ? '<div class="text-xs text-slate-500 py-3">No notifications triggered yet.</div>'
-            : `<table class="w-full text-left text-xs border-collapse">
-                <thead><tr class="border-b border-slate-200 text-slate-500">
-                  <th class="py-2 pr-3">Time</th><th class="py-2 pr-3">Channel</th><th class="py-2 pr-3">Template</th><th class="py-2 pr-3">Recipient</th><th class="py-2 pr-3">Status</th><th class="py-2 pr-3">Details</th><th class="py-2">Action</th>
-                </tr></thead>
-                <tbody>
-                  ${STATE.notificationLogs.map(l => `
-                    <tr class="border-b border-slate-100">
-                      <td class="py-2 pr-3 whitespace-nowrap">${esc(formatDate(l.updatedAt || l.createdAt))}</td>
-                      <td class="py-2 pr-3 uppercase font-bold">${esc(l.channel)}</td>
-                      <td class="py-2 pr-3 font-mono">${esc(l.templateKey)}</td>
-                      <td class="py-2 pr-3">${esc(l.recipient)}</td>
-                      <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(l.status)}">${esc(l.status)} (${l.attempts || 1})</span>${l.deliveryStatus ? ` <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">${esc(l.deliveryStatus)}</span>` : ''}</td>
-                      <td class="py-2 pr-3 text-slate-500 max-w-xs truncate" title="${esc(l.error || l.providerMessageId || '')}">${esc(l.error || l.providerMessageId || l.provider)}</td>
-                      <td class="py-2 whitespace-nowrap space-x-1">
-                        ${l.status !== 'sent' ? `<button type="button" onclick="FixflyAdmin.retryNotification('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-brandBlue text-white font-bold">Retry</button>` : ''}
-                        ${l.fallbackUrl ? `<a href="${esc(l.fallbackUrl)}" target="_blank" rel="noopener" class="inline-block px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold">wa.me</a>` : ''}
-                      </td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>`}
-        </div>
-
-        <!-- Inbound WhatsApp Webhook Messages -->
         <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 overflow-x-auto">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">Incoming WhatsApp Messages (${STATE.whatsappMessages.length})</h2>
-          ${STATE.whatsappMessages.length === 0
-            ? '<div class="text-xs text-slate-500 py-2">No incoming WhatsApp messages received via /api/whatsapp-webhook yet.</div>'
-            : `<table class="w-full text-left text-xs border-collapse">
-                <thead><tr class="border-b border-slate-200 text-slate-500">
-                  <th class="py-2 pr-3">Received</th><th class="py-2 pr-3">From</th><th class="py-2 pr-3">Sender</th><th class="py-2 pr-3">Type</th><th class="py-2">Message</th>
-                </tr></thead>
-                <tbody>
-                  ${STATE.whatsappMessages.map(m => `
-                    <tr class="border-b border-slate-100">
-                      <td class="py-2 pr-3 whitespace-nowrap">${esc(formatDate(m.receivedAt || m.createdAt))}</td>
-                      <td class="py-2 pr-3 font-mono">${esc(m.fromDisplay || m.fromE164)}</td>
-                      <td class="py-2 pr-3">${esc(m.senderName || '—')}</td>
-                      <td class="py-2 pr-3 uppercase font-bold">${esc(m.type || 'text')}</td>
-                      <td class="py-2 text-slate-700">${esc(m.body)}</td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>`}
+          <h2 class="text-base font-extrabold text-brandNavy font-heading">WhatsApp &amp; Email Notification Logs (${STATE.notificationLogs.length})</h2>
+          ${STATE.notificationLogs.length === 0
+            ? '<div class="text-xs text-slate-500 py-2">No notifications triggered yet.</div>'
+            : `<div class="space-y-2">${STATE.notificationLogs.slice(0, 40).map(l => `
+                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <div class="font-bold text-brandNavy"><span class="uppercase">${esc(l.channel)}</span> → ${esc(l.recipient)}</div>
+                    <div class="text-[11px] text-slate-500 truncate max-w-md">${esc(l.error || l.providerMessageId || l.templateKey)}</div>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(l.status)}">${esc(l.status)}</span>
+                    ${l.status !== 'sent' ? `<button type="button" onclick="FixflyAdmin.retryNotification('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-brandBlue text-white font-bold">Retry</button>` : ''}
+                    ${l.fallbackUrl ? `<a href="${esc(l.fallbackUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold">wa.me</a>` : ''}
+                  </div>
+                </div>`).join('')}</div>`}
         </div>
       </div>`;
   }
@@ -1117,57 +1270,55 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== 13. SETTINGS TAB (Public Business Settings ONLY — Zero Secret Inputs) ====================
   function renderSettingsTab() {
     const el = document.getElementById('ops-admin-content');
     const s = STATE.settings || {};
     const r = STATE.readiness || {};
 
     el.innerHTML = `
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="lg:col-span-2 bg-white rounded-3xl p-6 border border-slate-200 space-y-4">
-          <div>
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">Public Business &amp; Invoice Settings</h2>
-            <p class="text-xs text-slate-500">Only non-secret display settings are managed here. API keys, SMTP passwords, Firebase credentials, and WhatsApp tokens must be configured exclusively in Vercel Environment Variables.</p>
+      <div class="space-y-4">
+        ${backToMoreBar('Settings & Integrations')}
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+            <h2 class="text-base font-extrabold text-brandNavy font-heading">Business &amp; Invoice Details</h2>
+            <form onsubmit="FixflyAdmin.saveSettings(event)" class="space-y-3 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div><label class="block font-bold text-slate-700 mb-1">Business Name</label><input type="text" id="set-businessName" value="${esc(s.businessName || '')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Invoice Prefix</label><input type="text" id="set-invoicePrefix" value="${esc(s.invoicePrefix || 'FF-INV')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div><label class="block font-bold text-slate-700 mb-1">Helpline</label><input type="text" id="set-helplinePhone" value="${esc(s.helplinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Landline</label><input type="text" id="set-landlinePhone" value="${esc(s.landlinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Email</label><input type="email" id="set-supportEmail" value="${esc(s.supportEmail || 'info@fixfly.in')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div><label class="block font-bold text-slate-700 mb-1">WhatsApp Number</label><input type="text" id="set-whatsappNumber" value="${esc(s.whatsappNumber || '919931354354')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Working Hours</label><input type="text" id="set-workingHours" value="${esc(s.workingHours || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+              </div>
+              <div><label class="block font-bold text-slate-700 mb-1">Office Address</label><textarea id="set-registeredAddress" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.registeredAddress || '')}</textarea></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Invoice Footer Terms</label><textarea id="set-invoiceFooterTerms" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.invoiceFooterTerms || '')}</textarea></div>
+              <div><label class="block font-bold text-slate-700 mb-1">AMC Intro</label><textarea id="set-amcIntro" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.amcIntro || '')}</textarea></div>
+              <button type="submit" class="px-6 py-3 rounded-xl bg-brandBlue text-white font-bold shadow">Save Settings</button>
+            </form>
           </div>
-          <form onsubmit="FixflyAdmin.saveSettings(event)" class="space-y-3.5 text-xs">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label class="block font-bold text-slate-700 mb-1">Business Display Name</label><input type="text" id="set-businessName" value="${esc(s.businessName || '')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Invoice Number Prefix</label><input type="text" id="set-invoicePrefix" value="${esc(s.invoicePrefix || 'FF-INV')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div><label class="block font-bold text-slate-700 mb-1">Helpline Phone</label><input type="text" id="set-helplinePhone" value="${esc(s.helplinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Landline Phone</label><input type="text" id="set-landlinePhone" value="${esc(s.landlinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Official Email</label><input type="email" id="set-supportEmail" value="${esc(s.supportEmail || 'info@fixfly.in')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div><label class="block font-bold text-slate-700 mb-1">Official WhatsApp Number (Digits)</label><input type="text" id="set-whatsappNumber" value="${esc(s.whatsappNumber || '919931354354')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Working Hours</label><input type="text" id="set-workingHours" value="${esc(s.workingHours || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-            </div>
-            <div><label class="block font-bold text-slate-700 mb-1">Registered Office / Service Desk Address</label><textarea id="set-registeredAddress" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.registeredAddress || '')}</textarea></div>
-            <div><label class="block font-bold text-slate-700 mb-1">Standard Service Invoice Footer Terms</label><textarea id="set-invoiceFooterTerms" rows="3" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.invoiceFooterTerms || '')}</textarea></div>
-            <div><label class="block font-bold text-slate-700 mb-1">AMC Page Introduction</label><textarea id="set-amcIntro" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.amcIntro || '')}</textarea></div>
-            <button type="submit" class="px-6 py-3 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white font-bold shadow">Save Business Settings</button>
-          </form>
-        </div>
 
-        <div class="bg-white rounded-3xl p-6 border border-slate-200 space-y-3 text-xs">
-          <h3 class="text-base font-extrabold text-brandNavy font-heading">Secure Environment Status</h3>
-          <p class="text-slate-500">Read-only status from Vercel server environment variables. No secrets are stored in this UI.</p>
-          ${Object.entries({
-            'Firebase Admin SDK': r.firebaseAdmin,
-            'Firebase Storage': r.firebaseStorage,
-            'Email Sender (info@fixfly.in)': r.email,
-            'WhatsApp Cloud API': r.whatsapp,
-            'WhatsApp Webhook': r.whatsappWebhook,
-            'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
-            'Cloudinary Signed Uploads': r.cloudinary,
-            'Session Signing Secret': r.sessionSecurity
-          }).map(([label, obj]) => `
-            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-              <span class="font-bold text-brandNavy">${label}</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
-            </div>`).join('')}
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
+            <h3 class="text-base font-extrabold text-brandNavy font-heading">Server Integration Status</h3>
+            ${Object.entries({
+              'Firebase Admin SDK': r.firebaseAdmin,
+              'Firebase Web Auth (Google)': r.firebaseWebAuth,
+              'Firebase Storage': r.firebaseStorage,
+              'Email Delivery': r.email,
+              'WhatsApp Cloud API': r.whatsapp,
+              'WhatsApp Webhook': r.whatsappWebhook,
+              'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
+              'Session Security': r.sessionSecurity
+            }).map(([label, obj]) => `
+              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <span class="font-bold text-brandNavy">${label}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
+              </div>`).join('')}
+          </div>
         </div>
       </div>`;
   }
@@ -1198,13 +1349,13 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  // ==================== SHARED MODAL HOST ====================
+  // ==================== SHARED BOTTOM-SHEET / MODAL HOST ====================
   function openModalShell(html) {
     let host = document.getElementById('fixfly-ops-modal-host');
     if (!host) {
       host = document.createElement('div');
       host.id = 'fixfly-ops-modal-host';
-      host.className = 'fixed inset-0 bg-brandNavy/60 backdrop-blur-sm z-[70] flex items-center justify-center p-4 overflow-y-auto';
+      host.className = 'fixed inset-0 bg-brandNavy/65 backdrop-blur-sm z-[70] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto';
       host.onclick = e => { if (e.target === host) closeModal(); };
       document.body.appendChild(host);
     }
@@ -1222,40 +1373,70 @@
     STATE.rescheduleImages = [];
   }
 
-  // --- MODAL 1: CREATE MANUAL BOOKING ---
+  // ==================== MODAL 1: + ADD NEW TASK (ALL FIELDS OPTIONAL) ====================
+  function selectNewTaskDevice(dev) {
+    STATE.newTaskDeviceType = STATE.newTaskDeviceType === dev ? '' : dev;
+    document.querySelectorAll('#nt-device-chips .nt-dev-chip').forEach(btn => {
+      const active = btn.getAttribute('data-dev') === STATE.newTaskDeviceType;
+      btn.className = 'nt-dev-chip py-2 px-2 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer ' +
+        (active ? 'bg-brandBlue text-white border-2 border-brandBlue shadow-xs' : 'bg-slate-50 text-slate-700 border border-slate-200 hover:border-brandBlue');
+    });
+  }
+
   function openCreateBookingModal() {
-    const engOpts = STATE.engineers.map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.city)})</option>`).join('');
+    STATE.newTaskDeviceType = '';
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-extrabold text-brandNavy font-heading">Create Manual Booking</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
-        </div>
-        <form onsubmit="FixflyAdmin.submitCreateBooking(event)" class="space-y-3 text-xs">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Customer Name *</label><input type="text" id="cb-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">WhatsApp / Mobile *</label><input type="tel" id="cb-phone" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="text-[11px] font-extrabold text-brandBlue bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-100">All Fields Optional</span>
+            <h3 class="text-xl font-extrabold text-brandNavy font-heading mt-1">Add New Task</h3>
+            <p class="text-xs text-slate-500">Enter only what you have — WhatsApp &amp; Email updates trigger automatically if provided.</p>
           </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold">✕</button>
+        </div>
+
+        <div id="nt-result-box" class="hidden"></div>
+
+        <form id="nt-form" onsubmit="FixflyAdmin.submitCreateBooking(event)" novalidate class="space-y-3.5 text-xs">
+          <div>
+            <label for="nt-phone" class="block font-bold text-slate-700 mb-1">WhatsApp Number <span class="text-slate-400 font-normal">(Optional)</span></label>
+            <input type="tel" id="nt-phone" placeholder="e.g. 9876543210" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Email</label><input type="email" id="cb-email" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Device *</label>
-              <select id="cb-device" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-                <option value="Laptop">Laptop</option><option value="Desktop PC">Desktop PC</option><option value="All-in-One PC">All-in-One PC</option><option value="Gaming PC">Gaming PC</option>
-              </select>
+            <div>
+              <label for="nt-name" class="block font-bold text-slate-700 mb-1">Customer Name <span class="text-slate-400 font-normal">(Optional)</span></label>
+              <input type="text" id="nt-name" placeholder="e.g. Rahul Sharma" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
+            </div>
+            <div>
+              <label for="nt-email" class="block font-bold text-slate-700 mb-1">Email <span class="text-slate-400 font-normal">(Optional)</span></label>
+              <input type="email" id="nt-email" placeholder="customer@example.com" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
             </div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Booking Date *</label><input type="date" id="cb-date" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Time Slot *</label><input type="text" id="cb-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+
+          <div class="space-y-2">
+            <label for="nt-device-model" class="block font-bold text-slate-700">Device Type / Model <span class="text-slate-400 font-normal">(Optional)</span></label>
+            <div id="nt-device-chips" class="grid grid-cols-4 gap-1.5">
+              <button type="button" data-dev="Laptop" onclick="FixflyAdmin.selectNewTaskDevice('Laptop')" class="nt-dev-chip py-2 px-2 rounded-xl text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:border-brandBlue transition cursor-pointer">Laptop</button>
+              <button type="button" data-dev="Desktop PC" onclick="FixflyAdmin.selectNewTaskDevice('Desktop PC')" class="nt-dev-chip py-2 px-2 rounded-xl text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:border-brandBlue transition cursor-pointer">Desktop</button>
+              <button type="button" data-dev="All-in-One PC" onclick="FixflyAdmin.selectNewTaskDevice('All-in-One PC')" class="nt-dev-chip py-2 px-2 rounded-xl text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:border-brandBlue transition cursor-pointer">All-in-One</button>
+              <button type="button" data-dev="Gaming PC" onclick="FixflyAdmin.selectNewTaskDevice('Gaming PC')" class="nt-dev-chip py-2 px-2 rounded-xl text-xs font-bold bg-slate-50 text-slate-700 border border-slate-200 hover:border-brandBlue transition cursor-pointer">Gaming PC</button>
+            </div>
+            <input type="text" id="nt-device-model" placeholder="e.g. HP Pavilion 15, MacBook Air M2, Dell Optiplex" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
           </div>
-          <div><label class="block font-bold mb-1">Issue Description *</label><textarea id="cb-issue" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-          <div><label class="block font-bold mb-1">Full Service Address *</label><input type="text" id="cb-address" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Assigned Engineer (Optional)</label><select id="cb-eng" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"><option value="">Unassigned</option>${engOpts}</select></div>
-            <div><label class="block font-bold mb-1">Internal Admin Notes (Private)</label><input type="text" id="cb-notes" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+
+          <div>
+            <label for="nt-issue" class="block font-bold text-slate-700 mb-1">Issue / Problem Description <span class="text-slate-400 font-normal">(Optional)</span></label>
+            <textarea id="nt-issue" rows="2" placeholder="e.g. Screen flickering, battery draining fast, not turning on..." class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none"></textarea>
           </div>
-          <div id="cb-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="cb-submit" class="w-full bg-brandBlue hover:bg-[#0665af] text-white font-bold py-3 rounded-xl shadow">Create Booking</button>
+
+          <div id="cb-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
+
+          <button type="submit" id="cb-submit" class="w-full bg-gradient-to-r from-brandBlue to-brandSky hover:brightness-105 text-white font-extrabold text-sm py-3.5 rounded-2xl shadow-lg active:scale-[0.99] transition cursor-pointer">
+            Create Task
+          </button>
         </form>
       </div>`);
   }
@@ -1264,41 +1445,96 @@
     event.preventDefault();
     const errEl = document.getElementById('cb-error');
     const btn = document.getElementById('cb-submit');
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    const form = document.getElementById('nt-form');
+    const resBox = document.getElementById('nt-result-box');
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving Task...'; }
+
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'POST',
         headers: { 'X-Idempotency-Key': 'adm_create_' + Date.now() },
         body: JSON.stringify({
           action: 'create',
           source: 'admin_manual',
-          customerName: document.getElementById('cb-name').value.trim(),
-          customerPhone: document.getElementById('cb-phone').value.trim(),
-          customerEmail: document.getElementById('cb-email').value.trim(),
-          deviceCategory: document.getElementById('cb-device').value,
-          preferredDate: document.getElementById('cb-date').value,
-          preferredTime: document.getElementById('cb-time').value.trim(),
-          issueSummary: document.getElementById('cb-issue').value.trim(),
-          serviceAddress: document.getElementById('cb-address').value.trim(),
-          assignedEngineerId: document.getElementById('cb-eng').value || undefined,
-          internalNotes: document.getElementById('cb-notes').value.trim()
+          customerPhone: ((document.getElementById('nt-phone') || {}).value || '').trim(),
+          customerName: ((document.getElementById('nt-name') || {}).value || '').trim(),
+          customerEmail: ((document.getElementById('nt-email') || {}).value || '').trim(),
+          deviceCategory: STATE.newTaskDeviceType || '',
+          deviceModel: ((document.getElementById('nt-device-model') || {}).value || '').trim(),
+          issueSummary: ((document.getElementById('nt-issue') || {}).value || '').trim()
         })
       });
-      closeModal();
-      showToast('Manual booking created & linked to customer.');
-      await switchOpsTab('open');
+
+      const b = res.booking || {};
+      const notifs = res.notifications || {};
+      const wa = notifs.whatsapp || { status: 'skipped', reason: 'No WhatsApp number provided.' };
+      const em = notifs.email || { status: 'skipped', reason: 'No email address provided.' };
+      const waMeta = notifStatusMeta(wa.status);
+      const emMeta = notifStatusMeta(em.status);
+      const trackUrl = res.trackingUrl || (b.notificationSummary && b.notificationSummary.trackingUrl) || '';
+
+      if (form) form.classList.add('hidden');
+      if (resBox) {
+        resBox.classList.remove('hidden');
+        resBox.innerHTML = `
+          <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-3.5 text-xs">
+            <div class="flex items-center gap-2 text-emerald-800 font-extrabold text-sm">
+              <span class="w-6 h-6 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-xs">✓</span>
+              <span>Task Created Successfully</span>
+            </div>
+
+            <div class="bg-white rounded-2xl p-3.5 border border-emerald-200/80 text-center">
+              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Booking ID</div>
+              <div class="text-xl font-mono font-extrabold text-brandNavy">${esc(b.bookingCode)}</div>
+              <div class="text-[11px] text-slate-600 mt-0.5">${esc(b.customerName)} • ${esc(formatDeviceDisplay(b))}</div>
+            </div>
+
+            <!-- Real Notification Delivery Status (Never Faked) -->
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
+              <div class="font-extrabold text-brandNavy">Real Notification Status</div>
+
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-slate-700">WhatsApp</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${waMeta.cls}">${esc(waMeta.label)}</span>
+                </div>
+                ${(wa.error || wa.reason) && wa.status !== 'sent' ? `<div class="text-[11px] text-slate-500">${esc(wa.error || wa.reason)}</div>` : ''}
+                ${wa.fallbackUrl ? `<a href="${esc(wa.fallbackUrl)}" target="_blank" rel="noopener" class="mt-1 inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs transition">💬 Send WhatsApp Message with Status Link</a>` : ''}
+              </div>
+
+              <div class="pt-2 border-t border-slate-100 space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-slate-700">Email</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${emMeta.cls}">${esc(emMeta.label)}</span>
+                </div>
+                ${(em.error || em.reason) && em.status !== 'sent' ? `<div class="text-[11px] text-slate-500">${esc(em.error || em.reason)}</div>` : ''}
+              </div>
+
+              ${trackUrl ? `
+                <div class="pt-2 border-t border-slate-100">
+                  <button type="button" onclick="FixflyAdmin.copyText('${esc(trackUrl)}', 'Customer booking link')" class="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs transition">🔗 Copy Clickable Customer Status Link</button>
+                </div>` : ''}
+            </div>
+
+            <button type="button" onclick="FixflyAdmin.closeModal(); FixflyAdmin.selectTaskFilter('pending');" class="w-full py-3 rounded-2xl bg-brandNavy hover:bg-slate-800 text-white font-extrabold text-sm transition cursor-pointer">
+              Done — View Pending Tasks
+            </button>
+          </div>`;
+      }
+      STATE.taskFilter = 'pending';
+      switchOpsTab('tasks').catch(() => {});
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Create Booking'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Create Task'; }
     }
   }
 
-  // --- MODAL 2: COMPLETE TASK (Strict 5 Warranty Options + Preview + Idempotent Confirm) ---
+  // ==================== MODAL 2: COMPLETE TASK (Strict 5 Warranty Options + NON-GST PDF) ====================
   function renderSpareRowsHtml() {
     const container = document.getElementById('ct-spares-container');
     if (!container) return;
-    const wOpts = WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}">${w.label}</option>`).join('');
     container.innerHTML = STATE.completeSpares.map((row, idx) => `
       <div class="grid grid-cols-12 gap-2 items-end bg-slate-50 p-2.5 rounded-xl border border-slate-200">
         <div class="col-span-12 sm:col-span-4">
@@ -1307,22 +1543,22 @@
         </div>
         <div class="col-span-4 sm:col-span-2">
           <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Qty</label>
-          <input type="number" min="1" value="${esc(row.quantity)}" oninput="FixflyAdmin.updateSpare(${idx}, 'quantity', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs">
+          <input type="number" min="1" value="${esc(row.quantity)}" oninput="FixflyAdmin.updateSpare(${idx}, 'quantity', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
         </div>
         <div class="col-span-4 sm:col-span-2">
           <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Unit (₹)</label>
-          <input type="number" min="0" step="0.01" value="${esc(row.unitPrice)}" oninput="FixflyAdmin.updateSpare(${idx}, 'unitPrice', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs">
+          <input type="number" min="0" step="0.01" value="${esc(row.unitPrice)}" oninput="FixflyAdmin.updateSpare(${idx}, 'unitPrice', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
         </div>
         <div class="col-span-4 sm:col-span-3">
           <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Warranty</label>
-          <select onchange="FixflyAdmin.updateSpare(${idx}, 'warrantyCode', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-xs">
+          <select onchange="FixflyAdmin.updateSpare(${idx}, 'warrantyCode', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
             ${WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}" ${row.warrantyCode === w.code ? 'selected' : ''}>${w.label}</option>`).join('')}
           </select>
         </div>
         <div class="col-span-12 sm:col-span-1 text-right">
           <button type="button" onclick="FixflyAdmin.removeSpare(${idx})" class="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-bold text-xs">✕</button>
         </div>
-      </div>`).join('') || '<div class="text-[11px] text-slate-400">No spare parts added. Click "+ Add More Spare" if parts were replaced.</div>';
+      </div>`).join('') || '<div class="text-[11px] text-slate-400">No spare parts added. Tap "+ Add Spare" if parts were replaced.</div>';
   }
 
   function addSpareRow() {
@@ -1350,36 +1586,37 @@
 
     const wOpts = WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}">${w.label}</option>`).join('');
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92vh] overflow-y-auto">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
           <div>
-            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Complete Task &amp; Generate Standard Invoice PDF</h3>
-            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)} (${esc(b.deviceCategory)})</p>
+            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Complete Task &amp; Generate Invoice</h3>
+            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)} (${esc(formatDeviceDisplay(b))})</p>
           </div>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
 
         <form onsubmit="FixflyAdmin.submitCompleteTask(event)" class="space-y-3.5 text-xs">
-          <div><label class="block font-bold mb-1">Resolution Note (Diagnosis &amp; Work Performed) *</label><textarea id="ct-resolution" rows="2" required placeholder="Describe root cause, parts installed, and tests completed..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+          <div><label class="block font-bold mb-1">Work Performed / Resolution Note *</label><textarea id="ct-resolution" rows="2" required placeholder="Describe diagnosis, parts replaced, and testing..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div><label class="block font-bold mb-1">Engineer Name *</label><input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || '')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Engineer Phone (Optional)</label><input type="tel" id="ct-eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div class="flex items-end pb-1.5"><label class="flex items-center gap-1.5 font-semibold"><input type="checkbox" id="ct-share-phone"> Share engineer phone on invoice</label></div>
+            <div><label class="block font-bold mb-1">Engineer Name *</label><input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || 'Fixfly Engineer')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+            <div><label class="block font-bold mb-1">Engineer Phone</label><input type="tel" id="ct-eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+            <div class="flex items-end pb-1.5"><label class="flex items-center gap-1.5 font-semibold"><input type="checkbox" id="ct-share-phone"> Share phone on invoice</label></div>
           </div>
 
           <div class="space-y-2">
             <div class="flex items-center justify-between">
               <span class="font-extrabold text-brandNavy">Spare Parts Used</span>
-              <button type="button" onclick="FixflyAdmin.addSpareRow()" class="px-3 py-1.5 rounded-lg bg-blue-50 text-brandBlue border border-blue-200 font-bold">+ Add More Spare</button>
+              <button type="button" onclick="FixflyAdmin.addSpareRow()" class="px-3 py-1.5 rounded-lg bg-blue-50 text-brandBlue border border-blue-200 font-bold">+ Add Spare</button>
             </div>
             <div id="ct-spares-container" class="space-y-2"></div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div><label class="block font-bold mb-1">Service / Labour (₹)</label><input type="number" id="ct-service-charge" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
+            <div><label class="block font-bold mb-1">Service Charge (₹)</label><input type="number" id="ct-service-charge" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
             <div><label class="block font-bold mb-1">Service Warranty</label><select id="ct-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">${wOpts}</select></div>
-            <div><label class="block font-bold mb-1">Other Charges (₹)</label><input type="number" id="ct-other" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
+            <div><label class="block font-bold mb-1">Other (₹)</label><input type="number" id="ct-other" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
             <div><label class="block font-bold mb-1">Discount (₹)</label><input type="number" id="ct-discount" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
           </div>
 
@@ -1390,17 +1627,17 @@
                 <option value="UPI">UPI</option><option value="Cash">Cash</option><option value="Bank Transfer">Bank Transfer</option><option value="Card">Card</option><option value="Other">Other</option><option value="Unpaid">Unpaid</option>
               </select>
             </div>
-            <div><label class="block font-bold mb-1">Payment Ref / UTR</label><input type="text" id="ct-pay-ref" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
+            <div><label class="block font-bold mb-1">Payment Ref</label><input type="text" id="ct-pay-ref" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
           </div>
 
-          <div><label class="block font-bold mb-1">Internal Admin Note (Hidden from Customer &amp; Invoice)</label><input type="text" id="ct-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Internal Note (Hidden from Customer)</label><input type="text" id="ct-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
 
           <div id="ct-preview-box" class="hidden p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs space-y-1"></div>
           <div id="ct-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
 
           <div class="flex flex-wrap gap-2 pt-1">
-            <button type="button" onclick="FixflyAdmin.previewCompleteTotals()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold">Preview Server Totals</button>
-            <button type="submit" id="ct-submit" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl shadow">Confirm &amp; Generate Standard Invoice PDF</button>
+            <button type="button" onclick="FixflyAdmin.previewCompleteTotals()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold">Preview Total</button>
+            <button type="submit" id="ct-submit" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 px-4 rounded-xl shadow">Complete &amp; Generate Invoice</button>
           </div>
         </form>
       </div>`);
@@ -1440,10 +1677,9 @@
       if (prevEl) {
         prevEl.classList.remove('hidden');
         prevEl.innerHTML = `
-          <div class="font-extrabold text-brandNavy">Server-Calculated Standard Bill Preview</div>
-          <div>Subtotal: <strong>${esc(formatInr(p.subtotal))}</strong> • Discount: <strong>${esc(formatInr(p.discount))}</strong> • Grand Total: <strong class="text-brandNavy">${esc(formatInr(p.grandTotal))}</strong></div>
-          <div>Paid: <strong class="text-emerald-700">${esc(formatInr(p.amountPaid))}</strong> (${esc(p.paymentStatus)}) • Balance Due: <strong class="text-rose-600">${esc(formatInr(p.balanceDue))}</strong></div>
-          ${(p.items || []).map(it => `<div class="text-[11px]">• ${esc(it.partName)} × ${it.quantity} = ${esc(formatInr(it.lineTotal))} (${esc(it.warrantyLabel)}${it.warrantyExpiry ? ', expires ' + esc(formatDate(it.warrantyExpiry)) : ''})</div>`).join('')}`;
+          <div class="font-extrabold text-brandNavy">Standard Bill Preview</div>
+          <div>Subtotal: <strong>${esc(formatInr(p.subtotal))}</strong> • Discount: <strong>${esc(formatInr(p.discount))}</strong> • Total: <strong class="text-brandNavy">${esc(formatInr(p.grandTotal))}</strong></div>
+          <div>Paid: <strong class="text-emerald-700">${esc(formatInr(p.amountPaid))}</strong> (${esc(p.paymentStatus)}) • Balance: <strong class="text-rose-600">${esc(formatInr(p.balanceDue))}</strong></div>`;
       }
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
@@ -1453,13 +1689,11 @@
   async function submitCompleteTask(event) {
     event.preventDefault();
     if (STATE.completeSubmitting) return;
-    if (!confirm('Confirm task completion and generate the Standard Service Invoice PDF?')) return;
-
     const errEl = document.getElementById('ct-error');
     const btn = document.getElementById('ct-submit');
     if (errEl) errEl.classList.add('hidden');
     STATE.completeSubmitting = true;
-    if (btn) { btn.disabled = true; btn.textContent = 'Generating Invoice PDF...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Generating Invoice...'; }
 
     try {
       const res = await apiFetch('/api/bookings', {
@@ -1468,45 +1702,47 @@
         body: JSON.stringify(gatherCompletePayload('complete'))
       });
       closeModal();
-      showToast('Task completed! Invoice ' + (res.invoice && res.invoice.invoiceNumber) + ' generated.');
-      await switchOpsTab('completed');
+      showToast('Task completed! Invoice ' + (res.invoice && res.invoice.invoiceNumber) + ' created.');
+      STATE.taskFilter = 'completed';
+      await switchOpsTab('tasks');
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
       STATE.completeSubmitting = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Confirm & Generate Standard Invoice PDF'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Complete & Generate Invoice'; }
     }
   }
 
-  // --- MODAL 3: RESCHEDULE TASK (Up to 2 Private Images) ---
+  // ==================== MODAL 3: RESCHEDULE TASK ====================
   function openRescheduleModal(bookingId) {
     const b = STATE.bookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
     STATE.rescheduleImages = [];
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
           <div>
             <h3 class="text-lg font-extrabold text-brandNavy font-heading">Reschedule Task</h3>
-            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • Current: ${esc(formatDate(b.preferredDate))} ${esc(b.preferredTime)}</p>
+            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)}</p>
           </div>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
         <form onsubmit="FixflyAdmin.submitReschedule(event)" class="space-y-3 text-xs">
-          <div><label class="block font-bold mb-1">Reschedule Reason *</label><textarea id="rs-reason" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+          <div><label class="block font-bold mb-1">Reason *</label><textarea id="rs-reason" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
           <div class="grid grid-cols-2 gap-3">
             <div><label class="block font-bold mb-1">New Date *</label><input type="date" id="rs-date" min="${esc(getTodayYmd())}" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">New Time Slot *</label><input type="text" id="rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+            <div><label class="block font-bold mb-1">Time Slot *</label><input type="text" id="rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           </div>
           <div>
-            <label class="block font-bold mb-1">Optional Private Images (Max 2, JPG/PNG/WEBP <= 5 MB)</label>
+            <label class="block font-bold mb-1">Optional Photos (Max 2)</label>
             <input type="file" id="rs-images" accept="image/jpeg,image/png,image/webp" multiple onchange="FixflyAdmin.handleRescheduleFiles(this)" class="w-full text-xs">
             <div id="rs-preview" class="flex gap-2 mt-2"></div>
           </div>
-          <div><label class="block font-bold mb-1">Internal Admin Note (Hidden from Customer)</label><input type="text" id="rs-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Internal Note</label><input type="text" id="rs-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           <div id="rs-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="rs-submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3 rounded-xl shadow">Confirm Reschedule</button>
+          <button type="submit" id="rs-submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-extrabold py-3 rounded-2xl shadow">Confirm Reschedule</button>
         </form>
       </div>`);
   }
@@ -1556,8 +1792,9 @@
         })
       });
       closeModal();
-      showToast('Booking rescheduled.');
-      await switchOpsTab('rescheduled');
+      showToast('Task rescheduled.');
+      STATE.taskFilter = 'pending';
+      await switchOpsTab('tasks');
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -1565,24 +1802,24 @@
     }
   }
 
-  // --- MODAL 4: CANCEL TASK ---
+  // ==================== MODAL 4: CANCEL TASK ====================
   function openCancelModal(bookingId) {
     const b = STATE.bookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
-          <h3 class="text-lg font-extrabold text-rose-700 font-heading">Cancel Booking ${esc(b.bookingCode)}</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <h3 class="text-lg font-extrabold text-rose-700 font-heading">Cancel Task ${esc(b.bookingCode)}</h3>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
-        <p class="text-xs text-slate-500">Cancelled bookings are moved to the Cancelled tab and preserved for audit history (never deleted).</p>
         <form onsubmit="FixflyAdmin.submitCancel(event)" class="space-y-3 text-xs">
           <div><label class="block font-bold mb-1">Cancellation Reason *</label><textarea id="cn-reason" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-          <div><label class="block font-bold mb-1">Optional Customer-Facing Note</label><input type="text" id="cn-cust-note" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div><label class="block font-bold mb-1">Optional Internal Admin Note</label><input type="text" id="cn-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Note to Customer (Optional)</label><input type="text" id="cn-cust-note" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Internal Note (Optional)</label><input type="text" id="cn-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           <div id="cn-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="cn-submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl shadow">Confirm Cancellation</button>
+          <button type="submit" id="cn-submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-extrabold py-3 rounded-2xl shadow">Confirm Cancellation</button>
         </form>
       </div>`);
   }
@@ -1604,8 +1841,9 @@
         })
       });
       closeModal();
-      showToast('Booking cancelled and moved to Cancelled tab.');
-      await switchOpsTab('cancelled');
+      showToast('Task cancelled.');
+      STATE.taskFilter = 'cancelled';
+      await switchOpsTab('tasks');
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -1613,62 +1851,15 @@
     }
   }
 
-  // --- MODAL 5: ASSIGN ENGINEER / STATUS ---
-  function openStatusModal(bookingId) {
-    const b = STATE.bookings.find(x => x.id === bookingId);
-    if (!b) return;
-    STATE.modalBooking = b;
-    const engOpts = STATE.engineers.map(e => `<option value="${esc(e.id)}" ${b.assignedEngineerId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.city)})</option>`).join('');
-    openModalShell(`
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-extrabold text-brandNavy font-heading">Update Status &amp; Engineer</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
-        </div>
-        <form onsubmit="FixflyAdmin.submitStatusUpdate(event)" class="space-y-3 text-xs">
-          <div><label class="block font-bold mb-1">Status</label>
-            <select id="st-status" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-              ${['New', 'Confirmed', 'In Progress'].map(s => `<option value="${s}" ${b.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-            </select>
-          </div>
-          <div><label class="block font-bold mb-1">Assign Registered Engineer</label>
-            <select id="st-eng-id" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"><option value="">-- Select Engineer --</option>${engOpts}</select>
-          </div>
-          <div><label class="block font-bold mb-1">Or Engineer Name</label><input type="text" id="st-eng-name" value="${esc(b.assignedEngineerName || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="st-share-phone" ${b.assignedEngineerPhoneShared ? 'checked' : ''}> Approve sharing engineer phone with customer</label>
-          <button type="submit" class="w-full bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Changes</button>
-        </form>
-      </div>`);
-  }
-
-  async function submitStatusUpdate(event) {
-    event.preventDefault();
-    try {
-      await apiFetch('/api/bookings', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          action: 'update_status',
-          bookingId: STATE.modalBooking.id,
-          status: document.getElementById('st-status').value,
-          assignedEngineerId: document.getElementById('st-eng-id').value || '',
-          assignedEngineerName: document.getElementById('st-eng-name').value.trim(),
-          shareEngineerPhone: document.getElementById('st-share-phone').checked
-        })
-      });
-      closeModal();
-      showToast('Booking updated.');
-      await switchOpsTab(STATE.activeTab);
-    } catch (e) { showToast(e.message, true); }
-  }
-
-  // --- MODAL 6: RECORD PAYMENT ---
+  // ==================== MODAL 5: RECORD PAYMENT ====================
   function openPaymentModal(invoiceId, invoiceNumber, balanceDue) {
     STATE.modalInvoice = { id: invoiceId, invoiceNumber, balanceDue };
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
           <h3 class="text-lg font-extrabold text-brandNavy font-heading">Record Payment (${esc(invoiceNumber)})</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
         <form onsubmit="FixflyAdmin.submitPayment(event)" class="space-y-3 text-xs">
           <div><label class="block font-bold mb-1">Amount (₹) *</label><input type="number" id="pm-amount" min="1" step="0.01" value="${Number(balanceDue || 0)}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
@@ -1676,10 +1867,10 @@
             <div><label class="block font-bold mb-1">Method</label><select id="pm-method" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"><option value="UPI">UPI</option><option value="Cash">Cash</option><option value="Bank Transfer">Bank Transfer</option><option value="Card">Card</option><option value="Other">Other</option></select></div>
             <div><label class="block font-bold mb-1">Status</label><select id="pm-status" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"><option value="Received">Received</option><option value="Pending">Pending</option><option value="Refunded">Refunded</option></select></div>
           </div>
-          <div><label class="block font-bold mb-1">Transaction / Reference Number</label><input type="text" id="pm-ref" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Transaction Ref</label><input type="text" id="pm-ref" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           <div><label class="block font-bold mb-1">Notes</label><input type="text" id="pm-notes" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           <div id="pm-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="pm-submit" class="w-full bg-brandBlue text-white font-bold py-3 rounded-xl shadow">Save Payment &amp; Refresh Invoice PDF</button>
+          <button type="submit" id="pm-submit" class="w-full bg-brandBlue text-white font-extrabold py-3 rounded-2xl shadow">Save Payment</button>
         </form>
       </div>`);
   }
@@ -1688,7 +1879,7 @@
     event.preventDefault();
     const errEl = document.getElementById('pm-error');
     const btn = document.getElementById('pm-submit');
-    if (btn) { btn.disabled = true; btn.textContent = 'Recording...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     try {
       await apiFetch('/api/invoices', {
         method: 'POST',
@@ -1702,25 +1893,26 @@
         })
       });
       closeModal();
-      showToast('Payment recorded & Standard Invoice PDF refreshed.');
+      showToast('Payment saved & Invoice updated.');
       await switchOpsTab(STATE.activeTab);
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Save Payment & Refresh Invoice PDF'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Save Payment'; }
     }
   }
 
-  // --- MODAL 7: REVIEW WARRANTY CLAIM ---
+  // ==================== MODAL 6: REVIEW WARRANTY CLAIM ====================
   function openClaimReviewModal(claimId) {
     const c = STATE.warrantyClaims.find(x => x.id === claimId);
     if (!c) return;
     STATE.modalClaim = c;
     openModalShell(`
-      <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
           <h3 class="text-lg font-extrabold text-brandNavy font-heading">Review Claim ${esc(c.claimCode)}</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
         <form onsubmit="FixflyAdmin.submitClaimReview(event)" class="space-y-3 text-xs">
           <div><label class="block font-bold mb-1">Claim Status *</label>
@@ -1729,8 +1921,8 @@
             </select>
           </div>
           <div><label class="block font-bold mb-1">Decision / Message to Customer</label><textarea id="cr-decision" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">${esc(c.adminDecisionNote || '')}</textarea></div>
-          <div><label class="block font-bold mb-1">Internal Admin Notes (Private)</label><textarea id="cr-internal" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">${esc(c.internalNotes || '')}</textarea></div>
-          <button type="submit" class="w-full bg-brandBlue text-white font-bold py-2.5 rounded-xl">Update Claim &amp; Notify Customer</button>
+          <div><label class="block font-bold mb-1">Internal Admin Notes</label><textarea id="cr-internal" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">${esc(c.internalNotes || '')}</textarea></div>
+          <button type="submit" class="w-full bg-brandBlue text-white font-extrabold py-3 rounded-2xl">Update Claim</button>
         </form>
       </div>`);
   }
@@ -1754,12 +1946,16 @@
   }
 
   window.FixflyAdmin = {
-    handleAuthSubmit,
-    logout,
     switchOpsTab,
+    selectTaskFilter,
+    setBillingSubTab,
     handleSearchInput,
     openCreateBookingModal,
+    selectNewTaskDevice,
     submitCreateBooking,
+    openTaskDetailModal,
+    quickSetStatus,
+    quickAssignEngineer,
     openCompleteModal,
     addSpareRow,
     updateSpare,
@@ -1771,8 +1967,6 @@
     submitReschedule,
     openCancelModal,
     submitCancel,
-    openStatusModal,
-    submitStatusUpdate,
     openPaymentModal,
     submitPayment,
     openClaimReviewModal,
@@ -1787,12 +1981,16 @@
     applyReportFilters,
     retryNotification,
     saveSettings,
+    toggleAlertsDropdown,
+    markAllAlertsRead,
+    openBookingFromAlert,
+    copyText,
     closeModal
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', checkAuth);
+    document.addEventListener('DOMContentLoaded', bootAdminApp);
   } else {
-    checkAuth();
+    bootAdminApp();
   }
 })();

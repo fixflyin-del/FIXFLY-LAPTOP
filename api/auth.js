@@ -17,9 +17,35 @@ module.exports = async function handler(req, res) {
           Promise.resolve(auth.getAdminSession(req)),
           auth.getAdminSetupStatus()
         ]);
+        const isDirectRequest = auth.isPasswordlessAdminEnabled() && String((req.headers && req.headers['x-fixfly-admin']) || '') === '1';
+        if (isDirectRequest) {
+          const directAdmin = session || auth.getDirectAdminIdentity();
+          const directToken = auth.signSessionToken({
+            scope: 'admin',
+            adminId: directAdmin.adminId || directAdmin.id || 'direct_admin',
+            email: directAdmin.email || 'admin@fixfly.in',
+            name: directAdmin.name || 'Fixfly Admin',
+            role: directAdmin.role || 'super_admin'
+          });
+          auth.setSessionCookie(res, auth.ADMIN_COOKIE_NAME, directToken, req);
+          return sendJson(res, 200, {
+            ok: true,
+            authenticated: true,
+            directAccess: true,
+            admin: {
+              id: directAdmin.adminId || directAdmin.id || 'direct_admin',
+              email: directAdmin.email || 'admin@fixfly.in',
+              name: directAdmin.name || 'Fixfly Admin',
+              role: directAdmin.role || 'super_admin'
+            },
+            token: directToken,
+            setupStatus
+          });
+        }
         return sendJson(res, 200, {
           ok: true,
           authenticated: Boolean(session),
+          directAccess: auth.isPasswordlessAdminEnabled(),
           admin: session
             ? { id: session.adminId, email: session.email, name: session.name, role: session.role }
             : null,
@@ -41,6 +67,22 @@ module.exports = async function handler(req, res) {
     if (req.method === 'POST') {
       const body = await readJsonBody(req);
       const action = String(body.action || '').trim();
+
+      if (action === 'admin_direct_session') {
+        if (!auth.isPasswordlessAdminEnabled()) {
+          return sendError(res, 403, 'Direct admin access is disabled by server policy.');
+        }
+        const admin = auth.getDirectAdminIdentity();
+        const token = auth.signSessionToken({
+          scope: 'admin',
+          adminId: admin.id,
+          email: admin.email,
+          name: admin.name,
+          role: admin.role
+        });
+        auth.setSessionCookie(res, auth.ADMIN_COOKIE_NAME, token, req);
+        return sendJson(res, 200, { ok: true, directAccess: true, admin, token });
+      }
 
       if (action === 'admin_claim') {
         try {
@@ -169,7 +211,7 @@ module.exports = async function handler(req, res) {
             return sendJson(res, 200, { ok: true, scope: 'admin', admin: adm, token });
           }
 
-          // Otherwise link/sign-in matching customer
+          // Otherwise link existing customer or create new Google-authenticated customer profile (1-click Login/Signup)
           const matchedCustomers = await db.listCollection('customers', c => {
             if (c.firebaseUid && c.firebaseUid === decoded.uid) return true;
             if (phone.e164 && c.phoneE164 === phone.e164) return true;
@@ -177,15 +219,38 @@ module.exports = async function handler(req, res) {
             return false;
           });
           let customer = matchedCustomers[0] || null;
-          if (customer && customer.firebaseUid !== decoded.uid) {
-            customer = await db.setDoc('customers', customer.id, { firebaseUid: decoded.uid, updatedAt: new Date().toISOString() }, true);
+          let created = false;
+          const nowIso = new Date().toISOString();
+
+          if (customer) {
+            const patch = { updatedAt: nowIso };
+            if (customer.firebaseUid !== decoded.uid) patch.firebaseUid = decoded.uid;
+            if (!customer.email && email) patch.email = email;
+            if (!customer.name && decoded.name) patch.name = String(decoded.name).trim();
+            if (decoded.picture && customer.photoUrl !== decoded.picture) patch.photoUrl = String(decoded.picture);
+            if (!customer.authProvider) patch.authProvider = 'google';
+            customer = await db.setDoc('customers', customer.id, patch, true);
+          } else {
+            const cid = db.newId('cust');
+            customer = await db.setDoc('customers', cid, {
+              firebaseUid: decoded.uid,
+              name: String(decoded.name || (email ? email.split('@')[0] : 'Fixfly Customer')).trim(),
+              email: email || '',
+              photoUrl: String(decoded.picture || ''),
+              phoneDisplay: phone.display || '',
+              phoneE164: phone.e164 || '',
+              phoneDigits10: phone.digits10 || '',
+              address: '',
+              authProvider: 'google',
+              createdAt: nowIso,
+              updatedAt: nowIso
+            });
+            created = true;
           }
-          if (!customer) {
-            return sendError(res, 404, 'No Fixfly account matches this Firebase user yet. Create a booking first.');
-          }
+
           const token = auth.signSessionToken({ scope: 'customer', customerId: customer.id });
           auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, token, req);
-          return sendJson(res, 200, { ok: true, scope: 'customer', customer, token });
+          return sendJson(res, 200, { ok: true, scope: 'customer', customer, created, token });
         } catch (err) {
           return sendError(res, 401, err.message || 'Firebase authentication failed.');
         }

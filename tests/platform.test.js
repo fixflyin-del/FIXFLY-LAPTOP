@@ -833,6 +833,33 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
   assert.ok(indexHtml.includes('id="modal-booking-form"'), 'index.html booking modal must be wired to FixflyPlatform');
   assert.ok(adminHtml.includes('<script src="/fixfly-admin.js"></script>'), 'admin.html must load /fixfly-admin.js');
 
+  assert.ok(indexHtml.includes('id="hero-book-now-btn"'), 'Home Hero must feature top animated Book Now button');
+  assert.ok(indexHtml.includes('id="fixfly-mobile-bottom-nav"'), 'Mobile Bottom Navigation bar must exist');
+  const bnavStart = indexHtml.indexOf('id="fixfly-mobile-bottom-nav"');
+  const bnavEnd = indexHtml.indexOf('</nav>', bnavStart);
+  const bnavHtml = indexHtml.slice(bnavStart, bnavEnd);
+  for (const label of ['Home', 'Service', 'Shop', 'My Booking', 'Support']) {
+    assert.ok(bnavHtml.includes(`>${label}<`), `Mobile bottom nav must include "${label}"`);
+  }
+  assert.equal((bnavHtml.match(/data-bnav=/g) || []).length, 5, 'Mobile bottom nav must have exactly 5 options');
+
+  // Verify Book Now popup has ZERO <select> dropdowns and has Today, Tomorrow, Custom Date
+  const modalStart = indexHtml.indexOf('id="custom-booking-modal"');
+  const modalEnd = indexHtml.indexOf('<!-- WRITE A REVIEW MODAL -->', modalStart);
+  const modalHtml = indexHtml.slice(modalStart, modalEnd);
+  assert.ok(!/<select\b/i.test(modalHtml), 'Book Now popup must NOT contain any <select> dropdown');
+  for (const dLabel of ['Laptop', 'Desktop', 'All-in-One', 'Gaming PC', 'Today', 'Tomorrow', 'Custom Date', 'Confirm Booking']) {
+    assert.ok(modalHtml.includes(dLabel), `Book Now popup must contain "${dLabel}"`);
+  }
+
+  // Verify My Booking animated empty state text and Google Auth integration
+  assert.ok(appJs.includes('Not booked any service yet..'), 'fixfly-app.js must show animated "Not booked any service yet.." empty state');
+  assert.ok(appJs.includes('signInWithGoogle') && appJs.includes('GoogleAuthProvider'), 'fixfly-app.js must integrate Firebase Google Auth');
+
+  // Verify Admin Console live notification bell & Android WebView OAuth user-agent fix
+  assert.ok(adminHtml.includes('id="admin-alerts-btn"') && adminHtml.includes('id="admin-alerts-badge"'), 'admin.html must have live booking notification bell');
+  assert.ok(mainActivity.includes('accounts.google.com') && mainActivity.includes('replace("; wv", "")'), 'Android MainActivity must support Firebase Google OAuth in WebView');
+
   for (const rel of ['public/index.html', '404.html', 'my-bookings/index.html', 'amc/index.html', 'app/src/main/assets/index.html']) {
     const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(html.includes('<script src="/fixfly-app.js"></script>'), `${rel} must be synced with /fixfly-app.js`);
@@ -845,4 +872,262 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
   assert.ok(vercelCfg.functions['api/*.js'].includeFiles, 'vercel.json must bundle data/** and migrated_blogs.json for serverless functions');
   assert.ok(!fs.existsSync(path.join(ROOT, 'public', 'vercel.json')), 'Stale public/vercel.json must not exist');
 });
+
+test('16. Optional booking date, device alias normalization, unique Booking ID, and live Admin Console alerts lifecycle', async () => {
+  // Booking with NO preferredDate (optional) and short device label "Desktop"
+  const optRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Karan Deshmukh',
+      customerPhone: '9819001122',
+      customerEmail: 'karan@example.com',
+      deviceCategory: 'Desktop',
+      issueSummary: 'Not Turning On — No display signal on monitor',
+      serviceAddress: 'Andheri East, Mumbai 400069',
+      preferredDate: '',
+      whatsappOptIn: true
+    }
+  });
+  assert.equal(optRes.status, 201);
+  assert.match(optRes.data.booking.bookingCode, /^FF-\d{4}-\d{4,}$/);
+  assert.equal(optRes.data.booking.deviceCategory, 'Desktop PC');
+  assert.equal(optRes.data.booking.preferredDate, '');
+  assert.equal(optRes.data.booking.preferredDateLabel, 'Flexible / Earliest Available');
+
+  // Booking with "All-in-One" device alias
+  const aioRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Meera Iyer',
+      customerPhone: '9819003344',
+      deviceCategory: 'All-in-One',
+      issueSummary: 'Slow / Overheating',
+      serviceAddress: 'Vashi, Navi Mumbai',
+      preferredDate: '2026-12-20'
+    }
+  });
+  assert.equal(aioRes.status, 201);
+  assert.equal(aioRes.data.booking.deviceCategory, 'All-in-One PC');
+
+  // Unauthenticated access to admin alerts must be rejected (401)
+  const unauthAlerts = await reqJson('/api/admin?view=alerts');
+  assert.equal(unauthAlerts.status, 401);
+
+  // Authenticated admin receives unread alerts for the newly created bookings
+  const alertsBefore = await reqJson('/api/admin?view=alerts', { token: adminToken });
+  assert.equal(alertsBefore.status, 200);
+  assert.ok(alertsBefore.data.unreadCount >= 2, 'Admin alerts must count unread new bookings');
+  assert.ok(alertsBefore.data.alerts.some(a => a.bookingCode === optRes.data.booking.bookingCode && a.read === false));
+
+  // Mark all notifications read
+  const markRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'mark_notifications_read', ids: [] }
+  });
+  assert.equal(markRes.status, 200);
+  assert.equal(markRes.data.ok, true);
+
+  const alertsAfter = await reqJson('/api/admin?view=alerts', { token: adminToken });
+  assert.equal(alertsAfter.status, 200);
+  assert.equal(alertsAfter.data.unreadCount, 0);
+});
+
+test('17. Public API exposes Firebase Web Auth config strictly from server env vars (zero hardcoded keys)', async () => {
+  const prevKey = process.env.FIREBASE_WEB_API_KEY;
+  const prevProj = process.env.FIREBASE_WEB_PROJECT_ID;
+  const prevAuthDom = process.env.FIREBASE_WEB_AUTH_DOMAIN;
+  const prevAppId = process.env.FIREBASE_WEB_APP_ID;
+  delete process.env.FIREBASE_WEB_API_KEY;
+  delete process.env.FIREBASE_WEB_PROJECT_ID;
+  delete process.env.FIREBASE_WEB_AUTH_DOMAIN;
+  delete process.env.FIREBASE_WEB_APP_ID;
+
+  try {
+    const unsetRes = await reqJson('/api/public');
+    assert.equal(unsetRes.status, 200);
+    assert.equal(unsetRes.data.firebaseWebConfig, null, 'Must return null when Firebase Web Auth env vars are unset');
+
+    process.env.FIREBASE_WEB_API_KEY = 'AIzaSyTestWebConfigOnly';
+    process.env.FIREBASE_WEB_PROJECT_ID = 'fixfly-test-proj';
+    process.env.FIREBASE_WEB_AUTH_DOMAIN = 'fixfly-test-proj.firebaseapp.com';
+    process.env.FIREBASE_WEB_APP_ID = '1:123456:web:abcdef';
+
+    const setRes = await reqJson('/api/public');
+    assert.equal(setRes.status, 200);
+    assert.deepEqual(setRes.data.firebaseWebConfig, {
+      apiKey: 'AIzaSyTestWebConfigOnly',
+      authDomain: 'fixfly-test-proj.firebaseapp.com',
+      projectId: 'fixfly-test-proj',
+      storageBucket: 'fixfly-test-proj.appspot.com',
+      messagingSenderId: '',
+      appId: '1:123456:web:abcdef'
+    });
+  } finally {
+    if (prevKey === undefined) delete process.env.FIREBASE_WEB_API_KEY; else process.env.FIREBASE_WEB_API_KEY = prevKey;
+    if (prevProj === undefined) delete process.env.FIREBASE_WEB_PROJECT_ID; else process.env.FIREBASE_WEB_PROJECT_ID = prevProj;
+    if (prevAuthDom === undefined) delete process.env.FIREBASE_WEB_AUTH_DOMAIN; else process.env.FIREBASE_WEB_AUTH_DOMAIN = prevAuthDom;
+    if (prevAppId === undefined) delete process.env.FIREBASE_WEB_APP_ID; else process.env.FIREBASE_WEB_APP_ID = prevAppId;
+  }
+});
+
+test('18. Admin App all-optional task creation, pending filter, real notification statuses & clickable customer tracking link', async () => {
+  // 1) Completely blank payload from Admin MUST succeed (all fields optional)
+  const blankRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual'
+    }
+  });
+  assert.equal(blankRes.status, 201, 'Admin manual task with all fields omitted must succeed');
+  assert.match(blankRes.data.booking.bookingCode, /^FF-\d{4}-\d{4,}$/);
+  assert.equal(blankRes.data.booking.customerName, 'Walk-in Customer');
+  assert.equal(blankRes.data.booking.status, 'New');
+  assert.ok(blankRes.data.trackingUrl && blankRes.data.trackingUrl.includes('token='), 'Must generate clickable customer tracking URL');
+  // Real honest notification status when no WhatsApp/Email provided — NEVER faked "sent"
+  assert.equal(blankRes.data.notifications.whatsapp.status, 'skipped');
+  assert.equal(blankRes.data.notifications.email.status, 'skipped');
+  assert.equal(blankRes.data.booking.notificationSummary.whatsappStatus, 'skipped');
+  assert.equal(blankRes.data.booking.notificationSummary.emailStatus, 'skipped');
+
+  // Verify it appears in GET /api/bookings?status=pending and overview pendingTasks
+  const pendingList = await reqJson('/api/bookings?status=pending', { token: adminToken });
+  assert.equal(pendingList.status, 200);
+  assert.ok(pendingList.data.bookings.some(b => b.id === blankRes.data.booking.id), 'Blank admin task must appear in Pending Tasks');
+
+  const overview = await reqJson('/api/admin?view=overview', { token: adminToken });
+  assert.equal(overview.status, 200);
+  assert.equal(typeof overview.data.kpis.pendingTasks, 'number');
+  assert.ok(overview.data.kpis.pendingTasks >= 1);
+
+  // 2) Admin task with WhatsApp + Email + Device Model + Issue
+  const fullTaskRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerPhone: '9820112233',
+      customerName: 'Sneha Kulkarni',
+      customerEmail: 'sneha.k@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'MacBook Air M2',
+      issueSummary: 'USB-C charging port loose and battery stuck at 1%'
+    }
+  });
+  assert.equal(fullTaskRes.status, 201);
+  const createdTask = fullTaskRes.data.booking;
+  assert.equal(createdTask.deviceModel, 'MacBook Air M2');
+  assert.ok(fullTaskRes.data.trackingUrl && fullTaskRes.data.trackingUrl.includes('token='));
+  // Without live SMTP/Resend or Meta credentials, status must be honest pending_config (NEVER fake "sent")
+  assert.equal(fullTaskRes.data.notifications.whatsapp.status, 'pending_config');
+  assert.equal(fullTaskRes.data.notifications.email.status, 'pending_config');
+  assert.ok(fullTaskRes.data.notifications.whatsapp.fallbackUrl && fullTaskRes.data.notifications.whatsapp.fallbackUrl.includes('https://wa.me/919820112233'));
+
+  // Verify notificationLogs store rich Email HTML CTA button + WhatsApp text with Booking ID, device model, issue & clickable tracking link
+  const logs = await db.listCollection('notificationLogs', l => l.bookingId === createdTask.id);
+  const emailLog = logs.find(l => l.channel === 'email');
+  const waLog = logs.find(l => l.channel === 'whatsapp');
+  assert.ok(emailLog, 'Email notification log must be persisted');
+  assert.ok(emailLog.payload && emailLog.payload.html.includes(createdTask.bookingCode), 'Email HTML must contain Booking ID');
+  assert.ok(emailLog.payload.html.includes('MacBook Air M2'), 'Email HTML must contain Device Model');
+  assert.ok(emailLog.payload.html.includes(fullTaskRes.data.trackingUrl), 'Email HTML must contain clickable tracking URL button');
+  assert.ok(waLog, 'WhatsApp notification log must be persisted');
+  assert.ok(waLog.payload && waLog.payload.fallbackText.includes(createdTask.bookingCode), 'WhatsApp message must contain Booking ID');
+  assert.ok(waLog.payload.fallbackText.includes(fullTaskRes.data.trackingUrl), 'WhatsApp message must contain clickable tracking link');
+
+  // Verify customer can click the tracking URL token and view their Admin-created booking directly
+  const parsedUrl = new URL(fullTaskRes.data.trackingUrl);
+  const linkToken = parsedUrl.searchParams.get('booking_token');
+  assert.ok(linkToken, 'Tracking URL must include signed booking_token');
+  const redeemRes = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'redeem_link', token: linkToken }
+  });
+  assert.equal(redeemRes.status, 200);
+  assert.ok(redeemRes.data.token, 'Redeem link must issue signed customer session token');
+
+  const custView = await reqJson('/api/bookings?scope=customer', { token: redeemRes.data.token });
+  assert.equal(custView.status, 200);
+  assert.ok(custView.data.bookings.some(b => b.id === createdTask.id && b.deviceModel === 'MacBook Air M2'));
+});
+
+test('19. Redesigned Admin Panel UI/UX structure & synced assets across root, public/ and Android WebView assets', async () => {
+  const rootHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const rootJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const pubHtml = fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8');
+  const pubJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8');
+  const apkHtml = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'admin.html'), 'utf8');
+  const apkJs = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8');
+
+  // Verify exact parity across root, Vercel public/, and Android WebView assets
+  assert.equal(rootHtml, pubHtml, 'public/admin.html must match root admin.html');
+  assert.equal(rootHtml, apkHtml, 'app/src/main/assets/admin.html must match root admin.html');
+  assert.equal(rootJs, pubJs, 'public/fixfly-admin.js must match root fixfly-admin.js');
+  assert.equal(rootJs, apkJs, 'app/src/main/assets/fixfly-admin.js must match root fixfly-admin.js');
+
+  // Verify App-like Mobile-first UI elements
+  assert.ok(rootHtml.includes('id="admin-bottom-nav"'), 'Admin Panel must include mobile bottom navigation');
+  assert.ok(rootHtml.includes('id="admin-mobile-fab"'), 'Admin Panel must include floating + Add Task FAB');
+  assert.ok(rootHtml.includes('id="admin-header-add-btn"'), 'Admin Panel must include header Add New Task button');
+
+  // Verify 3 large top task tabs & all-optional Add New Task form in fixfly-admin.js
+  assert.ok(rootJs.includes('id="task-tab-pending"'), 'Dashboard must render Pending Tasks card');
+  assert.ok(rootJs.includes('id="task-tab-completed"'), 'Dashboard must render Completed Tasks card');
+  assert.ok(rootJs.includes('id="task-tab-cancelled"'), 'Dashboard must render Cancelled Tasks card');
+  assert.ok(rootJs.includes('id="dashboard-add-task-btn"'), 'Dashboard must render prominent + Add New Task button');
+  assert.ok(rootJs.includes('id="nt-form"') && rootJs.includes('novalidate'), 'Add New Task form must use novalidate (all fields optional)');
+  assert.ok(rootJs.includes('id="nt-phone"') && rootJs.includes('id="nt-name"') && rootJs.includes('id="nt-email"') && rootJs.includes('id="nt-device-model"') && rootJs.includes('id="nt-issue"'), 'Add New Task form must contain all 5 requested optional fields');
+  assert.ok(rootJs.includes("location.protocol === 'file:'"), 'fixfly-admin.js must support Android WebView API_BASE resolution');
+
+  // Ensure zero `required` attributes exist inside openCreateBookingModal
+  const modalStart = rootJs.indexOf('function openCreateBookingModal');
+  const modalEnd = rootJs.indexOf('async function submitCreateBooking', modalStart);
+  assert.ok(modalStart > -1 && modalEnd > modalStart);
+  const modalSnippet = rootJs.slice(modalStart, modalEnd);
+  assert.equal(/\srequired[\s>]/.test(modalSnippet), false, 'Add New Task modal must have zero required HTML attributes');
+});
+
+test('20. Passwordless Admin Panel (no ID/password gate), Vercel Node 22.x fix, /admin-portal routing & Live Preview local asset interception', async () => {
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const mainAct = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
+
+  // 1) Zero ID/Password login wall in Admin Panel HTML & JS
+  assert.equal(adminHtml.includes('admin-auth-gate'), false, 'admin.html must not contain admin-auth-gate');
+  assert.equal(adminHtml.includes('admin-header-signout'), false, 'admin.html must not contain Sign Out button');
+  assert.equal(adminJs.includes('Fixfly Admin Login'), false, 'fixfly-admin.js must not render ID/password login screen');
+  assert.equal(adminJs.includes('auth-password'), false, 'fixfly-admin.js must not render password input');
+  assert.ok(adminJs.includes("'X-Fixfly-Admin': '1'"), 'fixfly-admin.js must send X-Fixfly-Admin header for direct passwordless access');
+
+  // 2) Direct passwordless Admin session & API access work without login credentials
+  const directAuth = await reqJson('/api/auth?scope=admin', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(directAuth.status, 200);
+  assert.equal(directAuth.data.authenticated, true);
+  assert.equal(directAuth.data.directAccess, true);
+  assert.ok(directAuth.data.token);
+
+  const directOverview = await reqJson('/api/admin?view=overview', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(directOverview.status, 200);
+  assert.equal(directOverview.data.ok, true);
+
+  // 3) Vercel build & routing fixes
+  assert.equal(pkg.engines && pkg.engines.node, '22.x', 'package.json must use Vercel-supported Node 22.x');
+  assert.equal(fs.existsSync(path.join(ROOT, 'admin-portal.html')), false, 'Stale admin-portal.html must be removed');
+  assert.ok(vercelCfg.rewrites.some(r => r.source === '/admin-portal' && r.destination === '/admin.html'), 'vercel.json must route /admin-portal to /admin.html');
+
+  // 4) Android Live Preview serves bundled local assets immediately
+  assert.ok(mainAct.includes('shouldInterceptRequest') && mainAct.includes('interceptFixflyLocalAsset'), 'MainActivity.kt must intercept local assets for instant Live Preview');
+});
+
+
+
 

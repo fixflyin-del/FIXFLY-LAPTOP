@@ -28,11 +28,12 @@ module.exports = async function handler(req, res) {
       const view = String(q.view || 'overview').trim().toLowerCase();
 
       if (view === 'overview') {
-        const [bookings, customers, invoices, claims] = await Promise.all([
+        const [bookings, customers, invoices, claims, alerts] = await Promise.all([
           db.listCollection('bookings'),
           db.listCollection('customers'),
           db.listCollection('invoices'),
-          db.listCollection('warrantyClaims')
+          db.listCollection('warrantyClaims'),
+          db.listCollection('adminNotifications')
         ]);
 
         const today = getTodayIstYmd();
@@ -49,6 +50,7 @@ module.exports = async function handler(req, res) {
         }
 
         const kpis = {
+          pendingTasks: bookings.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
           openBookings: bookings.filter(b => OPEN_STATUSES.includes(b.status)).length,
           todayBookings: bookings.filter(b => String(b.preferredDate || '') === today || String(b.createdAt || '').startsWith(today)).length,
           rescheduledBookings: bookings.filter(b => b.status === 'Rescheduled').length,
@@ -74,6 +76,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, {
           ok: true,
           kpis,
+          unreadAlertsCount: alerts.filter(a => !a.read).length,
           recentBookings,
           recentClaims,
           readiness: getIntegrationReadiness()
@@ -216,17 +219,33 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      if (view === 'alerts') {
+        const alerts = await db.listCollection('adminNotifications');
+        alerts.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const unreadCount = alerts.filter(a => !a.read).length;
+        const recent = alerts.slice(0, 40);
+        return sendJson(res, 200, {
+          ok: true,
+          unreadCount,
+          alerts: recent,
+          notifications: recent
+        });
+      }
+
       if (view === 'notifications') {
-        const [logs, inboundMessages] = await Promise.all([
+        const [logs, inboundMessages, adminAlerts] = await Promise.all([
           db.listCollection('notificationLogs'),
-          db.listCollection('whatsappMessages')
+          db.listCollection('whatsappMessages'),
+          db.listCollection('adminNotifications')
         ]);
         logs.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
         inboundMessages.sort((a, b) => String(b.receivedAt || b.createdAt || '').localeCompare(String(a.receivedAt || a.createdAt || '')));
+        adminAlerts.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         return sendJson(res, 200, {
           ok: true,
           logs: logs.slice(0, 150),
           whatsappMessages: inboundMessages.slice(0, 100),
+          adminNotifications: adminAlerts.slice(0, 50),
           whatsappTemplates: WHATSAPP_TEMPLATE_SPECS
         });
       }
@@ -334,6 +353,25 @@ module.exports = async function handler(req, res) {
 
         const saved = await db.setDoc('businessSettings', 'public', sanitized, true);
         return sendJson(res, 200, { ok: true, settings: saved });
+      }
+
+      if (action === 'mark_notifications_read') {
+        const targetIds = Array.isArray(body.ids) && body.ids.length > 0
+          ? body.ids.map(x => String(x || '').trim()).filter(Boolean)
+          : (body.notificationId ? [String(body.notificationId).trim()] : []);
+
+        if (targetIds.length > 0) {
+          await Promise.all(targetIds.map(async (id) => {
+            const existing = await db.getDoc('adminNotifications', id);
+            if (existing) {
+              await db.setDoc('adminNotifications', existing.id, { read: true, readAt: now, readBy: adminSession.email || 'Admin' }, true);
+            }
+          }));
+        } else {
+          const all = await db.listCollection('adminNotifications', n => !n.read);
+          await Promise.all(all.map(n => db.setDoc('adminNotifications', n.id, { read: true, readAt: now, readBy: adminSession.email || 'Admin' }, true)));
+        }
+        return sendJson(res, 200, { ok: true });
       }
 
       if (action === 'retry_notification') {

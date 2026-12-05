@@ -259,51 +259,127 @@ async function retryNotificationLog(logId) {
   throw new Error('Unsupported notification channel.');
 }
 
+function escapeHtml(val) {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildBrandedEmailHtml({ heading, customerName, code, deviceLabel, issueSummary, slotLabel, statusLabel, bodyText, trackingUrl, ctaLabel }) {
+  const safeUrl = trackingUrl || 'https://fixfly.in/my-bookings';
+  return `<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:560px;margin:24px auto;background:#ffffff;border-radius:20px;border:1px solid #e2e8f0;overflow:hidden;">
+    <div style="background:#10243E;padding:22px 26px;color:#ffffff;">
+      <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#36BDF5;font-weight:700;">Fixfly Innovations Pvt. Ltd.</div>
+      <h2 style="margin:6px 0 0;font-size:20px;font-weight:800;">${escapeHtml(heading)}</h2>
+    </div>
+    <div style="padding:24px 26px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(customerName || 'Customer')}</strong>,</p>
+      <p style="margin:0 0 18px;color:#334155;">${escapeHtml(bodyText)}</p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:20px;font-size:13px;">
+        <div style="margin-bottom:6px;"><span style="color:#64748b;">Booking ID:</span> <strong style="color:#10243E;font-family:monospace;">${escapeHtml(code)}</strong></div>
+        <div style="margin-bottom:6px;"><span style="color:#64748b;">Device / Model:</span> <strong>${escapeHtml(deviceLabel || 'Computer / Laptop')}</strong></div>
+        <div style="margin-bottom:6px;"><span style="color:#64748b;">Issue:</span> ${escapeHtml(issueSummary || 'Service Request')}</div>
+        <div style="margin-bottom:6px;"><span style="color:#64748b;">Schedule:</span> ${escapeHtml(slotLabel || 'Flexible / Earliest Available')}</div>
+        <div><span style="color:#64748b;">Status:</span> <strong style="color:#0879D1;">${escapeHtml(statusLabel || 'Confirmed')}</strong></div>
+      </div>
+      <div style="text-align:center;margin:22px 0;">
+        <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background:#0879D1;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:12px;">
+          ${escapeHtml(ctaLabel || 'View Booking Details & Live Status →')}
+        </a>
+      </div>
+      <p style="margin:14px 0 0;font-size:12px;color:#64748b;">Or open directly: <a href="${escapeHtml(safeUrl)}" style="color:#0879D1;">${escapeHtml(safeUrl)}</a></p>
+    </div>
+    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 26px;font-size:12px;color:#64748b;">
+      Fixfly Helpline: <strong>9931354354</strong> • Email: <strong>info@fixfly.in</strong> • We Fix – You Fly
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 async function notifyBookingEvent(eventKey, { booking, customer, invoice = null, accessUrl = '', extraNote = '', pdfBuffer = null }) {
-  const results = { email: null, whatsapp: null, adminEmail: null };
+  const results = {
+    email: { channel: 'email', status: 'skipped', reason: 'No email address provided.' },
+    whatsapp: { channel: 'whatsapp', status: 'skipped', reason: 'No WhatsApp number provided.' },
+    adminEmail: null,
+    adminWhatsApp: []
+  };
   const code = booking.bookingCode;
-  const device = booking.deviceCategory;
-  const slot = `${formatDisplayDate(booking.preferredDate)} (${booking.preferredTime || '-'})`;
+  const deviceLabel = booking.deviceModel
+    ? (booking.deviceCategory && booking.deviceCategory !== 'General Device'
+        ? `${booking.deviceCategory} — ${booking.deviceModel}`
+        : booking.deviceModel)
+    : (booking.deviceCategory || 'Computer / Device');
+  const issueText = booking.issueSummary || 'General service / inspection';
+  const slot = booking.preferredDate
+    ? `${formatDisplayDate(booking.preferredDate)}${booking.preferredTime ? ' (' + booking.preferredTime + ')' : ''}`
+    : (booking.preferredDateLabel || 'Flexible / Earliest Available');
+  const trackingUrl = accessUrl || 'https://fixfly.in/my-bookings';
+  const custName = (customer && customer.name) || booking.customerName || 'Customer';
 
   const copyMap = {
     booking_confirmed: {
-      subject: `Booking Confirmed: ${code} — Fixfly Innovations`,
-      text: `Hello ${customer.name}, your Fixfly booking ${code} for ${device} is confirmed for ${slot}. Track status securely: ${accessUrl || 'https://fixfly.in/my-bookings'} | Helpline: 9931354354`,
-      params: [customer.name, code, device, slot]
+      heading: `Booking Registered (${code})`,
+      subject: `Fixfly Booking ${code} — ${deviceLabel}`,
+      bodyText: `Your Fixfly doorstep service task has been registered. You can track live status and view full booking details anytime using the button below.`,
+      text: `Hello ${custName}, your Fixfly booking ${code} is registered.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView Booking Details & Live Status: ${trackingUrl}\nHelpline: 9931354354`,
+      ctaLabel: 'View Booking Details & Status →',
+      params: [custName, code, `${deviceLabel} | ${issueText}`.slice(0, 180), trackingUrl]
     },
     booking_rescheduled: {
+      heading: `Booking Rescheduled (${code})`,
       subject: `Booking Rescheduled: ${code} — Fixfly Innovations`,
-      text: `Hello ${customer.name}, your Fixfly booking ${code} has been rescheduled to ${slot}. Reason: ${extraNote || '-'}. View details: ${accessUrl || 'https://fixfly.in/my-bookings'}`,
-      params: [customer.name, code, slot, extraNote || 'Schedule updated']
+      bodyText: `Your Fixfly booking ${code} has been rescheduled to ${slot}. Reason: ${extraNote || 'Schedule updated'}.`,
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been rescheduled to ${slot}. Reason: ${extraNote || '-'}. View details: ${trackingUrl}`,
+      ctaLabel: 'View Updated Schedule →',
+      params: [custName, code, slot, extraNote || 'Schedule updated']
     },
     booking_cancelled: {
+      heading: `Booking Cancelled (${code})`,
       subject: `Booking Cancelled: ${code} — Fixfly Innovations`,
-      text: `Hello ${customer.name}, your Fixfly booking ${code} has been cancelled. Reason: ${extraNote || '-'}. Helpline: 9931354354.`,
-      params: [customer.name, code, extraNote || 'Cancelled']
+      bodyText: `Your Fixfly booking ${code} has been cancelled. Reason: ${extraNote || 'Cancelled'}.`,
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been cancelled. Reason: ${extraNote || '-'}. View details: ${trackingUrl} | Helpline: 9931354354.`,
+      ctaLabel: 'View Booking History →',
+      params: [custName, code, extraNote || 'Cancelled']
     },
     booking_completed: {
+      heading: `Service Completed & Invoice Ready (${code})`,
       subject: `Service Completed & Standard Invoice ${invoice ? invoice.invoiceNumber : ''} (${code}) — Fixfly`,
-      text: `Hello ${customer.name}, your Fixfly repair ${code} is completed. Total: ${invoice ? formatInr(invoice.grandTotal) : '-'}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}. Balance: ${invoice ? formatInr(invoice.balanceDue) : '-'}. View invoice & warranty: ${accessUrl || 'https://fixfly.in/my-bookings'}`,
-      params: [customer.name, code, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.grandTotal) : '-']
+      bodyText: `Your Fixfly repair ${code} is completed. Total: ${invoice ? formatInr(invoice.grandTotal) : '-'}, Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}, Balance: ${invoice ? formatInr(invoice.balanceDue) : '-'}.`,
+      text: `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. Total: ${invoice ? formatInr(invoice.grandTotal) : '-'}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}. Balance: ${invoice ? formatInr(invoice.balanceDue) : '-'}. View invoice & warranty: ${trackingUrl}`,
+      ctaLabel: 'View Invoice & Warranty →',
+      params: [custName, code, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.grandTotal) : '-']
     },
     payment_update: {
+      heading: `Payment Update (${code})`,
       subject: `Payment Update for Invoice ${invoice ? invoice.invoiceNumber : ''} — Fixfly Innovations`,
-      text: `Hello ${customer.name}, payment update recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : '-'}.`,
-      params: [customer.name, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.amountPaid) : '-', invoice ? formatInr(invoice.balanceDue) : '-']
+      bodyText: `Payment update recorded for booking ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : '-'}.`,
+      text: `Hello ${custName}, payment update recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : '-'}. View details: ${trackingUrl}`,
+      ctaLabel: 'View Invoice & Receipt →',
+      params: [custName, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.amountPaid) : '-', invoice ? formatInr(invoice.balanceDue) : '-']
     }
   };
 
   const cfg = copyMap[eventKey] || {
+    heading: `Fixfly Service Update (${code})`,
     subject: `Fixfly Service Update: ${code}`,
-    text: `Hello ${customer.name}, there is an update on booking ${code}. ${extraNote}`,
-    params: [customer.name, code]
+    bodyText: `There is an update on your booking ${code}. ${extraNote || ''}`.trim(),
+    text: `Hello ${custName}, there is an update on booking ${code}. ${extraNote || ''} View status: ${trackingUrl}`,
+    ctaLabel: 'View Booking Status →',
+    params: [custName, code]
   };
 
   const attachments = (eventKey === 'booking_completed' && pdfBuffer && invoice)
     ? [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
     : [];
 
-  if (customer.email) {
+  if (customer && customer.email) {
     results.email = await dispatchEmail({
       bookingId: booking.id,
       customerId: customer.id,
@@ -311,12 +387,23 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       to: customer.email,
       subject: cfg.subject,
       text: cfg.text,
-      html: `<div style="font-family:sans-serif;color:#0f172a;line-height:1.6;"><h2 style="color:#072242;">Fixfly Innovations Pvt. Ltd.</h2><p>${cfg.text.replace(/\n/g, '<br>')}</p><p style="font-size:12px;color:#64748b;">Helpline: 9931354354 • Email: info@fixfly.in</p></div>`,
+      html: buildBrandedEmailHtml({
+        heading: cfg.heading,
+        customerName: custName,
+        code,
+        deviceLabel,
+        issueSummary: issueText,
+        slotLabel: slot,
+        statusLabel: booking.status || 'New',
+        bodyText: cfg.bodyText,
+        trackingUrl,
+        ctaLabel: cfg.ctaLabel
+      }),
       attachments
     });
   }
 
-  if (customer.phoneE164 && booking.whatsappOptIn !== false) {
+  if (customer && customer.phoneE164 && booking.whatsappOptIn !== false) {
     results.whatsapp = await dispatchWhatsApp({
       bookingId: booking.id,
       customerId: customer.id,
@@ -334,9 +421,9 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       customerId: customer.id,
       templateKey: 'admin_new_booking',
       to: adminAlertTo,
-      subject: `[Admin Alert] New Booking ${code} — ${customer.name}`,
-      text: `New booking ${code} from ${customer.name} (${customer.phoneDisplay}) for ${device}. Slot: ${slot}. Issue: ${booking.issueSummary}`,
-      html: `<p>New booking <strong>${code}</strong> from ${customer.name} (${customer.phoneDisplay}) for ${device}. Slot: ${slot}.</p>`
+      subject: `[Admin Alert] New Booking ${code} — ${custName}`,
+      text: `New booking ${code} from ${custName} (${customer.phoneDisplay || 'No phone'}) for ${deviceLabel}. Slot: ${slot}. Issue: ${issueText}`,
+      html: `<p>New booking <strong>${escapeHtml(code)}</strong> from ${escapeHtml(custName)} (${escapeHtml(customer.phoneDisplay || 'No phone')}) for ${escapeHtml(deviceLabel)}. Slot: ${escapeHtml(slot)}.</p>`
     });
   }
 
@@ -344,8 +431,8 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     results.adminWhatsApp = await dispatchAdminWhatsAppAlerts({
       bookingId: booking.id,
       customerId: customer.id,
-      bodyParams: [code, customer.name, customer.phoneDisplay || customer.phoneE164 || '-', `${device} (${slot})`],
-      fallbackText: `[Fixfly Admin Alert] New Booking ${code}: ${customer.name} (${customer.phoneDisplay || customer.phoneE164}) • ${device} • ${slot} • Issue: ${booking.issueSummary}`
+      bodyParams: [code, custName, customer.phoneDisplay || customer.phoneE164 || '-', `${deviceLabel} (${slot})`],
+      fallbackText: `[Fixfly Admin Alert] New Booking ${code}: ${custName} (${customer.phoneDisplay || customer.phoneE164 || 'No phone'}) • ${deviceLabel} • ${slot} • Issue: ${issueText}`
     });
   }
 

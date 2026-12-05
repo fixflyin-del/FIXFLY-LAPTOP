@@ -22,8 +22,8 @@ function writePreRenderedFile(relFilePath, routeUrl) {
 
 // 1. Pre-render top-level static & service routes (both <route>.html and <route>/index.html for Vercel cleanUrls + Netlify compatibility)
 for (const key of Object.keys(ROUTE_SEO_META)) {
-  if (key === 'home') continue;
-  const routePath = ROUTE_SEO_META[key].path; // e.g. /services, /warranty, /admin-portal
+  if (key === 'home' || key === 'admin-portal') continue;
+  const routePath = ROUTE_SEO_META[key].path; // e.g. /services, /warranty
   const relName = routePath.replace(/^\/+/, '');
   writePreRenderedFile(`${relName}.html`, routePath);
   writePreRenderedFile(path.join(relName, 'index.html'), routePath);

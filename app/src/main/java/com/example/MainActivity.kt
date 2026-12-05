@@ -14,6 +14,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -25,17 +26,35 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.ui.theme.MyApplicationTheme
 
@@ -57,6 +76,83 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+}
+
+private fun guessMimeType(path: String): String {
+  val lower = path.lowercase()
+  return when {
+    lower.endsWith(".html") || lower.endsWith(".htm") -> "text/html"
+    lower.endsWith(".js") || lower.endsWith(".mjs") -> "application/javascript"
+    lower.endsWith(".css") -> "text/css"
+    lower.endsWith(".json") -> "application/json"
+    lower.endsWith(".png") -> "image/png"
+    lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+    lower.endsWith(".webp") -> "image/webp"
+    lower.endsWith(".svg") -> "image/svg+xml"
+    lower.endsWith(".ico") -> "image/x-icon"
+    lower.endsWith(".woff2") -> "font/woff2"
+    lower.endsWith(".xml") -> "application/xml"
+    lower.endsWith(".txt") -> "text/plain"
+    else -> "application/octet-stream"
+  }
+}
+
+private fun openLocalAssetResponse(context: Context, assetPath: String): WebResourceResponse? {
+  return try {
+    val stream = context.assets.open(assetPath)
+    val mime = guessMimeType(assetPath)
+    val encoding = if (mime.startsWith("text/") || mime == "application/javascript" || mime == "application/json" || mime == "application/xml") "UTF-8" else null
+    val headers = mapOf(
+      "Cache-Control" to "no-cache, no-store, must-revalidate",
+      "Pragma" to "no-cache",
+      "Expires" to "0"
+    )
+    WebResourceResponse(mime, encoding, 200, "OK", headers, stream)
+  } catch (e: Exception) {
+    null
+  }
+}
+
+// Serves the freshly bundled local web assets (index.html, admin.html, fixfly-app.js, fixfly-admin.js,
+// data JSON files, logos, etc.) directly under the https://fixfly.in origin so Live Preview & Android APK
+// ALWAYS reflect the latest local code changes immediately while keeping /api requests on live HTTPS origin.
+private const val LOCAL_APP_ORIGIN = "https://appassets.androidplatform.net"
+
+private fun interceptFixflyLocalAsset(context: Context, request: WebResourceRequest?): WebResourceResponse? {
+  val uri = request?.url ?: return null
+  val host = uri.host?.lowercase() ?: return null
+  if (host != "appassets.androidplatform.net" && host != "fixfly.in" && host != "www.fixfly.in") return null
+
+  val rawPath = uri.path ?: "/"
+  // Let all dynamic backend API calls pass straight through to the server
+  if (rawPath.startsWith("/api/")) return null
+
+  val cleanPath = rawPath.trimStart('/').trimEnd('/')
+
+  // Route /admin and /admin-portal directly to bundled admin.html
+  if (cleanPath == "admin" || cleanPath == "admin.html" || cleanPath == "admin-portal" || cleanPath.startsWith("admin/") || cleanPath.startsWith("admin-portal/")) {
+    return openLocalAssetResponse(context, "admin.html")
+  }
+
+  // Root route -> bundled index.html
+  if (cleanPath.isEmpty() || cleanPath == "index.html") {
+    return openLocalAssetResponse(context, "index.html")
+  }
+
+  // Try direct asset path (e.g., fixfly-app.js, fixfly-admin.js, fixfly-logo.png, data/services.json)
+  openLocalAssetResponse(context, cleanPath)?.let { return it }
+
+  // Map /assets/* -> public/assets/*
+  if (cleanPath.startsWith("assets/")) {
+    openLocalAssetResponse(context, "public/$cleanPath")?.let { return it }
+  }
+
+  // Client-side SPA routes without file extension (e.g., /my-bookings, /services, /products, /support)
+  if (!cleanPath.contains(".")) {
+    return openLocalAssetResponse(context, "index.html")
+  }
+
+  return null
 }
 
 private fun enqueueAuthenticatedDownload(
@@ -122,6 +218,7 @@ private fun enqueueAuthenticatedDownload(
 fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
   var webViewInstance by remember { mutableStateOf<WebView?>(null) }
   var canGoBack by remember { mutableStateOf(false) }
+  var activePreviewMode by remember { mutableStateOf("customer") } // "customer" | "admin"
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
   // Zero-permission Android Photo Picker: single image & multi-image (up to 2 images for warranty claims & reschedules)
@@ -149,162 +246,239 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
     }
   }
 
-  AndroidView(
-    modifier = modifier.fillMaxSize(),
-    factory = { context ->
-      WebView(context).apply {
-        layoutParams = ViewGroup.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT
-        )
-
-        val webView = this
-        CookieManager.getInstance().apply {
-          setAcceptCookie(true)
-          setAcceptThirdPartyCookies(webView, true)
+  Column(modifier = modifier.fillMaxSize()) {
+    // In Debug/Preview builds (AI Studio Live Preview), allow 1-tap switching between Customer App and No-Password Admin Panel
+    if (BuildConfig.DEBUG) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(Color(0xFF0B192C))
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Button(
+          onClick = {
+            activePreviewMode = "customer"
+            webViewInstance?.loadUrl("$LOCAL_APP_ORIGIN/")
+          },
+          modifier = Modifier
+            .weight(1f)
+            .height(36.dp)
+            .testTag("preview_customer_btn"),
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (activePreviewMode == "customer") Color(0xFF0879D1) else Color(0xFF1A2F4B),
+            contentColor = Color.White
+          )
+        ) {
+          Text("Customer Website", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
 
-        settings.apply {
-          javaScriptEnabled = true
-          domStorageEnabled = true
-          allowFileAccess = true
-          databaseEnabled = true
-          loadWithOverviewMode = true
-          useWideViewPort = true
-          cacheMode = WebSettings.LOAD_DEFAULT
-          allowFileAccessFromFileURLs = true
-          allowUniversalAccessFromFileURLs = true
-          mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-          setGeolocationEnabled(true)
+        Button(
+          onClick = {
+            activePreviewMode = "admin"
+            webViewInstance?.loadUrl("$LOCAL_APP_ORIGIN/admin.html")
+          },
+          modifier = Modifier
+            .weight(1f)
+            .height(36.dp)
+            .testTag("preview_admin_btn"),
+          shape = RoundedCornerShape(10.dp),
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = if (activePreviewMode == "admin") Color(0xFF0879D1) else Color(0xFF1A2F4B),
+            contentColor = Color.White
+          )
+        ) {
+          Text("Admin Panel", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
-
-        setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-          if (!url.isNullOrBlank()) {
-            enqueueAuthenticatedDownload(context, url, userAgent, contentDisposition, mimeType)
-          }
-        }
-
-        webChromeClient = object : WebChromeClient() {
-          override fun onGeolocationPermissionsShowPrompt(
-            origin: String?,
-            callback: android.webkit.GeolocationPermissions.Callback?
-          ) {
-            callback?.invoke(origin, true, false)
-          }
-
-          override fun onShowFileChooser(
-            webView: WebView?,
-            filePathCallback: ValueCallback<Array<Uri>>?,
-            fileChooserParams: FileChooserParams?
-          ): Boolean {
-            pendingFileCallback?.onReceiveValue(null)
-            pendingFileCallback = filePathCallback
-            val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-            return try {
-              val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              if (allowMultiple) {
-                multiPhotoPickerLauncher.launch(request)
-              } else {
-                singlePhotoPickerLauncher.launch(request)
-              }
-              true
-            } catch (e: Exception) {
-              pendingFileCallback?.onReceiveValue(null)
-              pendingFileCallback = null
-              false
-            }
-          }
-        }
-
-        webViewClient = object : WebViewClient() {
-          override fun shouldOverrideUrlLoading(
-            view: WebView?,
-            request: WebResourceRequest?
-          ): Boolean {
-            val url = request?.url?.toString() ?: return false
-
-            // Route authenticated PDF invoice links directly to DownloadManager / viewer
-            if (url.contains("/api/invoices", ignoreCase = true) && url.contains("format=pdf", ignoreCase = true)) {
-              enqueueAuthenticatedDownload(
-                context = context,
-                url = url,
-                userAgent = view?.settings?.userAgentString,
-                contentDisposition = null,
-                mimeType = "application/pdf"
-              )
-              return true
-            }
-
-            // Route phone calls, WhatsApp, mailto, and external web links to Android system intents
-            return when {
-              url.startsWith("tel:") -> {
-                try {
-                  context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(url)))
-                } catch (e: Exception) {
-                  e.printStackTrace()
-                }
-                true
-              }
-              url.startsWith("mailto:") -> {
-                try {
-                  context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(url)))
-                } catch (e: Exception) {
-                  e.printStackTrace()
-                }
-                true
-              }
-              url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") -> {
-                try {
-                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (e: Exception) {
-                  e.printStackTrace()
-                }
-                true
-              }
-              url.startsWith("https://maps.app.goo.gl/") ||
-              url.startsWith("https://www.google.com/maps") ||
-              url.startsWith("https://www.amazon.in/") ||
-              url.startsWith("https://www.facebook.com/") ||
-              url.startsWith("https://www.instagram.com/") ||
-              url.startsWith("https://x.com/") -> {
-                try {
-                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (e: Exception) {
-                  e.printStackTrace()
-                }
-                true
-              }
-              url.startsWith("https://fixfly.in") -> false
-              url.startsWith("file:///android_asset/") -> false
-              else -> false
-            }
-          }
-
-          override fun onReceivedError(
-            view: WebView?,
-            request: WebResourceRequest?,
-            error: WebResourceError?
-          ) {
-            super.onReceivedError(view, request, error)
-            val failingUrl = request?.url?.toString()
-            if (request?.isForMainFrame == true && failingUrl?.startsWith("https://fixfly.in") == true) {
-              view?.loadUrl("file:///android_asset/index.html")
-            }
-          }
-
-          override fun onPageFinished(view: WebView?, url: String?) {
-            super.onPageFinished(view, url)
-            canGoBack = view?.canGoBack() == true
-          }
-        }
-
-        // Load live website so any changes in Admin Panel reflect in the Android App in real-time
-        loadUrl("https://fixfly.in")
-        webViewInstance = this
       }
-    },
-    update = { wv ->
-      canGoBack = wv.canGoBack()
     }
-  )
+
+    AndroidView(
+      modifier = Modifier.weight(1f).fillMaxWidth(),
+      factory = { context ->
+        WebView(context).apply {
+          layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+          )
+
+          val webView = this
+          clearCache(true)
+          CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+          }
+
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true
+            databaseEnabled = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            allowFileAccessFromFileURLs = true
+            allowUniversalAccessFromFileURLs = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            setGeolocationEnabled(true)
+            javaScriptCanOpenWindowsAutomatically = true
+            // Allow Firebase Google Auth OAuth flow cleanly inside Android WebView
+            val defaultUa = userAgentString ?: ""
+            if (defaultUa.contains("; wv")) {
+              userAgentString = defaultUa.replace("; wv", "").replace(Regex("Version/[0-9.]+\\s*"), "")
+            }
+          }
+
+          setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            if (!url.isNullOrBlank()) {
+              enqueueAuthenticatedDownload(context, url, userAgent, contentDisposition, mimeType)
+            }
+          }
+
+          webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+              origin: String?,
+              callback: android.webkit.GeolocationPermissions.Callback?
+            ) {
+              callback?.invoke(origin, true, false)
+            }
+
+            override fun onShowFileChooser(
+              webView: WebView?,
+              filePathCallback: ValueCallback<Array<Uri>>?,
+              fileChooserParams: FileChooserParams?
+            ): Boolean {
+              pendingFileCallback?.onReceiveValue(null)
+              pendingFileCallback = filePathCallback
+              val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+              return try {
+                val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                if (allowMultiple) {
+                  multiPhotoPickerLauncher.launch(request)
+                } else {
+                  singlePhotoPickerLauncher.launch(request)
+                }
+                true
+              } catch (e: Exception) {
+                pendingFileCallback?.onReceiveValue(null)
+                pendingFileCallback = null
+                false
+              }
+            }
+          }
+
+          webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): WebResourceResponse? {
+              interceptFixflyLocalAsset(context, request)?.let { return it }
+              return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): Boolean {
+              val url = request?.url?.toString() ?: return false
+
+              // Route authenticated PDF invoice links directly to DownloadManager / viewer
+              if (url.contains("/api/invoices", ignoreCase = true) && url.contains("format=pdf", ignoreCase = true)) {
+                enqueueAuthenticatedDownload(
+                  context = context,
+                  url = url,
+                  userAgent = view?.settings?.userAgentString,
+                  contentDisposition = null,
+                  mimeType = "application/pdf"
+                )
+                return true
+              }
+
+              // Route phone calls, WhatsApp, mailto, and external web links to Android system intents
+              return when {
+                url.startsWith("tel:") -> {
+                  try {
+                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(url)))
+                  } catch (e: Exception) {
+                    e.printStackTrace()
+                  }
+                  true
+                }
+                url.startsWith("mailto:") -> {
+                  try {
+                    context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(url)))
+                  } catch (e: Exception) {
+                    e.printStackTrace()
+                  }
+                  true
+                }
+                url.startsWith("https://wa.me/") || url.startsWith("whatsapp:") -> {
+                  try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                  } catch (e: Exception) {
+                    e.printStackTrace()
+                  }
+                  true
+                }
+                url.startsWith("https://maps.app.goo.gl/") ||
+                url.startsWith("https://www.google.com/maps") ||
+                url.startsWith("https://www.amazon.in/") ||
+                url.startsWith("https://www.facebook.com/") ||
+                url.startsWith("https://www.instagram.com/") ||
+                url.startsWith("https://x.com/") -> {
+                  try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                  } catch (e: Exception) {
+                    e.printStackTrace()
+                  }
+                  true
+                }
+                url.startsWith(LOCAL_APP_ORIGIN) || url.startsWith("https://fixfly.in") || url.startsWith("https://www.fixfly.in") -> {
+                  if (url.contains("/admin")) activePreviewMode = "admin"
+                  else activePreviewMode = "customer"
+                  false
+                }
+                url.startsWith("https://accounts.google.com") ||
+                url.contains(".firebaseapp.com/__/auth") ||
+                url.startsWith("https://apis.google.com") -> false
+                url.startsWith("file:///android_asset/") -> false
+                else -> false
+              }
+            }
+
+            override fun onReceivedError(
+              view: WebView?,
+              request: WebResourceRequest?,
+              error: WebResourceError?
+            ) {
+              super.onReceivedError(view, request, error)
+              val failingUrl = request?.url?.toString()
+              if (request?.isForMainFrame == true && (failingUrl?.startsWith(LOCAL_APP_ORIGIN) == true || failingUrl?.startsWith("https://fixfly.in") == true)) {
+                val fallback = if (failingUrl.contains("/admin")) "file:///android_asset/admin.html" else "file:///android_asset/index.html"
+                view?.loadUrl(fallback)
+              }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+              super.onPageFinished(view, url)
+              canGoBack = view?.canGoBack() == true
+              if (url != null) {
+                activePreviewMode = if (url.contains("/admin")) "admin" else "customer"
+              }
+            }
+          }
+
+          loadUrl("$LOCAL_APP_ORIGIN/")
+          webViewInstance = this
+        }
+      },
+      update = { wv ->
+        canGoBack = wv.canGoBack()
+      }
+    )
+  }
 }
