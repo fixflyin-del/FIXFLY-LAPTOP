@@ -445,7 +445,7 @@
             <p class="text-xs text-slate-500">Live figures in INR (₹), Asia/Kolkata time. Cancelled bookings are strictly excluded from revenue.</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2.5 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Create Manual Booking</button>
+            <button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2.5 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Add New Task</button>
             <button type="button" onclick="FixflyAdmin.switchOpsTab('overview')" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold">↻ Refresh</button>
           </div>
         </div>
@@ -631,7 +631,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search ID, name, phone..." oninput="FixflyAdmin.handleSearchInput(this.value, '${tabId}')" class="text-xs bg-white border border-slate-300 rounded-xl px-3.5 py-2 w-56">
-            ${tabId === 'open' ? `<button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Create Manual Booking</button>` : ''}
+            ${tabId === 'open' ? `<button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-4 py-2 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow">+ Add New Task</button>` : ''}
           </div>
         </div>
         ${STATE.bookings.length === 0
