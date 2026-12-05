@@ -311,7 +311,7 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       to: customer.email,
       subject: cfg.subject,
       text: cfg.text,
-      html: `<div style="font-family:sans-serif;color:#0f172a;line-height:1.6;"><h2 style="color:#072242;">Fixfly Innovations Pvt. Ltd.</h2><p>${cfg.text.replace(/\n/g, '<br>')}</p><p style="font-size:12px;color:#64748b;">Helpline: 9931354354 • Email: info@fixfly.in</p></div>`,
+      html: `<div style="font-family:sans-serif;color:#0f172a;line-height:1.6;"><h2 style="color:#072242;">Fixfly Innovations Pvt. Ltd.</h2><p>${cfg.text.replace(/\n/g, '<br>')}</p>${accessUrl ? `<p><a href="${accessUrl}" style="display:inline-block;padding:12px 18px;background:#0879D1;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;">View Booking / Task</a></p>` : ''}<p style="font-size:12px;color:#64748b;">Helpline: 9931354354 • Email: info@fixfly.in</p></div>`,
       attachments
     });
   }
