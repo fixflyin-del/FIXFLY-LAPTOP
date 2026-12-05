@@ -16,6 +16,8 @@
     { "source": "/api/warranty", "destination": "/api/router.js?__route=warranty" },
     { "source": "/api/admin", "destination": "/api/router.js?__route=admin" },
     { "source": "/api/public", "destination": "/api/router.js?__route=public" },
+    { "source": "/api/cloudinary-config", "destination": "/api/router.js?__route=cloudinary-config" },
+    { "source": "/api/cloudinary-sign", "destination": "/api/router.js?__route=cloudinary-sign" },
     { "source": "/api/files", "destination": "/api/router.js?__route=files" },
     { "source": "/api/health", "destination": "/api/router.js?__route=health" },
     { "source": "/api/whatsapp-webhook", "destination": "/api/router.js?__route=whatsapp-webhook" },
@@ -39,6 +41,7 @@
     { "source": "/admin-portal/(.*)", "destination": "/admin.html" },
     { "source": "/download", "destination": "/download.html" },
     { "source": "/download-zip", "destination": "/fixfly-netlify-ready.zip" },
+    { "source": "/t/(.*)", "destination": "/index.html" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [

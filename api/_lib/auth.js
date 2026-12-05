@@ -263,6 +263,9 @@ function createDirectBookingTrackLink(customer, bookingOrId = null, req = null) 
       }
     : null;
 
+  const bookingCode = bookingOrId && typeof bookingOrId === 'object'
+    ? String(bookingOrId.bookingCode || '').trim()
+    : '';
   const signed = signSessionToken({
     scope: 'direct_track',
     customerId: customer.id,
@@ -274,10 +277,15 @@ function createDirectBookingTrackLink(customer, bookingOrId = null, req = null) 
   }, DIRECT_TRACK_TTL_MS);
   const rawToken = `trk.${signed}`;
   const baseUrl = getAppBaseUrl(req);
+  const shortUrl = bookingCode
+    ? `${baseUrl}/t/${encodeURIComponent(bookingCode)}`
+    : `${baseUrl}/my-bookings`;
   return {
     rawToken,
+    shortCode: bookingCode || null,
     expiresAt: new Date(Date.now() + DIRECT_TRACK_TTL_MS).toISOString(),
-    url: `${baseUrl}/my-bookings?booking_token=${encodeURIComponent(rawToken)}`
+    url: shortUrl,
+    tokenUrl: `${baseUrl}/my-bookings?booking_token=${encodeURIComponent(rawToken)}`
   };
 }
 
@@ -313,11 +321,43 @@ async function createCustomerAccessLink(customer, bookingId = null, req = null) 
 
 async function redeemCustomerAccessLink(rawToken) {
   const raw = String(rawToken || '').trim();
-  if (!raw || raw.length < 16) {
+  if (!raw || raw.length < 6) {
     throw new Error('Invalid verification token.');
   }
 
-  // Multi-use 30-day direct booking tracking link (WhatsApp & Email "View Task" button)
+  // Short clean tracking link: /t/FF-2026-0001
+  if (/^FF-\d{4}-\d+/i.test(raw)) {
+    const targetCode = raw.toUpperCase();
+    const matched = await db.listCollection('bookings', b => String(b.bookingCode || '').trim().toUpperCase() === targetCode);
+    if (!matched.length) {
+      throw new Error('Booking not found for this tracking code.');
+    }
+    const liveBooking = matched[0];
+    const dbCust = liveBooking.customerId ? await db.getDoc('customers', liveBooking.customerId) : null;
+    const customer = Object.assign({
+      id: liveBooking.customerId || db.newId('cust'),
+      name: liveBooking.customerName || 'Fixfly Customer',
+      phoneDisplay: liveBooking.customerPhone || '',
+      phoneE164: liveBooking.customerPhoneE164 || '',
+      email: liveBooking.customerEmail || '',
+      address: liveBooking.serviceAddress || ''
+    }, dbCust || {}, {
+      email: (dbCust && dbCust.email) || liveBooking.customerEmail || '',
+      phoneE164: (dbCust && dbCust.phoneE164) || liveBooking.customerPhoneE164 || '',
+      phoneDisplay: (dbCust && dbCust.phoneDisplay) || liveBooking.customerPhone || ''
+    });
+    return {
+      customer,
+      bookingId: liveBooking.id,
+      fallbackBooking: null
+    };
+  }
+
+  if (raw.length < 16) {
+    throw new Error('Invalid verification token.');
+  }
+
+  // Multi-use 30-day direct booking tracking link (legacy trk.* tokens)
   if (raw.startsWith('trk.')) {
     const parsed = verifyDirectTrackToken(raw);
     if (!parsed) {

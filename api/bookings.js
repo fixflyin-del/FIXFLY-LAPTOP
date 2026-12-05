@@ -30,7 +30,26 @@ async function hydrateBooking(booking, { includePrivateAdmin = false } = {}) {
   ]);
 
   const today = getTodayIstYmd();
-  const events = eventsRaw.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const events = eventsRaw
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+    .map(ev => {
+      if (!Array.isArray(ev.images) || ev.images.length === 0) return ev;
+      const hydratedImages = ev.images.map(img => {
+        if (!img || !img.url) return img;
+        if (String(img.url).startsWith('/api/files?id=') && img.fileId && !String(img.url).includes('&dl=')) {
+          const dl = auth.signDownloadToken({
+            fileId: img.fileId,
+            customerId: booking.customerId,
+            actor: includePrivateAdmin ? 'admin' : 'customer'
+          });
+          return Object.assign({}, img, {
+            signedUrl: `${img.url}&dl=${encodeURIComponent(dl)}`
+          });
+        }
+        return img;
+      });
+      return Object.assign({}, ev, { images: hydratedImages });
+    });
   const items = itemsRaw
     .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0))
     .map(it => Object.assign({}, it, {
@@ -782,22 +801,63 @@ module.exports = async function handler(req, res) {
         }
 
         const storedImages = [];
+        const preferServerCloudinary = Boolean(
+          process.env.VERCEL === '1' ||
+          (process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)
+        );
         for (let i = 0; i < rawImages.length; i++) {
+          const rawItem = rawImages[i];
+          const directUrl = rawItem && typeof rawItem === 'object' ? String(rawItem.url || '').trim() : '';
+          if (directUrl && storage.isValidCloudinaryImageUrl(directUrl)) {
+            const safeName = String(rawItem.fileName || `reschedule_${i + 1}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+            storedImages.push({
+              fileId: String(rawItem.publicId || rawItem.fileId || db.newId('cld')),
+              url: directUrl,
+              fileName: safeName,
+              provider: 'cloudinary'
+            });
+            continue;
+          }
+
           let parsed;
           try {
-            parsed = storage.parseDataUrlImage(rawImages[i], `reschedule_${i + 1}.png`);
+            parsed = storage.parseDataUrlImage(rawItem, `reschedule_${i + 1}.png`);
           } catch (err) {
             return sendError(res, 400, err.message);
           }
-          const saved = await storage.savePrivateBuffer({
-            buffer: parsed.buffer,
-            mime: parsed.mime,
-            fileName: parsed.fileName,
-            ownerCustomerId: booking.customerId,
-            bookingId: booking.id,
-            purpose: 'reschedule'
-          });
-          storedImages.push({ fileId: saved.id, url: saved.url, fileName: saved.fileName });
+
+          let uploadedCloud = null;
+          if (preferServerCloudinary) {
+            try {
+              const rawDataUrl = typeof rawItem === 'string' ? rawItem : rawItem.dataUrl;
+              uploadedCloud = await storage.uploadDataUrlToCloudinary({
+                dataUrl: rawDataUrl,
+                fileName: parsed.fileName,
+                folder: 'fixfly/reschedules'
+              });
+            } catch (cloudErr) {
+              console.warn('[Fixfly Reschedule] Server Cloudinary upload fallback:', cloudErr.message);
+            }
+          }
+
+          if (uploadedCloud && uploadedCloud.url) {
+            storedImages.push({
+              fileId: uploadedCloud.fileId,
+              url: uploadedCloud.url,
+              fileName: uploadedCloud.fileName,
+              provider: 'cloudinary'
+            });
+          } else {
+            const saved = await storage.savePrivateBuffer({
+              buffer: parsed.buffer,
+              mime: parsed.mime,
+              fileName: parsed.fileName,
+              ownerCustomerId: booking.customerId,
+              bookingId: booking.id,
+              purpose: 'reschedule'
+            });
+            storedImages.push({ fileId: saved.id, url: saved.url, fileName: saved.fileName });
+          }
         }
 
         const oldDate = booking.preferredDate;
@@ -849,7 +909,8 @@ module.exports = async function handler(req, res) {
           booking: updated,
           customer,
           accessUrl: accessLink.url,
-          extraNote: reason
+          extraNote: reason,
+          rescheduleImages: storedImages
         });
 
         const updatedWithNotif = await db.setDoc('bookings', booking.id, {

@@ -28,12 +28,13 @@ module.exports = async function handler(req, res) {
       const view = String(q.view || 'overview').trim().toLowerCase();
 
       if (view === 'overview') {
-        const [bookings, customers, invoices, claims, alerts] = await Promise.all([
+        const [bookings, customers, invoices, claims, alerts, amcEnquiries] = await Promise.all([
           db.listCollection('bookings'),
           db.listCollection('customers'),
           db.listCollection('invoices'),
           db.listCollection('warrantyClaims'),
-          db.listCollection('adminNotifications')
+          db.listCollection('adminNotifications'),
+          db.listCollection('amcEnquiries')
         ]);
 
         const today = getTodayIstYmd();
@@ -49,6 +50,7 @@ module.exports = async function handler(req, res) {
           pendingBalance = roundMoney(pendingBalance + Number(inv.balanceDue || 0));
         }
 
+        const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
         const kpis = {
           pendingTasks: bookings.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
           openBookings: bookings.filter(b => OPEN_STATUSES.includes(b.status)).length,
@@ -60,7 +62,9 @@ module.exports = async function handler(req, res) {
           totalBilled,
           amountReceived,
           pendingBalance,
-          openWarrantyClaims: claims.filter(c => !['Resolved', 'Rejected'].includes(c.status)).length
+          openWarrantyClaims: claims.filter(c => !['Resolved', 'Rejected'].includes(c.status)).length,
+          newAmcCount,
+          totalAmcCount: amcEnquiries.length
         };
 
         const recentBookings = bookings
@@ -77,6 +81,8 @@ module.exports = async function handler(req, res) {
           ok: true,
           kpis,
           unreadAlertsCount: alerts.filter(a => !a.read).length,
+          newAmcCount,
+          totalAmcCount: amcEnquiries.length,
           recentBookings,
           recentClaims,
           readiness: getIntegrationReadiness()
@@ -220,13 +226,19 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'alerts') {
-        const alerts = await db.listCollection('adminNotifications');
+        const [alerts, amcEnquiries] = await Promise.all([
+          db.listCollection('adminNotifications'),
+          db.listCollection('amcEnquiries')
+        ]);
         alerts.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         const unreadCount = alerts.filter(a => !a.read).length;
+        const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
         const recent = alerts.slice(0, 40);
         return sendJson(res, 200, {
           ok: true,
           unreadCount,
+          newAmcCount,
+          totalAmcCount: amcEnquiries.length,
           alerts: recent,
           notifications: recent
         });

@@ -1014,7 +1014,7 @@ test('18. Admin App all-optional task creation, pending filter, real notificatio
   assert.match(blankRes.data.booking.bookingCode, /^FF-\d{4}-\d{4,}$/);
   assert.equal(blankRes.data.booking.customerName, 'Walk-in Customer');
   assert.equal(blankRes.data.booking.status, 'New');
-  assert.ok(blankRes.data.trackingUrl && blankRes.data.trackingUrl.includes('token='), 'Must generate clickable customer tracking URL');
+  assert.ok(blankRes.data.trackingUrl && /\/t\/FF-\d{4}-\d+$/.test(blankRes.data.trackingUrl), 'Must generate short clickable customer tracking URL (/t/FF-...)');
   // Real honest notification status when no WhatsApp/Email provided — NEVER faked "sent"
   assert.equal(blankRes.data.notifications.whatsapp.status, 'skipped');
   assert.equal(blankRes.data.notifications.email.status, 'skipped');
@@ -1049,13 +1049,13 @@ test('18. Admin App all-optional task creation, pending filter, real notificatio
   assert.equal(fullTaskRes.status, 201);
   const createdTask = fullTaskRes.data.booking;
   assert.equal(createdTask.deviceModel, 'MacBook Air M2');
-  assert.ok(fullTaskRes.data.trackingUrl && fullTaskRes.data.trackingUrl.includes('token='));
+  assert.ok(fullTaskRes.data.trackingUrl && fullTaskRes.data.trackingUrl.endsWith('/t/' + createdTask.bookingCode));
   // Without live SMTP/Resend or Meta credentials, status must be honest pending_config (NEVER fake "sent")
   assert.equal(fullTaskRes.data.notifications.whatsapp.status, 'pending_config');
   assert.equal(fullTaskRes.data.notifications.email.status, 'pending_config');
   assert.ok(fullTaskRes.data.notifications.whatsapp.fallbackUrl && fullTaskRes.data.notifications.whatsapp.fallbackUrl.includes('https://wa.me/919820112233'));
 
-  // Verify notificationLogs store rich Email HTML CTA button + WhatsApp text with Booking ID, device model, issue & clickable tracking link
+  // Verify notificationLogs store rich Email HTML CTA button + WhatsApp text with Booking ID, device model, issue & short tracking link
   const logs = await db.listCollection('notificationLogs', l => l.bookingId === createdTask.id);
   const emailLog = logs.find(l => l.channel === 'email');
   const waLog = logs.find(l => l.channel === 'whatsapp');
@@ -1065,15 +1065,15 @@ test('18. Admin App all-optional task creation, pending filter, real notificatio
   assert.ok(emailLog.payload.html.includes(fullTaskRes.data.trackingUrl), 'Email HTML must contain clickable tracking URL button');
   assert.ok(waLog, 'WhatsApp notification log must be persisted');
   assert.ok(waLog.payload && waLog.payload.fallbackText.includes(createdTask.bookingCode), 'WhatsApp message must contain Booking ID');
-  assert.ok(waLog.payload.fallbackText.includes(fullTaskRes.data.trackingUrl), 'WhatsApp message must contain clickable tracking link');
+  assert.ok(waLog.payload.fallbackText.includes(fullTaskRes.data.trackingUrl), 'WhatsApp message must contain short clickable tracking link');
 
-  // Verify customer can click the tracking URL token and view their Admin-created booking directly
+  // Verify customer can click the short /t/FF-... tracking URL and view their Admin-created booking directly
   const parsedUrl = new URL(fullTaskRes.data.trackingUrl);
-  const linkToken = parsedUrl.searchParams.get('booking_token');
-  assert.ok(linkToken, 'Tracking URL must include signed booking_token');
+  const shortMatch = parsedUrl.pathname.match(/^\/t\/(FF-\d{4}-\d+)$/i);
+  assert.ok(shortMatch, 'Tracking URL must use clean short /t/FF-... path');
   const redeemRes = await reqJson('/api/auth', {
     method: 'POST',
-    body: { action: 'redeem_link', token: linkToken }
+    body: { action: 'redeem_link', token: shortMatch[1] }
   });
   assert.equal(redeemRes.status, 200);
   assert.ok(redeemRes.data.token, 'Redeem link must issue signed customer session token');
@@ -1193,15 +1193,15 @@ test('21. Pending counts consistency, multi-use direct View Task links, no-login
   });
   assert.equal(created.status, 201);
   const trackUrl = new URL(created.data.trackingUrl);
-  const trkToken = trackUrl.searchParams.get('booking_token');
-  assert.ok(trkToken && trkToken.startsWith('trk.'), 'Auto notification tracking URL must use multi-use trk. token');
+  const shortCodeMatch = trackUrl.pathname.match(/^\/t\/(FF-\d{4}-\d+)$/i);
+  assert.ok(shortCodeMatch, 'Auto notification tracking URL must use short /t/FF-... link');
 
-  const click1 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: trkToken } });
+  const click1 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: shortCodeMatch[1] } });
   assert.equal(click1.status, 200);
   assert.equal(click1.data.bookingId, created.data.booking.id);
 
   // Second click (e.g. after WhatsApp preview prefetch or reopening email) MUST still succeed
-  const click2 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: trkToken } });
+  const click2 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: shortCodeMatch[1] } });
   assert.equal(click2.status, 200);
   assert.equal(click2.data.bookingId, created.data.booking.id);
 
@@ -1266,7 +1266,7 @@ test('22. Single-field My Booking lookup, resilient View Task link fallback, ins
   });
   assert.equal(adminCreated.status, 201);
   const adminBooking = adminCreated.data.booking;
-  assert.ok(adminCreated.data.trackingUrl && adminCreated.data.trackingUrl.includes('booking_token=trk.'));
+  assert.ok(adminCreated.data.trackingUrl && adminCreated.data.trackingUrl.endsWith('/t/' + adminBooking.bookingCode));
 
   // 2) Single-field track_bookings lookup works with 10-digit phone, +91 formatted phone, email, and FF booking code
   for (const contactQuery of ['9076254354', '+91 9076254354', 'rahmati@example.com', adminBooking.bookingCode]) {
@@ -1300,7 +1300,8 @@ test('22. Single-field My Booking lookup, resilient View Task link fallback, ins
   assert.ok(custCreated.data.allBookings.some(b => b.id === adminBooking.id), 'allBookings must include earlier admin-created task for same phone');
 
   // 4) Resilient View Task trk. link: even if DB doc is missing (cold serverless container), HMAC-verified snapshot returns exact booking instead of 404
-  const trkToken = new URL(adminCreated.data.trackingUrl).searchParams.get('booking_token');
+  const signedLink = auth.createDirectBookingTrackLink({ id: adminBooking.customerId, name: adminBooking.customerName, phoneDisplay: adminBooking.customerPhone, email: adminBooking.customerEmail }, adminBooking);
+  const trkToken = signedLink.rawToken;
   await db.deleteDoc('bookings', adminBooking.id);
   const coldRedeem = await reqJson('/api/auth', {
     method: 'POST',
@@ -1432,6 +1433,163 @@ test('23. Automatic customer emails fire on EVERY booking lifecycle event (creat
   assert.equal(health.status, 200);
   assert.ok(health.data.firestore && typeof health.data.firestore.mode === 'string');
 });
+
+test('24. Short button-only Email/WhatsApp links, clean Update Task modal (no New/Confirmed/In Progress), and Desktop-only Sidebar with live AMC badge', async () => {
+  // 1) Tracking link is short (/t/FF-...) and Email HTML is button-only (no ugly "Or open directly:" raw URL wall)
+  const bRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Short Link User',
+      customerPhone: '9820778899',
+      customerEmail: 'shortlink@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Asus ZenBook',
+      issueSummary: 'Keyboard backlight not working'
+    }
+  });
+  assert.equal(bRes.status, 201);
+  const shortUrl = bRes.data.trackingUrl;
+  assert.ok(shortUrl.length < 60, `Short tracking URL must stay under 60 chars (got ${shortUrl.length})`);
+  assert.equal(shortUrl.includes('booking_token=trk.'), false, 'Customer tracking URL must NOT expose long trk. query blob');
+  assert.match(shortUrl, /\/t\/FF-\d{4}-\d+$/);
+
+  const emailHtml = bRes.data.notifications.email.payload.html;
+  assert.equal(emailHtml.includes('Or open directly:'), false, 'Email HTML must be button-only without raw URL line');
+  assert.ok(emailHtml.includes('href="' + shortUrl + '"'), 'Email CTA button must link to short /t/FF-... URL');
+
+  // 2) Update Task modal has NO New / Confirmed / In Progress buttons
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const modalStart = adminJs.indexOf('function openTaskDetailModal');
+  const modalEnd = adminJs.indexOf('async function quickSetStatus', modalStart);
+  assert.ok(modalStart > -1 && modalEnd > modalStart);
+  const modalHtml = adminJs.slice(modalStart, modalEnd);
+  assert.equal(modalHtml.includes('quickSetStatus'), false, 'Update Task modal must NOT render New/Confirmed/In Progress buttons');
+  assert.ok(modalHtml.includes('openCompleteModal') && modalHtml.includes('openRescheduleModal') && modalHtml.includes('openCancelModal'), 'Modal must keep Complete, Reschedule & Cancel');
+
+  // 3) Desktop-only always-visible sidebar with icons & live AMC enquiry badge (mobile bottom nav untouched)
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(adminHtml.includes('id="admin-desktop-sidebar"') && adminHtml.includes('hidden md:flex'), 'admin.html must include desktop-only sidebar');
+  assert.ok(adminHtml.includes('id="admin-bottom-nav"') && adminHtml.includes('md:hidden'), 'admin.html must preserve mobile-only bottom nav');
+  for (const label of ['AMC Enquiries', 'Products', 'Software', 'Blogs', 'Services', 'Settings', 'Engineers & Staff', 'Reports & Logs']) {
+    assert.ok(adminJs.includes(label), `Desktop sidebar must include ${label}`);
+  }
+  assert.ok(adminJs.includes('id="sidebar-amc-badge"'), 'Desktop sidebar must render live AMC enquiry badge #sidebar-amc-badge');
+
+  // 4) Submitting a new AMC enquiry increments newAmcCount in both overview & alerts endpoints
+  const beforeAlerts = await reqJson('/api/admin?view=alerts', { headers: { 'X-Fixfly-Admin': '1' } });
+  const beforeCount = Number(beforeAlerts.data.newAmcCount || 0);
+
+  const amcSubmit = await reqJson('/api/public', {
+    method: 'POST',
+    body: {
+      action: 'amc_enquiry',
+      name: 'Rajesh Mehta',
+      companyName: 'Mehta Tech Pvt Ltd',
+      phone: '9820554433',
+      email: 'rajesh@mehtatech.in',
+      city: 'Navi Mumbai',
+      deviceCount: '25 Laptops & Desktops',
+      notes: 'Annual office IT AMC quote needed'
+    }
+  });
+  assert.equal(amcSubmit.status, 201);
+
+  const afterAlerts = await reqJson('/api/admin?view=alerts', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(afterAlerts.status, 200);
+  assert.equal(afterAlerts.data.newAmcCount, beforeCount + 1, 'Alerts API must increment newAmcCount for live sidebar badge');
+
+  const afterOverview = await reqJson('/api/admin?view=overview', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(afterOverview.status, 200);
+  assert.equal(afterOverview.data.newAmcCount, beforeCount + 1, 'Overview API must return live newAmcCount');
+});
+
+test('25. Cloudinary reschedule 2-image hosting, attractive animated Fixfly emails, and connected User + Admin Android APK launchers', async () => {
+  // 1) /api/cloudinary-config endpoint is wired and returns existing Fixfly Cloudinary cloudName
+  const cldCfg = await reqJson('/api/cloudinary-config');
+  assert.equal(cldCfg.status, 200);
+  assert.equal(cldCfg.data.configured, true);
+  assert.equal(cldCfg.data.cloudName, 'muy6zdcd');
+
+  // 2) Create a booking with customer email and reschedule it with 2 Cloudinary photo URLs
+  const createRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Cloudinary Photo Tester',
+      customerPhone: '9820667788',
+      customerEmail: 'cldphoto@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'HP Victus 16',
+      issueSummary: 'Keyboard replacement needed'
+    }
+  });
+  assert.equal(createRes.status, 201);
+  const bId = createRes.data.booking.id;
+
+  const photo1 = 'https://res.cloudinary.com/muy6zdcd/image/upload/f_auto,q_auto/fixfly/reschedules/photo_one.jpg';
+  const photo2 = 'https://res.cloudinary.com/muy6zdcd/image/upload/f_auto,q_auto/fixfly/reschedules/photo_two.jpg';
+  const rsRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'reschedule',
+      bookingId: bId,
+      reason: 'Laptop pickup for keyboard replacement',
+      newDate: '2026-12-10',
+      newTime: '12:00 PM - 3:00 PM',
+      images: [
+        { url: photo1, publicId: 'fixfly/reschedules/photo_one', fileName: 'keyboard_front.jpg' },
+        { url: photo2, publicId: 'fixfly/reschedules/photo_two', fileName: 'keyboard_back.jpg' }
+      ]
+    }
+  });
+  assert.equal(rsRes.status, 200);
+  const rsEvent = rsRes.data.booking.events.find(e => e.type === 'rescheduled');
+  assert.ok(rsEvent && rsEvent.images.length === 2, 'Reschedule event must preserve both Cloudinary photos');
+  assert.equal(rsEvent.images[0].url, photo1);
+  assert.equal(rsEvent.images[1].url, photo2);
+  assert.equal(rsEvent.images[0].provider, 'cloudinary');
+
+  // 3) Customer lookup receives the exact same permanent Cloudinary image URLs
+  const custLookup = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'track_bookings', contact: '9820667788' }
+  });
+  assert.equal(custLookup.status, 200);
+  const custBooking = custLookup.data.bookings.find(b => b.id === bId);
+  const custRsEvt = custBooking && custBooking.events.find(e => e.type === 'rescheduled');
+  assert.ok(custRsEvt && custRsEvt.images[0].url === photo1 && custRsEvt.images[1].url === photo2, 'Customer My Bookings must receive both Cloudinary reschedule photos');
+
+  // 4) Reschedule customer email is attractive, professional, animated, button-only, and includes the 2 Cloudinary photos
+  const emailHtml = rsRes.data.notifications.email.payload.html;
+  assert.ok(emailHtml.includes('@keyframes fixflyShimmer') && emailHtml.includes('@keyframes fixflyPulse') && emailHtml.includes('@keyframes fixflyFloat'), 'Email HTML must include smooth CSS @keyframes animations');
+  assert.ok(emailHtml.includes('https://fixfly.in/fixfly-logo.png'), 'Email header must include official Fixfly logo');
+  assert.ok(emailHtml.includes('Booked') && emailHtml.includes('Assigned') && emailHtml.includes('Repairing') && emailHtml.includes('Completed'), 'Email must include 4-step service progress tracker');
+  assert.ok(emailHtml.includes(photo1) && emailHtml.includes(photo2), 'Reschedule email must display both uploaded Cloudinary photos');
+  assert.equal(emailHtml.includes('Or open directly:'), false, 'Email must remain button-only without raw URL line');
+
+  // 5) Android APK dual launcher (User Panel + Admin Panel), deep links & synced cloudinary-config.js
+  const manifest = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.ok(manifest.includes('android:name=".MainActivity"') && manifest.includes('android:name=".AdminLauncherActivity"'), 'APK manifest must expose both Fixfly (User) and Fixfly Admin launchers');
+  assert.ok(manifest.includes('android:pathPrefix="/t/"') && manifest.includes('android:pathPrefix="/admin"'), 'APK manifest must support fixfly.in deep links');
+
+  const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
+  assert.ok(mainKt.includes('AdminLauncherActivity') && mainKt.includes('resolveLaunchUrl') && mainKt.includes('onNewIntent'), 'MainActivity.kt must connect User & Admin launchers + deep links');
+
+  const rootCld = fs.readFileSync(path.join(ROOT, 'cloudinary-config.js'), 'utf8');
+  const pubCld = fs.readFileSync(path.join(ROOT, 'public', 'cloudinary-config.js'), 'utf8');
+  const apkCld = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'cloudinary-config.js'), 'utf8');
+  assert.equal(rootCld, pubCld, 'public/cloudinary-config.js must match root');
+  assert.equal(rootCld, apkCld, 'app/src/main/assets/cloudinary-config.js must match root');
+  assert.ok(rootCld.includes('appassets.androidplatform.net'), 'cloudinary-config.js must support Android WebView API_BASE');
+});
+
+
 
 
 

@@ -1,12 +1,54 @@
 'use strict';
 
+const crypto = require('crypto');
 const db = require('./_lib/db');
+const storage = require('./_lib/storage');
 const { WARRANTY_OPTIONS, normalizePhone, normalizeEmail, getFirebaseWebConfig } = require('./_lib/config');
-const { sendJson, sendError, readJsonBody } = require('./_lib/http');
+const { sendJson, sendError, readJsonBody, parseQuery } = require('./_lib/http');
 const { dispatchEmail } = require('./_lib/notifications');
 
 module.exports = async function handler(req, res) {
   try {
+    const q = parseQuery(req);
+    const pathname = String(req.url || '').split('?')[0].toLowerCase();
+    const routeHint = String(q.__route || '').toLowerCase();
+
+    if (routeHint === 'cloudinary-config' || pathname === '/api/cloudinary-config') {
+      if (req.method !== 'GET') return sendError(res, 405, 'Method not allowed.');
+      const cfg = storage.getCloudinaryConfig();
+      return sendJson(res, 200, {
+        ok: true,
+        configured: cfg.configured,
+        mode: cfg.mode,
+        cloudName: cfg.cloudName,
+        uploadPreset: cfg.uploadPreset,
+        folder: cfg.folder
+      });
+    }
+
+    if (routeHint === 'cloudinary-sign' || pathname === '/api/cloudinary-sign') {
+      if (req.method !== 'POST') return sendError(res, 405, 'Method not allowed.');
+      const cfg = storage.getCloudinaryConfig();
+      if (!cfg.cloudName || !cfg.apiKey || !cfg.apiSecret) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Signed Cloudinary credentials are not set; using unsigned upload preset.'
+        });
+      }
+      const body = await readJsonBody(req);
+      const folder = String((body && body.folder) || cfg.folder || 'fixfly').replace(/[^a-zA-Z0-9/_-]/g, '') || 'fixfly';
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signature = crypto.createHash('sha1').update(`folder=${folder}&timestamp=${timestamp}${cfg.apiSecret}`).digest('hex');
+      return sendJson(res, 200, {
+        ok: true,
+        cloudName: cfg.cloudName,
+        apiKey: cfg.apiKey,
+        timestamp,
+        folder,
+        signature
+      });
+    }
+
     if (req.method === 'GET') {
       const [settings, allServices] = await Promise.all([
         db.getPublicSettings(),

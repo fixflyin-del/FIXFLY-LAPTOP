@@ -9,6 +9,8 @@ const HANDLERS = {
   warranty: require('./warranty'),
   admin: require('./admin'),
   public: require('./public'),
+  'cloudinary-config': require('./public'),
+  'cloudinary-sign': require('./public'),
   files: require('./files'),
   health: require('./health'),
   'whatsapp-webhook': require('./whatsapp-webhook'),

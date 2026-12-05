@@ -16,6 +16,14 @@
 
   let cachedResolvedConfig = null;
 
+  function resolveApiBase() {
+    if (typeof window === 'undefined' || !window.location) return '';
+    if (window.location.protocol === 'file:' || window.location.hostname === 'appassets.androidplatform.net') {
+      return 'https://fixfly.in';
+    }
+    return '';
+  }
+
   function isCloudinaryUrl(url) {
     return typeof url === 'string' && /^https?:\/\/res\.cloudinary\.com\/[^/]+\//i.test(url.trim());
   }
@@ -53,9 +61,9 @@
     const localPreset = String(FIXFLY_CLOUDINARY_CONFIG.uploadPreset || '').trim();
     const defaultFolder = String(FIXFLY_CLOUDINARY_CONFIG.folder || 'fixfly').trim() || 'fixfly';
 
-    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^(https?|file):$/i.test(window.location.protocol)) {
       try {
-        const res = await fetch('/api/cloudinary-config?t=' + Date.now(), { cache: 'no-store' });
+        const res = await fetch(resolveApiBase() + '/api/cloudinary-config?t=' + Date.now(), { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (data && data.cloudName) {
@@ -140,9 +148,9 @@
     const cfg = await resolveConfig();
 
     // 1. Prefer signed upload if backend signing endpoint is active
-    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol)) {
+    if (typeof fetch === 'function' && typeof window !== 'undefined' && window.location && /^(https?|file):$/i.test(window.location.protocol)) {
       try {
-        const signRes = await fetch('/api/cloudinary-sign', {
+        const signRes = await fetch(resolveApiBase() + '/api/cloudinary-sign', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ folder })

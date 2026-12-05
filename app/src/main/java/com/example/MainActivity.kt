@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,11 +62,31 @@ import com.example.ui.theme.MyApplicationTheme
 class MainActivity : ComponentActivity() {
 
   private lateinit var firebaseRepository: FixflyFirebaseRepository
+  private val launchTargetUrl = mutableStateOf("$LOCAL_APP_ORIGIN/")
+
+  private fun resolveLaunchUrl(intent: Intent?): String {
+    val compName = intent?.component?.className.orEmpty()
+    if (compName.endsWith("AdminLauncherActivity")) {
+      return "$LOCAL_APP_ORIGIN/admin.html"
+    }
+    val dataUri = intent?.data
+    if (dataUri != null && (dataUri.host.equals("fixfly.in", ignoreCase = true) || dataUri.host.equals("www.fixfly.in", ignoreCase = true))) {
+      val path = dataUri.encodedPath.orEmpty()
+      val query = dataUri.encodedQuery?.let { "?$it" }.orEmpty()
+      return when {
+        path.startsWith("/admin") -> "$LOCAL_APP_ORIGIN/admin.html$query"
+        path.isNotBlank() -> "$LOCAL_APP_ORIGIN$path$query"
+        else -> "$LOCAL_APP_ORIGIN/"
+      }
+    }
+    return "$LOCAL_APP_ORIGIN/"
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     firebaseRepository = FixflyFirebaseRepository(applicationContext)
     firebaseRepository.isInitialized
+    launchTargetUrl.value = resolveLaunchUrl(intent)
     enableEdgeToEdge()
     setContent {
       MyApplicationTheme {
@@ -74,11 +95,17 @@ class MainActivity : ComponentActivity() {
           color = MaterialTheme.colorScheme.background
         ) {
           Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-            FixflyWebViewContainer()
+            FixflyWebViewContainer(targetUrl = launchTargetUrl.value)
           }
         }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    launchTargetUrl.value = resolveLaunchUrl(intent)
   }
 }
 
@@ -219,10 +246,15 @@ private fun enqueueAuthenticatedDownload(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
+fun FixflyWebViewContainer(
+  targetUrl: String = "$LOCAL_APP_ORIGIN/",
+  modifier: Modifier = Modifier
+) {
   var webViewInstance by remember { mutableStateOf<WebView?>(null) }
   var canGoBack by remember { mutableStateOf(false) }
-  var activePreviewMode by remember { mutableStateOf("customer") } // "customer" | "admin"
+  var activePreviewMode by remember(targetUrl) {
+    mutableStateOf(if (targetUrl.contains("/admin")) "admin" else "customer")
+  }
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
   // Zero-permission Android Photo Picker: single image & multi-image (up to 2 images for warranty claims & reschedules)
@@ -240,6 +272,22 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
       if (uris.isNotEmpty()) uris.take(2).toTypedArray() else null
     )
     pendingFileCallback = null
+  }
+
+  val fallbackDocPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenMultipleDocuments()
+  ) { uris: List<Uri> ->
+    pendingFileCallback?.onReceiveValue(
+      if (uris.isNotEmpty()) uris.take(2).toTypedArray() else null
+    )
+    pendingFileCallback = null
+  }
+
+  LaunchedEffect(targetUrl, webViewInstance) {
+    val wv = webViewInstance ?: return@LaunchedEffect
+    if (wv.url != targetUrl) {
+      wv.loadUrl(targetUrl)
+    }
   }
 
   BackHandler(enabled = canGoBack) {
@@ -368,9 +416,14 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
                 }
                 true
               } catch (e: Exception) {
-                pendingFileCallback?.onReceiveValue(null)
-                pendingFileCallback = null
-                false
+                try {
+                  fallbackDocPickerLauncher.launch(arrayOf("image/*"))
+                  true
+                } catch (e2: Exception) {
+                  pendingFileCallback?.onReceiveValue(null)
+                  pendingFileCallback = null
+                  false
+                }
               }
             }
           }
@@ -428,6 +481,7 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
                   }
                   true
                 }
+                url.startsWith("https://res.cloudinary.com/") ||
                 url.startsWith("https://maps.app.goo.gl/") ||
                 url.startsWith("https://www.google.com/maps") ||
                 url.startsWith("https://www.amazon.in/") ||
@@ -476,7 +530,7 @@ fun FixflyWebViewContainer(modifier: Modifier = Modifier) {
             }
           }
 
-          loadUrl("$LOCAL_APP_ORIGIN/")
+          loadUrl(targetUrl)
           webViewInstance = this
         }
       },

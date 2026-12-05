@@ -523,7 +523,8 @@
   async function redeemUrlTokenIfPresent() {
     try {
       const params = new URLSearchParams(window.location.search);
-      const token = params.get('booking_token') || params.get('track');
+      const shortMatch = window.location.pathname.match(/^\/t\/([^/?#]+)/i);
+      const token = params.get('booking_token') || params.get('track') || (shortMatch ? decodeURIComponent(shortMatch[1]) : '');
       if (!token) return false;
 
       const data = await apiFetch('/api/auth', {
@@ -541,7 +542,7 @@
       }
       STATE.tokenError = '';
 
-      const cleanUrl = window.location.pathname;
+      const cleanUrl = shortMatch ? '/my-bookings' : window.location.pathname;
       window.history.replaceState({}, '', cleanUrl);
       return true;
     } catch (err) {
@@ -683,12 +684,16 @@
               <div><strong>New Slot:</strong> ${esc(formatDate(ev.newDate))} • ${esc(ev.newTime)} <span class="text-amber-700">(Previously: ${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)})</span></div>
               <div><strong>Reason:</strong> ${esc(ev.reason)}</div>
               ${Array.isArray(ev.images) && ev.images.length > 0 ? `
-                <div class="flex flex-wrap gap-2 pt-1">
-                  ${ev.images.map(img => `
-                    <a href="${esc(img.url)}" target="_blank" rel="noopener" class="block border border-amber-300 rounded-xl overflow-hidden bg-white shadow-xs">
-                      <img src="${esc(img.url)}" alt="${esc(img.fileName || 'Reschedule attachment')}" class="w-24 h-20 object-cover">
-                    </a>
-                  `).join('')}
+                <div class="flex flex-wrap gap-2.5 pt-1.5">
+                  ${ev.images.map((img, idx) => {
+                    const imgSrc = resolveApiUrl(img.signedUrl || img.url);
+                    const caption = img.fileName || ('Photo ' + (idx + 1));
+                    return `
+                      <button type="button" onclick="FixflyPlatform.openImageLightbox('${esc(imgSrc)}', '${esc(caption)}')" class="group relative block border border-amber-300 rounded-xl overflow-hidden bg-white shadow-xs hover:shadow-md transition cursor-pointer focus:outline-none">
+                        <img src="${esc(imgSrc)}" alt="${esc(caption)}" loading="lazy" class="w-28 h-24 object-cover group-hover:scale-105 transition duration-200">
+                        <span class="absolute bottom-1 right-1 bg-brandNavy/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-md">View</span>
+                      </button>`;
+                  }).join('')}
                 </div>` : ''}
             </div>
           `).join('')}
@@ -698,7 +703,7 @@
     const completedDetailsHtml = isCompleted
       ? `<div class="mt-4 pt-4 border-t border-slate-100 space-y-3">
           <div class="flex flex-wrap gap-2">
-            ${b.invoice ? `<a href="${esc(b.invoice.pdfUrl)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-bold transition">📄 Invoice PDF</a>` : ''}
+            ${b.invoice ? `<a href="${esc(resolveApiUrl(b.invoice.pdfUrl))}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-bold transition">📄 Invoice PDF</a>` : ''}
             <button type="button" onclick="FixflyPlatform.toggleSection('work-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">🔧 Work Details</button>
             <button type="button" onclick="FixflyPlatform.toggleSection('warranty-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue text-xs font-bold transition">🛡️ Warranty</button>
             ${b.hasEligibleWarranty ? `<button type="button" onclick="FixflyPlatform.openClaimModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition">✓ Claim Warranty</button>` : ''}
@@ -1170,6 +1175,32 @@
     startLiveBookingSync();
   }
 
+  function openImageLightbox(url, caption) {
+    if (!url) return;
+    let lb = document.getElementById('fixfly-image-lightbox');
+    if (!lb) {
+      lb = document.createElement('div');
+      lb.id = 'fixfly-image-lightbox';
+      lb.className = 'fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4';
+      lb.onclick = function (e) { if (e.target === lb) lb.classList.add('hidden'); };
+      document.body.appendChild(lb);
+    }
+    lb.innerHTML = `
+      <div class="relative max-w-2xl w-full bg-white rounded-3xl overflow-hidden shadow-2xl border border-slate-200">
+        <div class="flex items-center justify-between px-4 py-3 bg-brandNavy text-white">
+          <span class="text-xs font-bold truncate">${esc(caption || 'Attachment Photo')}</span>
+          <div class="flex items-center gap-2">
+            <a href="${esc(url)}" target="_blank" rel="noopener" class="text-[11px] font-bold text-sky-300 hover:underline">Open Full ↗</a>
+            <button type="button" onclick="document.getElementById('fixfly-image-lightbox').classList.add('hidden')" aria-label="Close" class="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-xs cursor-pointer">✕</button>
+          </div>
+        </div>
+        <div class="bg-slate-900 flex items-center justify-center p-2 max-h-[78vh]">
+          <img src="${esc(url)}" alt="${esc(caption || 'Photo')}" class="max-h-[74vh] max-w-full object-contain rounded-xl">
+        </div>
+      </div>`;
+    lb.classList.remove('hidden');
+  }
+
   window.FixflyPlatform = {
     openBookingModal,
     selectBookingDevice,
@@ -1184,6 +1215,7 @@
     switchBookingLookup,
     setMyBookingsTab,
     toggleSection,
+    openImageLightbox,
     openClaimModal,
     closeClaimModal,
     handleClaimPhotosChange,

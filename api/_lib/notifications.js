@@ -122,7 +122,7 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
   return { provider: 'unconfigured', pendingConfig: true };
 }
 
-async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams = [], fallbackText = '' }) {
+async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams = [], fallbackText = '', ctaUrl = '', ctaLabel = 'View Booking Status' }) {
   const cfg = await getResolvedNotificationConfig();
   const phoneNumberId = cfg.whatsappPhoneNumberId;
   const accessToken = cfg.whatsappAccessToken;
@@ -162,7 +162,40 @@ async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams =
   });
   let data = await resp.json().catch(() => ({}));
 
-  // If custom Meta template isn't approved yet, automatically retry as a direct text message with preview_url link
+  // If custom Meta template isn't approved yet, try official interactive CTA URL button first (clean button, no raw link)
+  if (!resp.ok && fallbackText && ctaUrl) {
+    const cleanBody = String(fallbackText).replace(/\s*https?:\/\/\S+/g, '').trim().slice(0, 1000);
+    const btnResp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: toDigits,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          body: { text: cleanBody || 'Tap below to view your Fixfly booking details.' },
+          action: {
+            name: 'cta_url',
+            parameters: {
+              display_text: String(ctaLabel || 'View Booking Status').replace(/[→]+/g, '').trim().slice(0, 20),
+              url: ctaUrl
+            }
+          }
+        }
+      })
+    });
+    const btnData = await btnResp.json().catch(() => ({}));
+    if (btnResp.ok) {
+      const msgId = btnData.messages && btnData.messages[0] ? btnData.messages[0].id : '';
+      return { provider: 'whatsapp_cloud_api', providerMessageId: msgId };
+    }
+  }
+
+  // Fallback to concise text message with short /t/FF-... link
   if (!resp.ok && fallbackText) {
     const textResp = await fetch(endpoint, {
       method: 'POST',
@@ -240,7 +273,7 @@ async function dispatchEmail({ bookingId = null, customerId = null, templateKey,
   return record;
 }
 
-async function dispatchWhatsApp({ bookingId = null, customerId = null, templateKey, toPhoneE164, bodyParams = [], fallbackText = '', logId = null }) {
+async function dispatchWhatsApp({ bookingId = null, customerId = null, templateKey, toPhoneE164, bodyParams = [], fallbackText = '', ctaUrl = '', ctaLabel = 'View Booking Status', logId = null }) {
   if (!toPhoneE164) {
     return { status: 'skipped', reason: 'No recipient phone number.' };
   }
@@ -256,7 +289,7 @@ async function dispatchWhatsApp({ bookingId = null, customerId = null, templateK
   let error = '';
 
   try {
-    const res = await sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams, fallbackText });
+    const res = await sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams, fallbackText, ctaUrl, ctaLabel });
     provider = res.provider;
     if (res.pendingConfig) {
       status = 'pending_config';
@@ -332,43 +365,256 @@ function escapeHtml(val) {
     .replace(/'/g, '&#39;');
 }
 
-function buildBrandedEmailHtml({ heading, customerName, code, deviceLabel, issueSummary, slotLabel, statusLabel, engineerName = '', bodyText, trackingUrl, ctaLabel }) {
+function buildBrandedEmailHtml({ eventKey = 'booking_confirmed', heading, customerName, code, deviceLabel, issueSummary, slotLabel, statusLabel, engineerName = '', bodyText, trackingUrl, ctaLabel, rescheduleImages = [] }) {
   const safeUrl = trackingUrl || 'https://fixfly.in/my-bookings';
+  const statusStr = String(statusLabel || 'Confirmed');
+  const statusLower = statusStr.toLowerCase();
+
+  const themeMap = {
+    booking_confirmed: { accent: '#0879D1', accentEnd: '#36BDF5', badgeBg: '#E0F2FE', badgeText: '#0369A1', dot: '#0EA5E9', icon: '⚡', step: 1, tag: 'BOOKING REGISTERED' },
+    engineer_assigned: { accent: '#2563EB', accentEnd: '#38BDF8', badgeBg: '#DBEAFE', badgeText: '#1D4ED8', dot: '#3B82F6', icon: '👨‍🔧', step: 2, tag: 'ENGINEER ASSIGNED' },
+    booking_status_updated: { accent: '#4F46E5', accentEnd: '#38BDF8', badgeBg: '#E0E7FF', badgeText: '#3730A3', dot: '#6366F1', icon: '🔄', step: statusLower.includes('progress') ? 3 : (statusLower.includes('confirm') ? 2 : 1), tag: 'LIVE STATUS UPDATE' },
+    booking_rescheduled: { accent: '#D97706', accentEnd: '#F59E0B', badgeBg: '#FEF3C7', badgeText: '#92400E', dot: '#F59E0B', icon: '📅', step: 2, tag: 'SCHEDULE UPDATED' },
+    booking_completed: { accent: '#059669', accentEnd: '#10B981', badgeBg: '#D1FAE5', badgeText: '#065F46', dot: '#10B981', icon: '✓', step: 4, tag: 'SERVICE COMPLETED' },
+    payment_update: { accent: '#0D9488', accentEnd: '#14B8A6', badgeBg: '#CCFBF1', badgeText: '#115E59', dot: '#14B8A6', icon: '💳', step: 4, tag: 'PAYMENT RECEIPT' },
+    booking_cancelled: { accent: '#E11D48', accentEnd: '#FB7185', badgeBg: '#FFE4E6', badgeText: '#9F1239', dot: '#F43F5E', icon: '✕', step: 0, tag: 'BOOKING CANCELLED' }
+  };
+  const theme = themeMap[eventKey] || themeMap.booking_confirmed;
+
+  const steps = ['Booked', 'Assigned', 'Repairing', 'Completed'];
+  const progressHtml = theme.step > 0 ? `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;padding:14px 10px;">
+      <tr>
+        ${steps.map((label, idx) => {
+          const stepNum = idx + 1;
+          const isDone = stepNum <= theme.step;
+          const isCurrent = stepNum === theme.step;
+          const circleBg = isDone ? theme.accent : '#E2E8F0';
+          const circleColor = isDone ? '#FFFFFF' : '#94A3B8';
+          const labelColor = isDone ? '#0F172A' : '#94A3B8';
+          return `
+            <td align="center" width="25%" style="vertical-align:top;padding:0 4px;">
+              <div class="${isCurrent ? 'fixfly-float' : ''}" style="width:26px;height:26px;line-height:26px;border-radius:50%;background:${circleBg};color:${circleColor};font-size:11px;font-weight:800;margin:0 auto 6px;box-shadow:${isCurrent ? '0 0 0 4px rgba(8,121,209,0.18)' : 'none'};">
+                ${isDone ? '✓' : stepNum}
+              </div>
+              <div style="font-size:10px;font-weight:${isDone ? '800' : '600'};color:${labelColor};letter-spacing:0.2px;">${label}</div>
+            </td>`;
+        }).join('')}
+      </tr>
+    </table>` : '';
+
+  const cloudPhotos = (Array.isArray(rescheduleImages) ? rescheduleImages : [])
+    .filter(img => img && img.url && /^https?:\/\//i.test(img.url))
+    .slice(0, 2);
+
+  const photosHtml = cloudPhotos.length > 0 ? `
+    <div style="margin:0 0 22px;padding:14px;background:#FFFBEB;border:1px solid #FDE68A;border-radius:14px;">
+      <div style="font-size:11px;font-weight:800;color:#92400E;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:10px;">📸 Attached Update Photos (${cloudPhotos.length})</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          ${cloudPhotos.map(img => `
+            <td width="${cloudPhotos.length === 1 ? '100%' : '50%'}" style="padding:0 6px 0 0;vertical-align:top;">
+              <a href="${escapeHtml(img.url)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;border-radius:12px;overflow:hidden;border:1px solid #FCD34D;background:#ffffff;">
+                <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.fileName || 'Update photo')}" style="display:block;width:100%;max-height:150px;object-fit:cover;border:0;">
+              </a>
+            </td>`).join('')}
+        </tr>
+      </table>
+    </div>` : '';
+
   return `<!DOCTYPE html>
-<html>
-<body style="margin:0;padding:0;background:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
-  <div style="max-width:560px;margin:24px auto;background:#ffffff;border-radius:20px;border:1px solid #e2e8f0;overflow:hidden;">
-    <div style="background:#10243E;padding:22px 26px;color:#ffffff;">
-      <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#36BDF5;font-weight:700;">Fixfly Innovations Pvt. Ltd.</div>
-      <h2 style="margin:6px 0 0;font-size:20px;font-weight:800;">${escapeHtml(heading)}</h2>
-    </div>
-    <div style="padding:24px 26px;font-size:14px;line-height:1.6;">
-      <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(customerName || 'Customer')}</strong>,</p>
-      <p style="margin:0 0 18px;color:#334155;">${escapeHtml(bodyText)}</p>
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:20px;font-size:13px;">
-        <div style="margin-bottom:6px;"><span style="color:#64748b;">Booking ID:</span> <strong style="color:#10243E;font-family:monospace;">${escapeHtml(code)}</strong></div>
-        <div style="margin-bottom:6px;"><span style="color:#64748b;">Device / Model:</span> <strong>${escapeHtml(deviceLabel || 'Computer / Laptop')}</strong></div>
-        <div style="margin-bottom:6px;"><span style="color:#64748b;">Issue:</span> ${escapeHtml(issueSummary || 'Service Request')}</div>
-        <div style="margin-bottom:6px;"><span style="color:#64748b;">Schedule:</span> ${escapeHtml(slotLabel || 'Flexible / Earliest Available')}</div>
-        ${engineerName ? `<div style="margin-bottom:6px;"><span style="color:#64748b;">Assigned Engineer:</span> <strong style="color:#0f172a;">${escapeHtml(engineerName)}</strong></div>` : ''}
-        <div><span style="color:#64748b;">Status:</span> <strong style="color:#0879D1;">${escapeHtml(statusLabel || 'Confirmed')}</strong></div>
-      </div>
-      <div style="text-align:center;margin:22px 0;">
-        <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background:#0879D1;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:12px;">
-          ${escapeHtml(ctaLabel || 'View Booking Details & Live Status →')}
-        </a>
-      </div>
-      <p style="margin:14px 0 0;font-size:12px;color:#64748b;">Or open directly: <a href="${escapeHtml(safeUrl)}" style="color:#0879D1;">${escapeHtml(safeUrl)}</a></p>
-    </div>
-    <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 26px;font-size:12px;color:#64748b;">
-      Fixfly Helpline: <strong>9931354354</strong> • Email: <strong>info@fixfly.in</strong> • We Fix – You Fly
-    </div>
-  </div>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>${escapeHtml(heading)}</title>
+  <style>
+    @keyframes fixflyShimmer {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    @keyframes fixflyPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.35); opacity: 0.6; }
+    }
+    @keyframes fixflyFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+    @keyframes fixflyFadeUp {
+      0% { opacity: 0; transform: translateY(10px); }
+      100% { opacity: 1; transform: translateY(0px); }
+    }
+    .fixfly-accent-bar {
+      background: linear-gradient(90deg, #36BDF5, #0879D1, #10B981, #36BDF5);
+      background-size: 260% 100%;
+      animation: fixflyShimmer 5s ease infinite;
+    }
+    .fixfly-pulse-dot {
+      display: inline-block;
+      animation: fixflyPulse 1.8s ease-in-out infinite;
+    }
+    .fixfly-float {
+      animation: fixflyFloat 2.6s ease-in-out infinite;
+    }
+    .fixfly-card-in {
+      animation: fixflyFadeUp 0.6s ease-out both;
+    }
+    .fixfly-cta-btn {
+      background: linear-gradient(135deg, ${theme.accent} 0%, ${theme.accentEnd} 100%);
+      background-size: 200% 100%;
+      animation: fixflyShimmer 4s ease infinite;
+    }
+    @media only screen and (max-width: 600px) {
+      .fixfly-wrap { margin: 8px auto !important; border-radius: 18px !important; }
+      .fixfly-pad { padding: 20px 18px !important; }
+      .fixfly-hero-title { font-size: 19px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:12px;background:#EEF3F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF3F9;">
+    <tr>
+      <td align="center">
+        <table role="presentation" class="fixfly-wrap fixfly-card-in" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:16px auto;background:#FFFFFF;border-radius:24px;border:1px solid #DCE5F2;overflow:hidden;box-shadow:0 16px 40px rgba(16,36,62,0.10);">
+          <!-- Animated Top Brand Ribbon -->
+          <tr>
+            <td class="fixfly-accent-bar" style="height:5px;background:linear-gradient(90deg,#36BDF5,#0879D1,#10B981);font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+
+          <!-- Premium Branded Gradient Hero Header -->
+          <tr>
+            <td class="fixfly-pad" style="background:linear-gradient(135deg,#0B192C 0%,#10243E 58%,#084C8D 100%);padding:24px 28px 26px;color:#FFFFFF;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="background:#FFFFFF;border-radius:12px;padding:5px 10px;">
+                          <img src="https://fixfly.in/fixfly-logo.png" alt="Fixfly" height="28" style="display:block;height:28px;width:auto;border:0;">
+                        </td>
+                        <td style="padding-left:10px;">
+                          <div style="font-size:11px;font-weight:800;letter-spacing:1.2px;color:#36BDF5;text-transform:uppercase;">FIXFLY INNOVATIONS</div>
+                          <div style="font-size:10px;color:#CBD5E1;margin-top:1px;">Doorstep Laptop &amp; PC Experts</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:5px 12px;font-size:11px;font-weight:800;color:#FFFFFF;white-space:nowrap;">
+                      <span class="fixfly-pulse-dot" style="width:7px;height:7px;border-radius:50%;background:${theme.dot};margin-right:6px;vertical-align:middle;"></span>${escapeHtml(statusStr)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="margin-top:20px;padding-top:18px;border-top:1px solid rgba(255,255,255,0.12);">
+                <div style="font-size:10px;font-weight:800;letter-spacing:1.4px;color:#7DD3FC;text-transform:uppercase;margin-bottom:6px;">${theme.icon} &nbsp;${theme.tag}</div>
+                <h1 class="fixfly-hero-title" style="margin:0;font-size:22px;line-height:1.3;font-weight:800;color:#FFFFFF;">${escapeHtml(heading)}</h1>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Main Body -->
+          <tr>
+            <td class="fixfly-pad" style="padding:26px 28px 24px;font-size:14px;line-height:1.65;color:#1E293B;">
+              <p style="margin:0 0 10px;font-size:15px;">Hello <strong style="color:#0B192C;">${escapeHtml(customerName || 'Customer')}</strong>,</p>
+              <p style="margin:0 0 20px;color:#475569;font-size:14px;">${escapeHtml(bodyText)}</p>
+
+              <!-- 4-Step Visual Progress Stepper -->
+              ${progressHtml}
+
+              <!-- Structured Booking Details Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:16px;margin-bottom:22px;overflow:hidden;">
+                <tr>
+                  <td style="padding:12px 16px;background:#F1F5F9;border-bottom:1px solid #E2E8F0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="font-size:11px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:0.7px;">Booking Summary</td>
+                        <td align="right">
+                          <span style="display:inline-block;background:#10243E;color:#FFFFFF;font-family:'SFMono-Regular',Consolas,monospace;font-size:12px;font-weight:800;padding:4px 10px;border-radius:8px;">${escapeHtml(code)}</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;">
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;width:36%;vertical-align:top;">Device / Model</td>
+                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;">${escapeHtml(deviceLabel || 'Computer / Laptop')}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Issue Reported</td>
+                        <td style="padding:6px 0;color:#334155;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(issueSummary || 'Service Request')}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Schedule Slot</td>
+                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(slotLabel || 'Flexible / Earliest Available')}</td>
+                      </tr>
+                      ${engineerName ? `
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Assigned Engineer</td>
+                        <td style="padding:6px 0;color:#0879D1;font-weight:800;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(engineerName)}</td>
+                      </tr>` : ''}
+                      <tr>
+                        <td style="padding:8px 0 2px;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:middle;">Current Status</td>
+                        <td style="padding:8px 0 2px;text-align:right;border-top:1px solid #E2E8F0;">
+                          <span style="display:inline-block;background:${theme.badgeBg};color:${theme.badgeText};font-size:11px;font-weight:800;padding:4px 11px;border-radius:999px;">${escapeHtml(statusStr)}</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Optional Reschedule Photos Strip -->
+              ${photosHtml}
+
+              <!-- Single Animated CTA Button (Clean, Zero Raw URL) -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 10px;">
+                <tr>
+                  <td align="center">
+                    <a href="${escapeHtml(safeUrl)}" class="fixfly-cta-btn" style="display:inline-block;background:${theme.accent};color:#FFFFFF;text-decoration:none;font-weight:800;font-size:14px;letter-spacing:0.2px;padding:14px 32px;border-radius:14px;box-shadow:0 8px 20px rgba(8,121,209,0.28);">
+                      ${escapeHtml(ctaLabel || 'View Booking Details & Live Status →')}
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- 3-Column Trust Strip -->
+          <tr>
+            <td style="background:#F8FAFC;border-top:1px solid #E2E8F0;padding:14px 20px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:11px;color:#475569;text-align:center;">
+                <tr>
+                  <td width="33%" style="font-weight:700;">⚡ Doorstep Experts</td>
+                  <td width="34%" style="font-weight:700;border-left:1px solid #E2E8F0;border-right:1px solid #E2E8F0;">🛡️ Genuine Warranty</td>
+                  <td width="33%" style="font-weight:700;">💬 Instant Support</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background:#0B192C;padding:18px 24px;text-align:center;color:#94A3B8;font-size:12px;line-height:1.6;">
+              <div style="color:#FFFFFF;font-weight:800;font-size:13px;margin-bottom:4px;">Fixfly Innovations Pvt. Ltd. — <span style="color:#36BDF5;">We Fix, You Fly</span></div>
+              <div>Helpline: <a href="tel:+919931354354" style="color:#E2E8F0;text-decoration:none;font-weight:700;">+91 99313 54354</a> &nbsp;•&nbsp; Email: <a href="mailto:info@fixfly.in" style="color:#E2E8F0;text-decoration:none;font-weight:700;">info@fixfly.in</a> &nbsp;•&nbsp; <a href="https://fixfly.in" style="color:#36BDF5;text-decoration:none;font-weight:700;">fixfly.in</a></div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`;
 }
 
-async function notifyBookingEvent(eventKey, { booking, customer, invoice = null, accessUrl = '', extraNote = '', pdfBuffer = null }) {
+async function notifyBookingEvent(eventKey, { booking, customer, invoice = null, accessUrl = '', extraNote = '', pdfBuffer = null, rescheduleImages = [] }) {
   const results = {
     email: { channel: 'email', status: 'skipped', reason: 'No email address provided.' },
     whatsapp: { channel: 'whatsapp', status: 'skipped', reason: 'No WhatsApp number provided.' },
@@ -484,6 +730,7 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       subject: cfg.subject,
       text: cfg.text,
       html: buildBrandedEmailHtml({
+        eventKey,
         heading: cfg.heading,
         customerName: custName,
         code,
@@ -494,7 +741,8 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
         engineerName: engLabel,
         bodyText: cfg.bodyText,
         trackingUrl,
-        ctaLabel: cfg.ctaLabel
+        ctaLabel: cfg.ctaLabel,
+        rescheduleImages
       }),
       attachments
     });
@@ -507,7 +755,9 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       templateKey: eventKey,
       toPhoneE164: recipientPhoneE164,
       bodyParams: cfg.params,
-      fallbackText: cfg.text
+      fallbackText: cfg.text,
+      ctaUrl: trackingUrl,
+      ctaLabel: cfg.ctaLabel || 'View Booking Status'
     });
   }
 

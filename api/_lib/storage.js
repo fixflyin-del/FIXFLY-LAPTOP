@@ -96,9 +96,85 @@ async function readPrivateFile(fileId) {
   return { meta, buffer };
 }
 
+const crypto = require('crypto');
+const cloudinaryHelper = require('../../cloudinary-config');
+
+function getCloudinaryConfig() {
+  const baseCfg = (cloudinaryHelper && cloudinaryHelper.config) || {};
+  const cloudName = String(process.env.CLOUDINARY_CLOUD_NAME || baseCfg.cloudName || '').trim();
+  const uploadPreset = String(process.env.CLOUDINARY_UPLOAD_PRESET || baseCfg.uploadPreset || '').trim();
+  const apiKey = String(process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = String(process.env.CLOUDINARY_API_SECRET || '').trim();
+  const folder = String(process.env.CLOUDINARY_FOLDER || baseCfg.folder || 'fixfly').trim() || 'fixfly';
+  const signedReady = Boolean(cloudName && apiKey && apiSecret);
+  const unsignedReady = Boolean(cloudName && uploadPreset);
+  return {
+    configured: signedReady || unsignedReady,
+    mode: signedReady ? 'signed' : (unsignedReady ? 'unsigned' : 'unconfigured'),
+    cloudName,
+    uploadPreset,
+    apiKey,
+    apiSecret,
+    folder
+  };
+}
+
+function isValidCloudinaryImageUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  return /^https:\/\/res\.cloudinary\.com\/[a-z0-9_-]+\/image\/upload\/.+$/i.test(url.trim());
+}
+
+async function uploadDataUrlToCloudinary({ dataUrl, fileName = 'reschedule.jpg', folder = 'fixfly/reschedules' }) {
+  const cfg = getCloudinaryConfig();
+  if (!cfg.configured || !cfg.cloudName) return null;
+
+  const cleanFolder = String(folder || cfg.folder || 'fixfly').replace(/[^a-zA-Z0-9/_-]/g, '') || 'fixfly';
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
+  const params = new URLSearchParams();
+  params.set('file', dataUrl);
+  params.set('folder', cleanFolder);
+
+  if (cfg.apiKey && cfg.apiSecret) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const sigStr = `folder=${cleanFolder}&timestamp=${timestamp}${cfg.apiSecret}`;
+    const signature = crypto.createHash('sha1').update(sigStr).digest('hex');
+    params.set('api_key', cfg.apiKey);
+    params.set('timestamp', String(timestamp));
+    params.set('signature', signature);
+  } else if (cfg.uploadPreset) {
+    params.set('upload_preset', cfg.uploadPreset);
+  } else {
+    return null;
+  }
+
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString()
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.secure_url) {
+    throw new Error((data.error && data.error.message) || `Cloudinary upload failed (${resp.status})`);
+  }
+  const optimizedUrl = (cloudinaryHelper && typeof cloudinaryHelper.optimizeUrl === 'function')
+    ? cloudinaryHelper.optimizeUrl(data.secure_url)
+    : data.secure_url;
+  return {
+    fileId: data.public_id || db.newId('cld'),
+    publicId: data.public_id || '',
+    url: optimizedUrl,
+    rawUrl: data.secure_url,
+    fileName: String(fileName || 'photo.jpg').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80),
+    provider: 'cloudinary'
+  };
+}
+
 module.exports = {
   MAX_IMAGE_BYTES,
   parseDataUrlImage,
   savePrivateBuffer,
-  readPrivateFile
+  readPrivateFile,
+  getCloudinaryConfig,
+  isValidCloudinaryImageUrl,
+  uploadDataUrlToCloudinary
 };

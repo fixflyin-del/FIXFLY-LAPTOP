@@ -3429,6 +3429,9 @@
         return { type: 'view', view: 'home' };
       }
       if (pathRaw && pathRaw !== 'index.html') {
+        if (pathRaw.startsWith('t/')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
         if (pathRaw.startsWith('software/') || pathRaw.startsWith('software-product/')) {
           const swSlug = pathRaw.replace(/^(software|software-product)\//, '');
           return { type: 'software-product', slug: swSlug };
