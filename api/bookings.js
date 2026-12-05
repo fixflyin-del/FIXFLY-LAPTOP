@@ -262,6 +262,111 @@ module.exports = async function handler(req, res) {
       const action = String(body.action || 'create').trim();
       const idemKey = getIdempotencyKey(req, body);
 
+      if (action === 'admin_task') {
+        if (!adminSession) return sendError(res, 401, 'Admin authentication required.');
+
+        if (idemKey) {
+          const cached = await db.getIdempotencyRecord('admin_task:' + idemKey);
+          if (cached && cached.response) {
+            return sendJson(res, 201, Object.assign({}, cached.response, { idempotentReplay: true }));
+          }
+        }
+
+        const rawPhone = String(body.customerPhone || '').trim();
+        const rawEmail = String(body.customerEmail || '').trim();
+        const phone = normalizePhone(rawPhone);
+        const email = normalizeEmail(rawEmail);
+        if (rawPhone && !phone.e164) return sendError(res, 400, 'Please enter a valid WhatsApp number.');
+        if (rawEmail && !email) return sendError(res, 400, 'Please enter a valid email address.');
+
+        const customerName = String(body.customerName || '').trim();
+        const deviceCategory = String(body.deviceCategory || '').trim();
+        const issueSummary = String(body.issueSummary || '').trim();
+        const serviceTitle = String(body.serviceTitle || (deviceCategory ? deviceCategory + ' Service Task' : 'Service Task')).trim();
+        const preferredDate = String(body.preferredDate || getTodayIstYmd()).trim();
+        const preferredTime = String(body.preferredTime || '').trim();
+        const now = new Date().toISOString();
+
+        const { customer, created } = await upsertCustomer({
+          name: customerName || 'Customer',
+          phone,
+          email,
+          address: ''
+        });
+
+        const seq = await db.nextCounter('booking');
+        const year = getTodayIstYmd().slice(0, 4);
+        const bookingCode = `FF-${year}-${String(seq).padStart(4, '0')}`;
+        const bookingId = db.newId('bkg');
+        const booking = await db.setDoc('bookings', bookingId, {
+          bookingCode,
+          source: 'admin_manual',
+          taskType: 'admin_task',
+          status: 'New',
+          customerId: customer.id,
+          customerName: customerName || '',
+          customerPhone: phone.display || '',
+          customerPhoneE164: phone.e164 || '',
+          customerEmail: email || '',
+          deviceCategory: deviceCategory || '',
+          serviceId: '',
+          serviceTitle,
+          issueSummary,
+          serviceAddress: '',
+          preferredDate,
+          preferredTime,
+          previousDate: null,
+          previousTime: null,
+          whatsappOptIn: true,
+          assignedEngineerId: '',
+          assignedEngineerName: '',
+          assignedEngineerPhoneShared: '',
+          resolutionNote: '',
+          cancellationReason: '',
+          cancellationCustomerNote: '',
+          invoiceId: null,
+          invoiceNumber: null,
+          subtotal: 0,
+          discount: 0,
+          grandTotal: 0,
+          amountPaid: 0,
+          balanceDue: 0,
+          paymentStatus: 'Unpaid',
+          serviceCharge: 0,
+          serviceWarrantyCode: 'none',
+          serviceWarrantyLabel: 'No Warranty',
+          serviceWarrantyStart: null,
+          serviceWarrantyExpiry: null,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
+          type: 'created',
+          actorLabel: adminSession.email || 'Admin',
+          note: 'Admin task created.',
+          createdAt: now
+        });
+
+        const accessLink = (email || phone.e164)
+          ? await auth.createCustomerAccessLink(customer, booking.id, req)
+          : null;
+        const notifications = await notifyBookingEvent('booking_confirmed', {
+          booking,
+          customer,
+          accessUrl: accessLink ? accessLink.url : 'https://fixfly.in/my-bookings'
+        });
+
+        const payload = {
+          ok: true,
+          booking: await hydrateBooking(booking, { includePrivateAdmin: true }),
+          customer: Object.assign({}, customer, { created }),
+          notifications
+        };
+        if (idemKey) await db.saveIdempotencyRecord('admin_task:' + idemKey, payload);
+        return sendJson(res, 201, payload);
+      }
+
       if (action === 'create') {
         if (idemKey) {
           const cached = await db.getIdempotencyRecord('create:' + idemKey);
