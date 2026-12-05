@@ -23,7 +23,7 @@ import kotlinx.coroutines.tasks.await
 /**
  * Fixfly native Firebase Firestore & Authentication integration.
  * Connects to the provisioned named Firestore database safely and supports
- * Google Sign-In via Jetpack CredentialManager (`GetSignInWithGoogleOption`).
+ * Google Sign-In via Jetpack CredentialManager.
  */
 class FixflyFirebaseRepository(private val context: Context) {
 
@@ -54,7 +54,22 @@ class FixflyFirebaseRepository(private val context: Context) {
 
   suspend fun signInWithGoogle(activityContext: Context): Result<FirebaseUser> {
     return try {
-      val serverClientId = context.getString(R.string.default_web_client_id)
+      // The Google Services Gradle plugin generates this resource when a valid
+      // google-services.json is present. Resolve it dynamically so builds that
+      // intentionally omit that private project config still compile.
+      val clientIdResource = context.resources.getIdentifier(
+        "default_web_client_id", "string", context.packageName
+      )
+      if (clientIdResource == 0) {
+        return Result.failure(
+          IllegalStateException("Google Sign-In is not configured: add the Firebase google-services.json for this Android app.")
+        )
+      }
+      val serverClientId = context.getString(clientIdResource)
+      if (serverClientId.isBlank()) {
+        return Result.failure(IllegalStateException("Google Sign-In Web Client ID is empty"))
+      }
+
       val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
       val request = GetCredentialRequest.Builder()
         .addCredentialOption(googleOption)
