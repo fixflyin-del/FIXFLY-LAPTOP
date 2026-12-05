@@ -1224,38 +1224,25 @@
 
   // --- MODAL 1: CREATE MANUAL BOOKING ---
   function openCreateBookingModal() {
-    const engOpts = STATE.engineers.map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.city)})</option>`).join('');
     openModalShell(`
       <div class="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 my-6 space-y-4">
         <div class="flex items-center justify-between">
-          <h3 class="text-lg font-extrabold text-brandNavy font-heading">Create Manual Booking</h3>
+          <div>
+            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Add New Task</h3>
+            <p class="text-xs text-slate-500 mt-1">All fields are optional. Add at least one detail if available.</p>
+          </div>
           <button type="button" onclick="FixflyAdmin.closeModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
         <form onsubmit="FixflyAdmin.submitCreateBooking(event)" class="space-y-3 text-xs">
+          <div><label class="block font-bold mb-1">WhatsApp Number</label><input type="tel" id="cb-phone" autocomplete="tel" placeholder="10-digit mobile number" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Customer Name *</label><input type="text" id="cb-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">WhatsApp / Mobile *</label><input type="tel" id="cb-phone" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+            <div><label class="block font-bold mb-1">Name</label><input type="text" id="cb-name" autocomplete="name" placeholder="Customer name" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+            <div><label class="block font-bold mb-1">Email</label><input type="email" id="cb-email" autocomplete="email" placeholder="customer@example.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Email</label><input type="email" id="cb-email" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Device *</label>
-              <select id="cb-device" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-                <option value="Laptop">Laptop</option><option value="Desktop PC">Desktop PC</option><option value="All-in-One PC">All-in-One PC</option><option value="Gaming PC">Gaming PC</option>
-              </select>
-            </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Booking Date *</label><input type="date" id="cb-date" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Time Slot *</label><input type="text" id="cb-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          </div>
-          <div><label class="block font-bold mb-1">Issue Description *</label><textarea id="cb-issue" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-          <div><label class="block font-bold mb-1">Full Service Address *</label><input type="text" id="cb-address" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">Assigned Engineer (Optional)</label><select id="cb-eng" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"><option value="">Unassigned</option>${engOpts}</select></div>
-            <div><label class="block font-bold mb-1">Internal Admin Notes (Private)</label><input type="text" id="cb-notes" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          </div>
+          <div><label class="block font-bold mb-1">Model</label><input type="text" id="cb-device" placeholder="Laptop / Desktop / Model name" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+          <div><label class="block font-bold mb-1">Issue</label><textarea id="cb-issue" rows="3" placeholder="Describe the issue (optional)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
           <div id="cb-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="cb-submit" class="w-full bg-brandBlue hover:bg-[#0665af] text-white font-bold py-3 rounded-xl shadow">Create Booking</button>
+          <button type="submit" id="cb-submit" class="w-full bg-brandBlue hover:bg-[#0665af] text-white font-bold py-3 rounded-xl shadow">Create Task</button>
         </form>
       </div>`);
   }
@@ -1266,31 +1253,28 @@
     const btn = document.getElementById('cb-submit');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': 'adm_create_' + Date.now() },
+        headers: { 'X-Idempotency-Key': 'adm_task_' + Date.now() + '_' + Math.random().toString(36).slice(2) },
         body: JSON.stringify({
-          action: 'create',
-          source: 'admin_manual',
+          action: 'admin_task',
           customerName: document.getElementById('cb-name').value.trim(),
           customerPhone: document.getElementById('cb-phone').value.trim(),
           customerEmail: document.getElementById('cb-email').value.trim(),
-          deviceCategory: document.getElementById('cb-device').value,
-          preferredDate: document.getElementById('cb-date').value,
-          preferredTime: document.getElementById('cb-time').value.trim(),
-          issueSummary: document.getElementById('cb-issue').value.trim(),
-          serviceAddress: document.getElementById('cb-address').value.trim(),
-          assignedEngineerId: document.getElementById('cb-eng').value || undefined,
-          internalNotes: document.getElementById('cb-notes').value.trim()
+          deviceCategory: document.getElementById('cb-device').value.trim(),
+          issueSummary: document.getElementById('cb-issue').value.trim()
         })
       });
       closeModal();
-      showToast('Manual booking created & linked to customer.');
+      const emailStatus = res.notifications && res.notifications.email ? res.notifications.email.status : 'skipped';
+      const whatsappStatus = res.notifications && res.notifications.whatsapp ? res.notifications.whatsapp.status : 'skipped';
+      showToast('Task ' + (res.booking && res.booking.bookingCode ? res.booking.bookingCode : 'created') +
+        ' saved. Email: ' + emailStatus + ' • WhatsApp: ' + whatsappStatus);
       await switchOpsTab('open');
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Create Booking'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Create Task'; }
     }
   }
 
