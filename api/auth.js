@@ -5,6 +5,12 @@ const auth = require('./_lib/auth');
 const { normalizePhone, normalizeEmail } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
 const { dispatchEmail, dispatchWhatsApp } = require('./_lib/notifications');
+const bookingsHandler = require('./bookings');
+
+function extractDigits10(val) {
+  const d = String(val || '').replace(/\D+/g, '');
+  return d.length >= 10 ? d.slice(-10) : '';
+}
 
 module.exports = async function handler(req, res) {
   try {
@@ -57,9 +63,27 @@ module.exports = async function handler(req, res) {
       if (!custSession) {
         return sendJson(res, 200, { ok: true, authenticated: false, customer: null });
       }
-      const customer = await db.getDoc('customers', custSession.customerId);
+      let customer = await db.getDoc('customers', custSession.customerId);
       if (!customer) {
-        return sendJson(res, 200, { ok: true, authenticated: false, customer: null });
+        const sessDigits = extractDigits10(custSession.phoneE164 || custSession.phoneDisplay);
+        const sessEmail = String(custSession.email || '').trim().toLowerCase();
+        if (sessDigits || sessEmail) {
+          const matched = await db.listCollection('customers', c => {
+            if (sessDigits && extractDigits10(c.phoneE164 || c.phoneDisplay || c.phoneDigits10) === sessDigits) return true;
+            if (sessEmail && c.email && String(c.email).toLowerCase() === sessEmail) return true;
+            return false;
+          });
+          if (matched.length > 0) customer = matched[0];
+        }
+      }
+      if (!customer) {
+        customer = {
+          id: custSession.customerId,
+          name: custSession.customerName || 'Fixfly Customer',
+          phoneDisplay: custSession.phoneDisplay || custSession.phoneE164 || '',
+          phoneE164: custSession.phoneE164 || '',
+          email: custSession.email || ''
+        };
       }
       return sendJson(res, 200, { ok: true, authenticated: true, customer });
     }
@@ -170,73 +194,133 @@ module.exports = async function handler(req, res) {
 
       if (action === 'redeem_link') {
         try {
-          const { customer, bookingId } = await auth.redeemCustomerAccessLink(body.token);
-          const token = auth.signSessionToken({
-            scope: 'customer',
-            customerId: customer.id
-          });
+          const { customer, bookingId, fallbackBooking } = await auth.redeemCustomerAccessLink(body.token);
+          const token = auth.signCustomerSessionToken(customer);
           auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, token, req);
-          return sendJson(res, 200, { ok: true, customer, bookingId, token });
+
+          const syntheticSession = {
+            customerId: customer.id,
+            phoneE164: customer.phoneE164 || '',
+            phoneDisplay: customer.phoneDisplay || '',
+            email: customer.email || ''
+          };
+          const liveRows = await db.listCollection('bookings', b => {
+            if (bookingId && b.id === bookingId) return true;
+            return bookingsHandler.customerOwnsBooking(b, syntheticSession);
+          });
+          liveRows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          let hydratedBookings = await Promise.all(
+            liveRows.map(b => bookingsHandler.hydrateBooking(b, { includePrivateAdmin: false }))
+          );
+          if (fallbackBooking && !hydratedBookings.some(b => b.id === fallbackBooking.id)) {
+            hydratedBookings.unshift(fallbackBooking);
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            customer,
+            bookingId,
+            bookings: hydratedBookings,
+            token
+          });
         } catch (err) {
           return sendError(res, 400, err.message || 'Verification link is invalid or expired.');
         }
       }
 
       if (action === 'track_bookings') {
-        const phone = normalizePhone(body.phone);
-        const email = normalizeEmail(body.email);
-        const bookingCode = String(body.bookingCode || '').trim().toUpperCase();
+        const rawContact = String(body.contact || '').trim();
+        let rawPhone = String(body.phone || '').trim();
+        let rawEmail = String(body.email || '').trim();
+        let bookingCode = String(body.bookingCode || '').trim().toUpperCase();
 
-        if (!phone.e164 && !email) {
-          return sendError(res, 400, 'Please enter your WhatsApp number and email address to view your bookings.');
+        if (rawContact) {
+          if (rawContact.includes('@')) {
+            rawEmail = rawContact;
+          } else if (/^FF-\d{4}-\d+/i.test(rawContact)) {
+            bookingCode = rawContact.toUpperCase();
+          } else {
+            rawPhone = rawContact;
+          }
         }
 
+        const phone = normalizePhone(rawPhone);
+        const phoneDigits10 = phone.digits10 || extractDigits10(rawPhone);
+        const email = normalizeEmail(rawEmail);
+
+        if (!phoneDigits10 && !email && !bookingCode) {
+          return sendError(res, 400, 'Please enter a valid 10-digit WhatsApp number or email address.');
+        }
+
+        const matchedBookingsMap = new Map();
         let matchedCustomer = null;
         let matchedBookingId = null;
 
-        if (bookingCode) {
-          const matches = await db.listCollection('bookings', b => {
-            if (String(b.bookingCode || '').toUpperCase() !== bookingCode) return false;
-            if (phone.e164 && b.customerPhoneE164 === phone.e164) return true;
-            if (email && b.customerEmail && String(b.customerEmail).toLowerCase() === email) return true;
-            return false;
-          });
-          if (matches.length > 0) {
-            matchedBookingId = matches[0].id;
-            matchedCustomer = await db.getDoc('customers', matches[0].customerId);
+        // 1) Search customers collection flexibly (last 10 digits or case-insensitive email)
+        const matchedCustomers = await db.listCollection('customers', c => {
+          const cDigits = extractDigits10(c.phoneE164 || c.phoneDisplay || c.phoneDigits10);
+          const cEmail = String(c.email || '').trim().toLowerCase();
+          if (phoneDigits10 && email) {
+            return (cDigits && cDigits === phoneDigits10) || (cEmail && cEmail === email);
           }
-        } else if (phone.e164 && email) {
-          // Match customer by BOTH WhatsApp number + Email (or either when both exist on customer record)
-          const customers = await db.listCollection('customers', c => {
-            const phoneOk = c.phoneE164 === phone.e164;
-            const emailOk = c.email && String(c.email).toLowerCase() === email;
-            return phoneOk && emailOk;
-          });
-          if (customers.length > 0) matchedCustomer = customers[0];
-        } else {
-          // Single-factor phone OR email lookup if user provided one
-          const customers = await db.listCollection('customers', c => {
-            if (phone.e164 && c.phoneE164 === phone.e164) return true;
-            if (email && c.email && String(c.email).toLowerCase() === email) return true;
-            return false;
-          });
-          if (customers.length > 0) matchedCustomer = customers[0];
+          if (phoneDigits10 && cDigits && cDigits === phoneDigits10) return true;
+          if (email && cEmail && cEmail === email) return true;
+          return false;
+        });
+        const matchedCustomerIds = new Set(matchedCustomers.map(c => c.id));
+        if (matchedCustomers.length > 0) matchedCustomer = matchedCustomers[0];
+
+        // 2) Search bookings collection directly so bookings ALWAYS show even if customerId differs
+        const directBookings = await db.listCollection('bookings', b => {
+          if (bookingCode && String(b.bookingCode || '').toUpperCase() === bookingCode) return true;
+          if (matchedCustomerIds.has(b.customerId)) return true;
+          const bDigits = extractDigits10(b.customerPhoneE164 || b.customerPhone);
+          const bEmail = String(b.customerEmail || '').trim().toLowerCase();
+          if (phoneDigits10 && bDigits && bDigits === phoneDigits10) return true;
+          if (email && bEmail && bEmail === email) return true;
+          return false;
+        });
+
+        for (const b of directBookings) {
+          matchedBookingsMap.set(b.id, b);
         }
 
-        if (!matchedCustomer) {
+        const allMatchedBookings = Array.from(matchedBookingsMap.values()).sort((a, b) =>
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
+
+        if (bookingCode && allMatchedBookings.length > 0) {
+          const exact = allMatchedBookings.find(b => String(b.bookingCode || '').toUpperCase() === bookingCode);
+          if (exact) matchedBookingId = exact.id;
+        }
+
+        if (!matchedCustomer && allMatchedBookings.length > 0) {
+          const first = allMatchedBookings[0];
+          matchedCustomer = (first.customerId ? await db.getDoc('customers', first.customerId) : null) || {
+            id: first.customerId || db.newId('cust'),
+            name: first.customerName || 'Fixfly Customer',
+            phoneDisplay: first.customerPhone || phone.display || '',
+            phoneE164: first.customerPhoneE164 || phone.e164 || '',
+            email: first.customerEmail || email || '',
+            address: first.serviceAddress || ''
+          };
+        }
+
+        if (!matchedCustomer && allMatchedBookings.length === 0) {
           return sendJson(res, 200, { ok: true, found: false, customer: null, bookings: [] });
         }
 
-        const token = auth.signSessionToken({
-          scope: 'customer',
-          customerId: matchedCustomer.id
-        });
+        const hydratedBookings = await Promise.all(
+          allMatchedBookings.map(b => bookingsHandler.hydrateBooking(b, { includePrivateAdmin: false }))
+        );
+
+        const token = auth.signCustomerSessionToken(matchedCustomer);
         auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, token, req);
         return sendJson(res, 200, {
           ok: true,
-          found: true,
+          found: hydratedBookings.length > 0 || Boolean(matchedCustomer),
           customer: matchedCustomer,
-          bookingId: matchedBookingId,
+          bookings: hydratedBookings,
+          bookingId: matchedBookingId || (hydratedBookings[0] && hydratedBookings[0].id) || null,
           token
         });
       }

@@ -293,21 +293,33 @@
         </a>
       </div>
 
-      <!-- Desktop Navigation Menu: Single-Word, Straight Line, Generous Spacing -->
-      <nav class="hidden lg:flex items-center gap-4 xl:gap-7 2xl:gap-9 text-xs xl:text-sm font-bold text-slate-700 whitespace-nowrap">
-        <a href="#home" onclick="navigate('home'); return false;" class="hover:text-brandBlue transition py-1">Home</a>
-        <a href="#services" onclick="navigate('services'); return false;" class="hover:text-brandBlue transition py-1">Services</a>
-        <a href="#service-cleaning" onclick="openServiceDetail('laptop-cleaning'); return false;" class="hover:text-brandBlue transition py-1">Cleaning</a>
-        <a href="#software" onclick="navigate('software'); return false;" class="text-brandBlue font-extrabold hover:text-[#0665af] transition py-1 flex items-center gap-1.5 bg-blue-50 px-2.5 xl:px-3 py-1 rounded-full border border-blue-200">
-          <span>Software</span>
-          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        </a>
-        <a href="#experts" onclick="scrollToExperts(); return false;" class="hover:text-brandBlue transition py-1">Experts</a>
-        <a href="#products" onclick="navigate('products'); return false;" class="hover:text-brandBlue transition py-1">Products</a>
-        <a href="#amc" onclick="navigate('amc'); return false;" class="hover:text-brandBlue transition py-1">AMC</a>
-        <a href="#my-bookings" onclick="navigate('my-bookings'); return false;" class="text-emerald-700 font-extrabold hover:text-emerald-800 transition py-1 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">My Bookings</a>
-        <a href="#blog" onclick="navigate('blog'); return false;" class="hover:text-brandBlue transition py-1">Blog</a>
-        <a href="#contact" onclick="navigate('contact'); return false;" class="hover:text-brandBlue transition py-1">Contact</a>
+      <!-- Desktop Navigation Menu: Cleanly Aligned 6 Tabs (Home, Services, My Booking, AMC, Blog, More) -->
+      <nav id="desktop-header-nav" class="hidden lg:flex items-center justify-center gap-6 xl:gap-8 text-sm font-bold text-slate-700 whitespace-nowrap">
+        <a href="#home" onclick="navigate('home'); return false;" class="hover:text-brandBlue transition py-2">Home</a>
+        <a href="#services" onclick="navigate('services'); return false;" class="hover:text-brandBlue transition py-2">Services</a>
+        <a href="#my-bookings" onclick="navigate('my-bookings'); return false;" class="text-brandBlue font-extrabold hover:text-[#0665af] transition bg-blue-50/90 hover:bg-blue-100/80 px-3.5 py-1.5 rounded-full border border-blue-200">My Booking</a>
+        <a href="#amc" onclick="navigate('amc'); return false;" class="hover:text-brandBlue transition py-2">AMC</a>
+        <a href="#blog" onclick="navigate('blog'); return false;" class="hover:text-brandBlue transition py-2">Blog</a>
+        <div class="relative group">
+          <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden')" class="inline-flex items-center gap-1 hover:text-brandBlue transition py-2 cursor-pointer focus:outline-none">
+            <span>More</span>
+            <svg class="w-4 h-4 text-slate-500 group-hover:text-brandBlue transition-transform group-hover:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+          <div class="hidden group-hover:block absolute right-0 top-full pt-2 w-56 z-50">
+            <div class="bg-white rounded-2xl shadow-xl border border-slate-200 py-2 text-xs font-bold text-slate-700">
+              <a href="#software" onclick="navigate('software'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="flex items-center justify-between px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">
+                <span>💻 Software Support</span>
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              </a>
+              <a href="#products" onclick="navigate('products'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🛒 Buy Products</a>
+              <a href="#service-cleaning" onclick="openServiceDetail('laptop-cleaning'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">✨ Deep Cleaning</a>
+              <a href="#experts" onclick="scrollToExperts(); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">👨‍🔧 Meet Our Experts</a>
+              <a href="#about" onclick="navigate('about'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🏢 About Us</a>
+              <a href="#contact" onclick="navigate('contact'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">📍 Contact Us</a>
+              <a href="#warranty" onclick="navigate('warranty'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🛡️ Warranty Terms</a>
+            </div>
+          </div>
+        </div>
       </nav>
 
       <!-- RIGHT HEADER ACTIONS: WhatsApp & Direct Call -->

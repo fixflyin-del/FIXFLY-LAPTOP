@@ -35,30 +35,60 @@ function stripUndefined(value) {
   return out;
 }
 
+let lastFirestoreError = '';
+
+function parseServiceAccountFromEnv() {
+  const rawJson = String(
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+    process.env.FIREBASE_SERVICE_ACCOUNT ||
+    process.env.FIREBASE_ADMIN_SDK_JSON ||
+    process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON ||
+    ''
+  ).trim();
+
+  if (rawJson) {
+    let candidate = rawJson;
+    if (!candidate.startsWith('{')) {
+      try {
+        const decoded = Buffer.from(candidate, 'base64').toString('utf8').trim();
+        if (decoded.startsWith('{')) candidate = decoded;
+      } catch (e) {}
+    }
+    const credObj = JSON.parse(candidate);
+    if (credObj && typeof credObj.private_key === 'string') {
+      credObj.private_key = credObj.private_key.replace(/\\n/g, '\n');
+    }
+    return credObj;
+  }
+
+  if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
+      clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
+      privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/^["']|["']$/g, '').replace(/\\n/g, '\n')
+    };
+  }
+
+  return null;
+}
+
 function initFirebaseAdmin() {
   if (initialized) return;
   initialized = true;
 
-  const hasJson = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  const hasParts = Boolean(process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY);
-  if (!hasJson && !hasParts) return;
+  let credObj = null;
+  try {
+    credObj = parseServiceAccountFromEnv();
+  } catch (parseErr) {
+    lastFirestoreError = 'Invalid FIREBASE_SERVICE_ACCOUNT_JSON format: ' + parseErr.message;
+    console.error('[Fixfly DB]', lastFirestoreError);
+    return;
+  }
+  if (!credObj) return;
 
   try {
     adminSdk = require('firebase-admin');
     if (!adminSdk.apps.length) {
-      let credObj = null;
-      if (hasJson) {
-        credObj = JSON.parse(String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON).trim());
-        if (credObj && typeof credObj.private_key === 'string') {
-          credObj.private_key = credObj.private_key.replace(/\\n/g, '\n');
-        }
-      } else {
-        credObj = {
-          projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
-          clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
-          privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/^["']|["']$/g, '').replace(/\\n/g, '\n')
-        };
-      }
       const opts = { credential: adminSdk.credential.cert(credObj) };
       if (process.env.FIREBASE_STORAGE_BUCKET) opts.storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
       adminSdk.initializeApp(opts);
@@ -80,11 +110,18 @@ function initFirebaseAdmin() {
     if (process.env.FIREBASE_STORAGE_BUCKET) {
       storageBucketInstance = adminSdk.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET);
     }
+    lastFirestoreError = '';
   } catch (err) {
+    lastFirestoreError = err.message || 'Firebase Admin init failed';
     console.error('[Fixfly DB] Firebase Admin init error (falling back to local store):', err.message);
     firestoreInstance = null;
     storageBucketInstance = null;
   }
+}
+
+function getFirestoreError() {
+  initFirebaseAdmin();
+  return lastFirestoreError;
 }
 
 function getLocalStore() {
@@ -321,6 +358,7 @@ async function saveIntegrationSecrets(patch) {
 
 module.exports = {
   isFirestoreActive,
+  getFirestoreError,
   getStorageBucket,
   getAuthAdmin,
   newId,

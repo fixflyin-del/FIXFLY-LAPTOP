@@ -1248,6 +1248,103 @@ test('21. Pending counts consistency, multi-use direct View Task links, no-login
   assert.ok(!JSON.stringify(pubCheck.data).includes('EAAG_test_private_wa_token_54321'), 'Public API must never expose adminSecrets');
 });
 
+test('22. Single-field My Booking lookup, resilient View Task link fallback, instant customer allBookings, compact Admin modal, 6-tab desktop header & unified API router', async () => {
+  // 1) Admin creates a booking for phone 9076254354
+  const adminCreated = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Rahmati Khatoon',
+      customerPhone: '9076254354',
+      customerEmail: 'rahmati@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Lenovo ThinkPad',
+      issueSummary: 'Display flickering on startup'
+    }
+  });
+  assert.equal(adminCreated.status, 201);
+  const adminBooking = adminCreated.data.booking;
+  assert.ok(adminCreated.data.trackingUrl && adminCreated.data.trackingUrl.includes('booking_token=trk.'));
+
+  // 2) Single-field track_bookings lookup works with 10-digit phone, +91 formatted phone, email, and FF booking code
+  for (const contactQuery of ['9076254354', '+91 9076254354', 'rahmati@example.com', adminBooking.bookingCode]) {
+    const res = await reqJson('/api/auth', {
+      method: 'POST',
+      body: { action: 'track_bookings', contact: contactQuery }
+    });
+    assert.equal(res.status, 200, `Lookup with "${contactQuery}" must succeed`);
+    assert.equal(res.data.found, true, `Lookup with "${contactQuery}" must find booking`);
+    assert.ok(Array.isArray(res.data.bookings) && res.data.bookings.some(b => b.id === adminBooking.id), `Lookup with "${contactQuery}" must return adminBooking`);
+    assert.ok(res.data.token, `Lookup with "${contactQuery}" must return signed session token`);
+  }
+
+  // 3) Customer books another service with same phone -> response immediately returns allBookings (both customer_web + admin_manual)
+  const custCreated = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Rahmati Khatoon',
+      customerPhone: '9076254354',
+      customerEmail: 'rahmati@example.com',
+      deviceCategory: 'Laptop',
+      issueSummary: 'Battery backup low',
+      serviceAddress: 'Andheri West, Mumbai'
+    }
+  });
+  assert.equal(custCreated.status, 201);
+  assert.ok(Array.isArray(custCreated.data.allBookings), 'customer_web booking create must return allBookings');
+  assert.ok(custCreated.data.allBookings.some(b => b.id === custCreated.data.booking.id), 'allBookings must include newly booked task');
+  assert.ok(custCreated.data.allBookings.some(b => b.id === adminBooking.id), 'allBookings must include earlier admin-created task for same phone');
+
+  // 4) Resilient View Task trk. link: even if DB doc is missing (cold serverless container), HMAC-verified snapshot returns exact booking instead of 404
+  const trkToken = new URL(adminCreated.data.trackingUrl).searchParams.get('booking_token');
+  await db.deleteDoc('bookings', adminBooking.id);
+  const coldRedeem = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'redeem_link', token: trkToken }
+  });
+  assert.equal(coldRedeem.status, 200, 'View Task link must never fail with 404 on cold container');
+  assert.equal(coldRedeem.data.ok, true);
+  assert.equal(coldRedeem.data.bookingId, adminBooking.id);
+  assert.ok(Array.isArray(coldRedeem.data.bookings) && coldRedeem.data.bookings.some(b => b.bookingCode === adminBooking.bookingCode), 'Cold redeem_link must return HMAC-verified booking snapshot');
+
+  // 5) Static UI & router assertions
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.ok(appJs.includes('id="mb-track-contact"'), 'My Booking must use ONE single lookup input #mb-track-contact');
+  assert.ok(appJs.includes('Enter Your WhatsApp Number or Email ID'), 'Single lookup input must have requested placeholder');
+  assert.equal(appJs.includes('id="mb-track-phone"'), false, 'Old dual phone input must be removed');
+  assert.equal(appJs.includes('id="mb-track-email"'), false, 'Old dual email input must be removed');
+
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const detailStart = adminJs.indexOf('function openTaskDetailModal');
+  const detailEnd = adminJs.indexOf('async function quickSetStatus', detailStart);
+  assert.ok(detailStart > -1 && detailEnd > detailStart, 'openTaskDetailModal must exist');
+  const detailSnippet = adminJs.slice(detailStart, detailEnd);
+  assert.equal(detailSnippet.includes('Customer Notification Delivery'), false, 'Update Task modal must NOT show Customer Notification Delivery clutter');
+  assert.equal(detailSnippet.includes('API Setup Pending'), false, 'Update Task modal must NOT show API Setup Pending clutter');
+  assert.equal(detailSnippet.includes('Not Sent (No Contact)'), false, 'Update Task modal must NOT show Not Sent (No Contact) clutter');
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const navStart = indexHtml.indexOf('id="desktop-header-nav"');
+  const navEnd = indexHtml.indexOf('</nav>', navStart);
+  assert.ok(navStart > -1 && navEnd > navStart, '#desktop-header-nav must exist');
+  const navHtml = indexHtml.slice(navStart, navEnd);
+  for (const tab of ['>Home<', '>Services<', '>My Booking<', '>AMC<', '>Blog<', '>More<']) {
+    assert.ok(navHtml.includes(tab), `Desktop header nav must include ${tab}`);
+  }
+  const topAnchors = navHtml.slice(0, navHtml.indexOf('<div class="relative group">')).match(/<a\s/g) || [];
+  assert.equal(topAnchors.length, 5, 'Desktop header nav must have exactly 5 top-level links + 1 More dropdown = 6 tabs total');
+
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  for (const ep of ['/api/auth', '/api/bookings', '/api/admin']) {
+    assert.ok(vercelCfg.rewrites.some(r => r.source === ep && r.destination.startsWith('/api/router.js?__route=')), `vercel.json must route ${ep} through unified /api/router.js`);
+  }
+});
+
+
 
 
 

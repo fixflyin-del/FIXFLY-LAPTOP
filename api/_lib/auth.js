@@ -226,11 +226,51 @@ async function claimFirstAdmin({ name, email, password }) {
 
 const DIRECT_TRACK_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
-function createDirectBookingTrackLink(customer, bookingId = null, req = null) {
+function signCustomerSessionToken(customer, ttlMs = SESSION_TTL_MS) {
+  const c = customer || {};
+  return signSessionToken({
+    scope: 'customer',
+    customerId: String(c.id || c.customerId || '').trim(),
+    customerName: String(c.name || c.customerName || 'Fixfly Customer').trim().slice(0, 80),
+    phoneDisplay: String(c.phoneDisplay || c.customerPhone || '').trim().slice(0, 30),
+    phoneE164: String(c.phoneE164 || c.customerPhoneE164 || '').trim().slice(0, 24),
+    email: String(c.email || c.customerEmail || '').trim().toLowerCase().slice(0, 120)
+  }, ttlMs);
+}
+
+function createDirectBookingTrackLink(customer, bookingOrId = null, req = null) {
+  const isObj = bookingOrId && typeof bookingOrId === 'object';
+  const bookingId = isObj ? (bookingOrId.id || null) : (bookingOrId || null);
+  const snap = isObj
+    ? {
+        id: String(bookingOrId.id || ''),
+        bookingCode: String(bookingOrId.bookingCode || ''),
+        status: String(bookingOrId.status || 'New'),
+        customerId: String(bookingOrId.customerId || customer.id || ''),
+        customerName: String(bookingOrId.customerName || customer.name || 'Fixfly Customer').slice(0, 80),
+        customerPhone: String(bookingOrId.customerPhone || customer.phoneDisplay || '').slice(0, 30),
+        customerPhoneE164: String(bookingOrId.customerPhoneE164 || customer.phoneE164 || '').slice(0, 24),
+        customerEmail: String(bookingOrId.customerEmail || customer.email || '').slice(0, 120),
+        deviceCategory: String(bookingOrId.deviceCategory || 'Laptop').slice(0, 50),
+        deviceModel: String(bookingOrId.deviceModel || '').slice(0, 80),
+        serviceTitle: String(bookingOrId.serviceTitle || 'Doorstep Repair').slice(0, 80),
+        issueSummary: String(bookingOrId.issueSummary || '').slice(0, 220),
+        serviceAddress: String(bookingOrId.serviceAddress || '').slice(0, 160),
+        preferredDate: String(bookingOrId.preferredDate || ''),
+        preferredDateLabel: String(bookingOrId.preferredDateLabel || 'Flexible / Earliest Available').slice(0, 60),
+        preferredTime: String(bookingOrId.preferredTime || '').slice(0, 50),
+        createdAt: String(bookingOrId.createdAt || new Date().toISOString())
+      }
+    : null;
+
   const signed = signSessionToken({
     scope: 'direct_track',
     customerId: customer.id,
-    bookingId: bookingId || null
+    bookingId: bookingId || null,
+    phoneE164: String(customer.phoneE164 || '').trim(),
+    email: String(customer.email || '').trim().toLowerCase(),
+    name: String(customer.name || 'Fixfly Customer').trim().slice(0, 80),
+    snap
   }, DIRECT_TRACK_TTL_MS);
   const rawToken = `trk.${signed}`;
   const baseUrl = getAppBaseUrl(req);
@@ -283,26 +323,47 @@ async function redeemCustomerAccessLink(rawToken) {
     if (!parsed) {
       throw new Error('Tracking link is invalid or has expired.');
     }
-    const customer = await db.getDoc('customers', parsed.customerId);
-    if (!customer) {
-      // Even if customer doc was on another ephemeral container, try resolving from booking doc
-      const b = parsed.bookingId ? await db.getDoc('bookings', parsed.bookingId) : null;
-      if (b) {
-        return {
-          customer: {
-            id: b.customerId,
-            name: b.customerName || 'Fixfly Customer',
-            phoneDisplay: b.customerPhone || '',
-            phoneE164: b.customerPhoneE164 || '',
-            email: b.customerEmail || '',
-            address: b.serviceAddress || ''
-          },
-          bookingId: b.id
-        };
-      }
-      throw new Error('Booking record not found. Please contact Fixfly support.');
+
+    let customer = await db.getDoc('customers', parsed.customerId);
+    const liveBooking = parsed.bookingId ? await db.getDoc('bookings', parsed.bookingId) : null;
+
+    if (!customer && liveBooking) {
+      customer = {
+        id: liveBooking.customerId || parsed.customerId,
+        name: liveBooking.customerName || parsed.name || 'Fixfly Customer',
+        phoneDisplay: liveBooking.customerPhone || '',
+        phoneE164: liveBooking.customerPhoneE164 || parsed.phoneE164 || '',
+        email: liveBooking.customerEmail || parsed.email || '',
+        address: liveBooking.serviceAddress || ''
+      };
     }
-    return { customer, bookingId: parsed.bookingId || null };
+
+    if (!customer && (parsed.phoneE164 || parsed.email)) {
+      const matched = await db.listCollection('customers', c => {
+        if (parsed.phoneE164 && c.phoneE164 === parsed.phoneE164) return true;
+        if (parsed.email && c.email && String(c.email).toLowerCase() === parsed.email) return true;
+        return false;
+      });
+      if (matched.length > 0) customer = matched[0];
+    }
+
+    if (!customer) {
+      const snap = parsed.snap || null;
+      customer = {
+        id: parsed.customerId,
+        name: (snap && snap.customerName) || parsed.name || 'Fixfly Customer',
+        phoneDisplay: (snap && snap.customerPhone) || parsed.phoneE164 || '',
+        phoneE164: (snap && snap.customerPhoneE164) || parsed.phoneE164 || '',
+        email: (snap && snap.customerEmail) || parsed.email || '',
+        address: (snap && snap.serviceAddress) || ''
+      };
+    }
+
+    return {
+      customer,
+      bookingId: (liveBooking && liveBooking.id) || parsed.bookingId || null,
+      fallbackBooking: !liveBooking && parsed.snap ? Object.assign({ events: [], items: [], warrantyClaims: [] }, parsed.snap) : null
+    };
   }
 
   const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
@@ -359,6 +420,7 @@ module.exports = {
   ADMIN_COOKIE_NAME,
   CUSTOMER_COOKIE_NAME,
   signSessionToken,
+  signCustomerSessionToken,
   verifySessionToken,
   signDownloadToken,
   verifyDownloadToken,

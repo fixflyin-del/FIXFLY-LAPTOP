@@ -191,6 +191,24 @@ async function upsertCustomer({ name, phone, email, address }) {
   return { customer: createdRec, created: true };
 }
 
+function extractDigits10(val) {
+  const digits = String(val || '').replace(/\D+/g, '');
+  if (digits.length < 10) return '';
+  return digits.slice(-10);
+}
+
+function customerOwnsBooking(booking, session) {
+  if (!booking || !session) return false;
+  if (session.customerId && booking.customerId === session.customerId) return true;
+  const sessDigits = extractDigits10(session.phoneE164 || session.phoneDisplay);
+  const bkgDigits = extractDigits10(booking.customerPhoneE164 || booking.customerPhone);
+  if (sessDigits && bkgDigits && sessDigits === bkgDigits) return true;
+  const sessEmail = String(session.email || '').trim().toLowerCase();
+  const bkgEmail = String(booking.customerEmail || '').trim().toLowerCase();
+  if (sessEmail && bkgEmail && sessEmail === bkgEmail) return true;
+  return false;
+}
+
 module.exports = async function handler(req, res) {
   try {
     const adminSession = auth.getAdminSession(req);
@@ -211,14 +229,14 @@ module.exports = async function handler(req, res) {
         if (q.bookingId) {
           const booking = await db.getDoc('bookings', q.bookingId);
           if (!booking) return sendError(res, 404, 'Booking not found.');
-          if (booking.customerId !== customerSession.customerId) {
+          if (!customerOwnsBooking(booking, customerSession)) {
             return sendError(res, 403, 'Access denied to this booking.');
           }
           const hydrated = await hydrateBooking(booking, { includePrivateAdmin: false });
           return sendJson(res, 200, { ok: true, booking: hydrated });
         }
 
-        const mine = await db.listCollection('bookings', b => b.customerId === customerSession.customerId);
+        const mine = await db.listCollection('bookings', b => customerOwnsBooking(b, customerSession));
         mine.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         const hydrated = await Promise.all(mine.map(b => hydrateBooking(b, { includePrivateAdmin: false })));
         return sendJson(res, 200, { ok: true, bookings: hydrated });
@@ -436,7 +454,7 @@ module.exports = async function handler(req, res) {
           });
         }
 
-        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, booking, req);
         const notifications = await notifyBookingEvent('booking_confirmed', {
           booking,
           customer,
@@ -477,10 +495,7 @@ module.exports = async function handler(req, res) {
           createdAt: now
         });
 
-        const customerToken = auth.signSessionToken({
-          scope: 'customer',
-          customerId: customer.id
-        });
+        const customerToken = auth.signCustomerSessionToken(customer);
         if (source !== 'admin_manual') {
           auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, customerToken, req);
         }
@@ -495,6 +510,15 @@ module.exports = async function handler(req, res) {
         };
         if (source !== 'admin_manual') {
           payload.customerToken = customerToken;
+          const syntheticSession = {
+            customerId: customer.id,
+            phoneE164: customer.phoneE164 || '',
+            phoneDisplay: customer.phoneDisplay || '',
+            email: customer.email || ''
+          };
+          const custRows = await db.listCollection('bookings', b => customerOwnsBooking(b, syntheticSession));
+          custRows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          payload.allBookings = await Promise.all(custRows.map(b => hydrateBooking(b, { includePrivateAdmin: false })));
         }
 
         if (idemKey) {
@@ -692,7 +716,7 @@ module.exports = async function handler(req, res) {
           phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
         };
-        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, updatedBooking, req);
         const notifications = await notifyBookingEvent('booking_completed', {
           booking: updatedBooking,
           customer,
@@ -797,7 +821,7 @@ module.exports = async function handler(req, res) {
           phoneE164: booking.customerPhoneE164,
           email: booking.customerEmail
         };
-        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, updated, req);
         const notifications = await notifyBookingEvent('booking_rescheduled', {
           booking: updated,
           customer,
@@ -847,7 +871,7 @@ module.exports = async function handler(req, res) {
           phoneE164: booking.customerPhoneE164,
           email: booking.customerEmail
         };
-        const cancelTrackLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
+        const cancelTrackLink = auth.createDirectBookingTrackLink(customer, updated, req);
         const notifications = await notifyBookingEvent('booking_cancelled', {
           booking: updated,
           customer,
@@ -899,3 +923,7 @@ module.exports = async function handler(req, res) {
     return sendError(res, 500, err.message || 'Bookings request failed.');
   }
 };
+
+module.exports.hydrateBooking = hydrateBooking;
+module.exports.customerOwnsBooking = customerOwnsBooking;
+

@@ -15,6 +15,7 @@ module.exports = async function handler(req, res) {
     currency: 'INR',
     timezone: 'Asia/Kolkata',
     firestoreActive: db.isFirestoreActive(),
+    firestoreError: db.getFirestoreError() || null,
     readiness: getIntegrationReadiness(),
     timestamp: new Date().toISOString()
   });

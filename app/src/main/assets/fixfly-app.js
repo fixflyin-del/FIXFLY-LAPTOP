@@ -85,6 +85,9 @@
     return getIstYmd(1);
   }
 
+  const CUSTOMER_CACHE_KEY = 'fixfly_customer_cache_v1';
+  let livePollTimer = null;
+
   function saveCustomerToken(tok) {
     if (!tok) return;
     try { localStorage.setItem(CUSTOMER_TOKEN_KEY, tok); } catch (e) {}
@@ -106,6 +109,47 @@
   function clearCustomerToken() {
     try { localStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch (e) {}
     try { sessionStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch (e) {}
+    try { localStorage.removeItem(CUSTOMER_CACHE_KEY); } catch (e) {}
+  }
+
+  function saveCustomerCache(customer, bookings) {
+    try {
+      if (!customer) return;
+      const payload = {
+        customer,
+        bookings: Array.isArray(bookings) ? bookings.slice(0, 30) : [],
+        savedAt: Date.now()
+      };
+      localStorage.setItem(CUSTOMER_CACHE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function readCustomerCache() {
+    try {
+      const raw = localStorage.getItem(CUSTOMER_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.customer) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function mergeBookingsLists(primaryList, fallbackList) {
+    const map = new Map();
+    (Array.isArray(fallbackList) ? fallbackList : []).forEach(b => {
+      if (b && b.id) map.set(b.id, b);
+    });
+    (Array.isArray(primaryList) ? primaryList : []).forEach(b => {
+      if (b && b.id) map.set(b.id, b);
+    });
+    const list = Array.from(map.values());
+    list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    if (STATE.focusedBookingId) {
+      list.sort((a, b) => (a.id === STATE.focusedBookingId ? -1 : (b.id === STATE.focusedBookingId ? 1 : 0)));
+    }
+    return list;
   }
 
   function getAuthHeaders(extra) {
@@ -399,6 +443,17 @@
       if (data.customer) STATE.customer = data.customer;
       if (data.booking && data.booking.id) STATE.focusedBookingId = data.booking.id;
 
+      // Immediately show the newly created booking + any existing bookings in My Bookings
+      const returnedList = Array.isArray(data.allBookings) && data.allBookings.length > 0
+        ? data.allBookings
+        : (data.booking ? [data.booking] : []);
+      STATE.bookings = mergeBookingsLists(returnedList, STATE.bookings);
+      if (STATE.customer) {
+        saveCustomerCache(STATE.customer, STATE.bookings);
+      }
+      updateBottomNavBookingDot();
+      renderMyBookings();
+
       if (typeof window.fixflyTrackConversionEvent === 'function') {
         window.fixflyTrackConversionEvent('booking_form_submit', {
           booking_code: data.booking && data.booking.bookingCode,
@@ -412,8 +467,8 @@
       const emailSt = data.notifications && data.notifications.email ? data.notifications.email.status : 'skipped';
       const waSt = data.notifications && data.notifications.whatsapp ? data.notifications.whatsapp.status : 'skipped';
 
-      // Refresh local bookings list in background
-      loadMyBookingsData().catch(() => {});
+      // Refresh live bookings silently in background
+      loadMyBookingsData({ silent: true }).catch(() => {});
 
       if (form) {
         form.reset();
@@ -480,6 +535,10 @@
       }
       STATE.customer = data.customer || null;
       STATE.focusedBookingId = data.bookingId || null;
+      if (Array.isArray(data.bookings) && data.bookings.length > 0) {
+        STATE.bookings = mergeBookingsLists(data.bookings, STATE.bookings);
+        if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
+      }
       STATE.tokenError = '';
 
       const cleanUrl = window.location.pathname;
@@ -491,27 +550,48 @@
     }
   }
 
-  async function loadMyBookingsData() {
-    STATE.loading = true;
-    renderMyBookings();
+  async function loadMyBookingsData(opts) {
+    const silent = Boolean(opts && opts.silent);
+    const cached = readCustomerCache();
+    if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
+      STATE.customer = cached.customer;
+      STATE.bookings = mergeBookingsLists(STATE.bookings, cached.bookings);
+    }
+
+    if (!silent) {
+      STATE.loading = !STATE.customer || STATE.bookings.length === 0;
+      renderMyBookings();
+    }
+
     try {
       const sessionRes = await apiFetch('/api/auth?scope=customer');
       if (!sessionRes.authenticated || !sessionRes.customer) {
-        STATE.customer = null;
-        STATE.bookings = [];
+        if (!readCustomerToken()) {
+          STATE.customer = null;
+          STATE.bookings = [];
+        }
       } else {
         STATE.customer = sessionRes.customer;
         const bRes = await apiFetch('/api/bookings?scope=customer');
-        const list = Array.isArray(bRes.bookings) ? bRes.bookings : [];
-        // If opened via WhatsApp/Email View Task link, bring that exact booking to the top
-        if (STATE.focusedBookingId) {
-          list.sort((a, b) => (a.id === STATE.focusedBookingId ? -1 : (b.id === STATE.focusedBookingId ? 1 : 0)));
-        }
-        STATE.bookings = list;
+        const serverList = Array.isArray(bRes.bookings) ? bRes.bookings : [];
+        // Keep any cached records belonging to this exact customer merged with live server data
+        const cachedForSameCustomer = (cached && cached.customer && cached.customer.id === STATE.customer.id)
+          ? cached.bookings
+          : [];
+        const prevForSameCustomer = STATE.bookings.filter(b =>
+          b.customerId === STATE.customer.id ||
+          (STATE.customer.phoneE164 && b.customerPhoneE164 === STATE.customer.phoneE164) ||
+          (STATE.customer.email && b.customerEmail && String(b.customerEmail).toLowerCase() === String(STATE.customer.email).toLowerCase())
+        );
+        STATE.bookings = mergeBookingsLists(serverList, mergeBookingsLists(prevForSameCustomer, cachedForSameCustomer));
+        saveCustomerCache(STATE.customer, STATE.bookings);
       }
     } catch (err) {
-      STATE.customer = null;
-      STATE.bookings = [];
+      // Preserve already loaded bookings during transient network hiccups
+      if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
+        STATE.customer = cached.customer;
+        STATE.bookings = mergeBookingsLists(STATE.bookings, cached.bookings);
+      }
     } finally {
       STATE.loading = false;
       updateBottomNavBookingDot();
@@ -521,18 +601,16 @@
 
   async function trackBookingsDirect(event) {
     event.preventDefault();
-    const phoneIn = document.getElementById('mb-track-phone');
-    const emailIn = document.getElementById('mb-track-email');
+    const contactIn = document.getElementById('mb-track-contact');
     const msgEl = document.getElementById('mb-track-msg');
     const btn = document.getElementById('mb-track-btn');
     if (msgEl) { msgEl.classList.add('hidden'); msgEl.textContent = ''; }
 
-    const phone = phoneIn ? phoneIn.value.trim() : '';
-    const email = emailIn ? emailIn.value.trim() : '';
-    if (!phone && !email) {
+    const contact = contactIn ? contactIn.value.trim() : '';
+    if (!contact) {
       if (msgEl) {
         msgEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold';
-        msgEl.textContent = 'Enter your WhatsApp number or email address used while booking.';
+        msgEl.textContent = 'Please enter your WhatsApp number or email ID.';
       }
       return;
     }
@@ -541,16 +619,23 @@
     try {
       const res = await apiFetch('/api/auth', {
         method: 'POST',
-        body: JSON.stringify({ action: 'track_bookings', phone, email })
+        body: JSON.stringify({ action: 'track_bookings', contact })
       });
       if (res.found && res.token) {
         saveCustomerToken(res.token);
         STATE.customer = res.customer || null;
         if (res.bookingId) STATE.focusedBookingId = res.bookingId;
-        await loadMyBookingsData();
+        const foundList = Array.isArray(res.bookings) ? res.bookings : [];
+        STATE.bookings = mergeBookingsLists(foundList, []);
+        if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
+        STATE.tokenError = '';
+        updateBottomNavBookingDot();
+        renderMyBookings();
+        // Also perform background sync
+        loadMyBookingsData({ silent: true }).catch(() => {});
       } else if (msgEl) {
         msgEl.className = 'p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold';
-        msgEl.textContent = 'No bookings found for these details yet. Tap Book Now below to book a doorstep repair!';
+        msgEl.textContent = 'No bookings found for this WhatsApp number or email ID. Tap Book Now to schedule a service!';
       }
     } catch (err) {
       if (msgEl) {
@@ -750,8 +835,7 @@
           <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
             <div class="text-xs font-extrabold text-brandNavy">Already booked? Track your booking</div>
             <form onsubmit="FixflyPlatform.trackBookingsDirect(event)" class="space-y-2.5">
-              <input type="tel" id="mb-track-phone" placeholder="10-Digit WhatsApp Number" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
-              <input type="email" id="mb-track-email" placeholder="Or Email Address" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
+              <input type="text" id="mb-track-contact" placeholder="Enter Your WhatsApp Number or Email ID" autocomplete="tel email" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 focus:border-brandBlue focus:outline-none rounded-xl px-3.5 py-3 text-slate-800">
               <div id="mb-track-msg" class="hidden"></div>
               <button type="submit" id="mb-track-btn" class="w-full bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs py-3 px-4 rounded-xl transition cursor-pointer">
                 View My Bookings
@@ -1054,6 +1138,24 @@
     } catch (e) {}
   }
 
+  function startLiveBookingSync() {
+    if (livePollTimer) return;
+    livePollTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (!STATE.customer && !readCustomerToken()) return;
+      const viewEl = document.getElementById('view-my-bookings');
+      if (viewEl && !viewEl.classList.contains('hidden')) {
+        loadMyBookingsData({ silent: true }).catch(() => {});
+      }
+    }, 15000);
+    window.addEventListener('focus', () => {
+      const viewEl = document.getElementById('view-my-bookings');
+      if (viewEl && !viewEl.classList.contains('hidden') && (STATE.customer || readCustomerToken())) {
+        loadMyBookingsData({ silent: true }).catch(() => {});
+      }
+    });
+  }
+
   async function init() {
     await hydratePublicSettings();
     const redeemed = await redeemUrlTokenIfPresent();
@@ -1061,19 +1163,11 @@
       window.navigate('my-bookings', false);
     }
     if (window.location.pathname.toLowerCase().includes('my-bookings') || redeemed) {
-      loadMyBookingsData();
-    } else {
-      // Quietly check existing session so bottom nav indicator stays accurate
-      try {
-        const s = await apiFetch('/api/auth?scope=customer');
-        if (s && s.authenticated && s.customer) {
-          STATE.customer = s.customer;
-          const bRes = await apiFetch('/api/bookings?scope=customer');
-          STATE.bookings = Array.isArray(bRes.bookings) ? bRes.bookings : [];
-          updateBottomNavBookingDot();
-        }
-      } catch (e) {}
+      await loadMyBookingsData();
+    } else if (readCustomerToken()) {
+      await loadMyBookingsData({ silent: true });
     }
+    startLiveBookingSync();
   }
 
   window.FixflyPlatform = {

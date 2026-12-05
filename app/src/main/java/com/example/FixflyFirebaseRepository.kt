@@ -22,12 +22,17 @@ import kotlinx.coroutines.tasks.await
 
 /**
  * Fixfly native Firebase Firestore & Authentication integration.
- * Connects to the provisioned named Firestore database via `R.string.firestore_database_id`
- * and supports Google Sign-In via Jetpack CredentialManager (`GetSignInWithGoogleOption`).
+ * Connects to the provisioned named Firestore database safely and supports
+ * Google Sign-In via Jetpack CredentialManager (`GetSignInWithGoogleOption`).
  */
 class FixflyFirebaseRepository(private val context: Context) {
 
   private val tag = "FixflyFirebaseRepo"
+
+  private fun resolveStringResource(name: String, fallback: String): String {
+    val resId = context.resources.getIdentifier(name, "string", context.packageName)
+    return if (resId != 0) context.getString(resId) else fallback
+  }
 
   val isInitialized: Boolean by lazy {
     try {
@@ -41,7 +46,10 @@ class FixflyFirebaseRepository(private val context: Context) {
   val auth: FirebaseAuth by lazy { Firebase.auth }
 
   val firestore: FirebaseFirestore by lazy {
-    val dbId = context.getString(R.string.firestore_database_id)
+    val dbId = resolveStringResource(
+      "firestore_database_id",
+      "ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21"
+    )
     FirebaseFirestore.getInstance(dbId)
   }
 
@@ -53,13 +61,12 @@ class FixflyFirebaseRepository(private val context: Context) {
     awaitClose { auth.removeAuthStateListener(listener) }
   }
 
-  /**
-   * Optional native Google Sign-In using Jetpack CredentialManager + R.string.default_web_client_id.
-   * Never blocks guest booking or WebView usage.
-   */
   suspend fun signInWithGoogle(activityContext: Context): Result<FirebaseUser> {
     return try {
-      val serverClientId = context.getString(R.string.default_web_client_id)
+      val serverClientId = resolveStringResource("default_web_client_id", "")
+      if (serverClientId.isBlank()) {
+        return Result.failure(IllegalStateException("Google Sign-In client ID not configured"))
+      }
       val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
       val request = GetCredentialRequest.Builder()
         .addCredentialOption(googleOption)
