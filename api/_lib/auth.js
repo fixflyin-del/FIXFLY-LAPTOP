@@ -224,6 +224,31 @@ async function claimFirstAdmin({ name, email, password }) {
   return { id: adminRec.id, email: adminRec.email, name: adminRec.name, role: adminRec.role };
 }
 
+const DIRECT_TRACK_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+
+function createDirectBookingTrackLink(customer, bookingId = null, req = null) {
+  const signed = signSessionToken({
+    scope: 'direct_track',
+    customerId: customer.id,
+    bookingId: bookingId || null
+  }, DIRECT_TRACK_TTL_MS);
+  const rawToken = `trk.${signed}`;
+  const baseUrl = getAppBaseUrl(req);
+  return {
+    rawToken,
+    expiresAt: new Date(Date.now() + DIRECT_TRACK_TTL_MS).toISOString(),
+    url: `${baseUrl}/my-bookings?booking_token=${encodeURIComponent(rawToken)}`
+  };
+}
+
+function verifyDirectTrackToken(rawToken) {
+  const raw = String(rawToken || '').trim();
+  if (!raw.startsWith('trk.')) return null;
+  const data = verifySessionToken(raw.slice(4));
+  if (!data || data.scope !== 'direct_track' || !data.customerId) return null;
+  return data;
+}
+
 async function createCustomerAccessLink(customer, bookingId = null, req = null) {
   const rawToken = crypto.randomBytes(24).toString('base64url');
   const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -251,6 +276,35 @@ async function redeemCustomerAccessLink(rawToken) {
   if (!raw || raw.length < 16) {
     throw new Error('Invalid verification token.');
   }
+
+  // Multi-use 30-day direct booking tracking link (WhatsApp & Email "View Task" button)
+  if (raw.startsWith('trk.')) {
+    const parsed = verifyDirectTrackToken(raw);
+    if (!parsed) {
+      throw new Error('Tracking link is invalid or has expired.');
+    }
+    const customer = await db.getDoc('customers', parsed.customerId);
+    if (!customer) {
+      // Even if customer doc was on another ephemeral container, try resolving from booking doc
+      const b = parsed.bookingId ? await db.getDoc('bookings', parsed.bookingId) : null;
+      if (b) {
+        return {
+          customer: {
+            id: b.customerId,
+            name: b.customerName || 'Fixfly Customer',
+            phoneDisplay: b.customerPhone || '',
+            phoneE164: b.customerPhoneE164 || '',
+            email: b.customerEmail || '',
+            address: b.serviceAddress || ''
+          },
+          bookingId: b.id
+        };
+      }
+      throw new Error('Booking record not found. Please contact Fixfly support.');
+    }
+    return { customer, bookingId: parsed.bookingId || null };
+  }
+
   const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
   const rec = await db.getDoc('accessTokens', tokenHash);
   if (!rec) {
@@ -320,6 +374,8 @@ module.exports = {
   getAdminSetupStatus,
   authenticateAdmin,
   claimFirstAdmin,
+  createDirectBookingTrackLink,
+  verifyDirectTrackToken,
   createCustomerAccessLink,
   redeemCustomerAccessLink
 };

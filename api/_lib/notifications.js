@@ -31,15 +31,52 @@ function getWhatsAppTemplateName(eventKey) {
   return map[eventKey] || 'fixfly_service_update';
 }
 
-async function sendEmailViaProvider({ to, subject, html, text, attachments = [] }) {
-  const from = process.env.EMAIL_FROM || 'Fixfly Innovations <info@fixfly.in>';
-  const replyTo = process.env.EMAIL_REPLY_TO || 'info@fixfly.in';
+async function getResolvedNotificationConfig() {
+  const saved = await db.getIntegrationSecrets();
+  const resendApiKey = String(process.env.RESEND_API_KEY || saved.resendApiKey || '').trim();
+  const smtpHost = String(process.env.SMTP_HOST || saved.smtpHost || '').trim();
+  const smtpPort = Number(process.env.SMTP_PORT || saved.smtpPort || 465);
+  const smtpSecure = String(process.env.SMTP_SECURE || (saved.smtpSecure != null ? String(saved.smtpSecure) : (smtpPort === 465 ? 'true' : 'false'))) !== 'false';
+  const smtpUser = String(process.env.SMTP_USER || saved.smtpUser || '').trim();
+  const smtpPass = String(process.env.SMTP_PASS || saved.smtpPass || '').trim();
+  const emailFrom = String(process.env.EMAIL_FROM || saved.emailFrom || (smtpUser ? `Fixfly Innovations <${smtpUser}>` : 'Fixfly Innovations <info@fixfly.in>')).trim();
+  const emailReplyTo = String(process.env.EMAIL_REPLY_TO || saved.emailReplyTo || 'info@fixfly.in').trim();
 
-  if (process.env.RESEND_API_KEY) {
+  const whatsappPhoneNumberId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || saved.whatsappPhoneNumberId || '').trim();
+  const whatsappAccessToken = String(process.env.WHATSAPP_ACCESS_TOKEN || saved.whatsappAccessToken || '').trim();
+  const whatsappApiVersion = String(process.env.WHATSAPP_API_VERSION || saved.whatsappApiVersion || 'v21.0').trim();
+  const whatsappTemplateLang = String(process.env.WHATSAPP_TEMPLATE_LANG || saved.whatsappTemplateLang || 'en').trim();
+  const whatsappAdminRecipients = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || saved.whatsappAdminRecipients || '').trim();
+  const adminAlertEmails = String(process.env.ADMIN_ALERT_EMAILS || saved.adminAlertEmails || '').trim();
+
+  return {
+    resendApiKey,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpPass,
+    emailFrom,
+    emailReplyTo,
+    whatsappPhoneNumberId,
+    whatsappAccessToken,
+    whatsappApiVersion,
+    whatsappTemplateLang,
+    whatsappAdminRecipients,
+    adminAlertEmails
+  };
+}
+
+async function sendEmailViaProvider({ to, subject, html, text, attachments = [] }) {
+  const cfg = await getResolvedNotificationConfig();
+  const from = cfg.emailFrom;
+  const replyTo = cfg.emailReplyTo;
+
+  if (cfg.resendApiKey) {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+        'Authorization': `Bearer ${cfg.resendApiKey}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
@@ -60,12 +97,12 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
     return { provider: 'resend', providerMessageId: data.id || '' };
   }
 
-  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS && nodemailer) {
+  if (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass && nodemailer) {
     const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT || 465),
-      secure: String(process.env.SMTP_SECURE || 'true') !== 'false',
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpSecure,
+      auth: { user: cfg.smtpUser, pass: cfg.smtpPass }
     });
     const info = await transporter.sendMail({
       from,
@@ -83,10 +120,11 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
 }
 
 async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams = [], fallbackText = '' }) {
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const version = process.env.WHATSAPP_API_VERSION || 'v21.0';
-  const lang = process.env.WHATSAPP_TEMPLATE_LANG || 'en';
+  const cfg = await getResolvedNotificationConfig();
+  const phoneNumberId = cfg.whatsappPhoneNumberId;
+  const accessToken = cfg.whatsappAccessToken;
+  const version = cfg.whatsappApiVersion;
+  const lang = cfg.whatsappTemplateLang;
   const toDigits = String(toPhoneE164 || '').replace(/\D+/g, '');
 
   if (!phoneNumberId || !accessToken || !toDigits) {
@@ -98,7 +136,7 @@ async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams =
   }
 
   const endpoint = `https://graph.facebook.com/${version}/${phoneNumberId}/messages`;
-  const payload = {
+  const templatePayload = {
     messaging_product: 'whatsapp',
     to: toDigits,
     type: 'template',
@@ -111,15 +149,38 @@ async function sendWhatsAppViaProvider({ toPhoneE164, templateName, bodyParams =
     }
   };
 
-  const resp = await fetch(endpoint, {
+  let resp = await fetch(endpoint, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(templatePayload)
   });
-  const data = await resp.json().catch(() => ({}));
+  let data = await resp.json().catch(() => ({}));
+
+  // If custom Meta template isn't approved yet, automatically retry as a direct text message with preview_url link
+  if (!resp.ok && fallbackText) {
+    const textResp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: toDigits,
+        type: 'text',
+        text: { preview_url: true, body: String(fallbackText).slice(0, 4000) }
+      })
+    });
+    const textData = await textResp.json().catch(() => ({}));
+    if (textResp.ok) {
+      const msgId = textData.messages && textData.messages[0] ? textData.messages[0].id : '';
+      return { provider: 'whatsapp_cloud_api', providerMessageId: msgId };
+    }
+  }
+
   if (!resp.ok) {
     throw new Error((data.error && data.error.message) || `WhatsApp Cloud API error ${resp.status}`);
   }
@@ -414,7 +475,8 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     });
   }
 
-  const adminAlertTo = process.env.ADMIN_ALERT_EMAILS || '';
+  const resolvedNotifCfg = await getResolvedNotificationConfig();
+  const adminAlertTo = resolvedNotifCfg.adminAlertEmails;
   if (eventKey === 'booking_confirmed' && adminAlertTo) {
     results.adminEmail = await dispatchEmail({
       bookingId: booking.id,
@@ -440,7 +502,8 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
 }
 
 async function dispatchAdminWhatsAppAlerts({ bookingId = null, customerId = null, bodyParams = [], fallbackText = '' }) {
-  const rawList = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || '').trim();
+  const cfg = await getResolvedNotificationConfig();
+  const rawList = String(cfg.whatsappAdminRecipients || '').trim();
   if (!rawList) return [];
   const recipients = rawList
     .split(/[\s,;]+/)
@@ -460,6 +523,40 @@ async function dispatchAdminWhatsAppAlerts({ bookingId = null, customerId = null
     out.push(rec);
   }
   return out;
+}
+
+async function sendTestNotification({ channel, to }) {
+  if (channel === 'email') {
+    return dispatchEmail({
+      templateKey: 'admin_test',
+      to: String(to || '').trim(),
+      subject: 'Fixfly Automatic Email Test — Connected!',
+      text: 'Your Fixfly automatic email notification system is working properly.',
+      html: buildBrandedEmailHtml({
+        heading: 'Automatic Email Connected',
+        customerName: 'Fixfly Admin',
+        code: 'FF-TEST-OK',
+        deviceLabel: 'Fixfly Notification System',
+        issueSummary: 'Test verification message',
+        slotLabel: 'Live Now',
+        statusLabel: 'Active',
+        bodyText: 'Your automatic Fixfly email notification integration is configured and sending properly.',
+        trackingUrl: 'https://fixfly.in/my-bookings',
+        ctaLabel: 'Open Fixfly Portal →'
+      })
+    });
+  }
+  if (channel === 'whatsapp') {
+    const phone = normalizePhone(to);
+    if (!phone.e164) throw new Error('Enter a valid 10-digit WhatsApp number to send test message.');
+    return dispatchWhatsApp({
+      templateKey: 'booking_confirmed',
+      toPhoneE164: phone.e164,
+      bodyParams: ['Fixfly Admin', 'FF-TEST-OK', 'WhatsApp Auto Notification Test', 'https://fixfly.in/my-bookings'],
+      fallbackText: 'Fixfly WhatsApp Auto-Notification Test: Your WhatsApp Cloud API integration is active! View portal: https://fixfly.in/my-bookings'
+    });
+  }
+  throw new Error('Invalid test channel. Use email or whatsapp.');
 }
 
 async function updateNotificationDeliveryStatus({ providerMessageId, deliveryStatus, timestampIso, error = '' }) {
@@ -484,10 +581,12 @@ async function updateNotificationDeliveryStatus({ providerMessageId, deliverySta
 module.exports = {
   buildManualWhatsappUrl,
   getWhatsAppTemplateName,
+  getResolvedNotificationConfig,
   dispatchEmail,
   dispatchWhatsApp,
   dispatchAdminWhatsAppAlerts,
   retryNotificationLog,
   notifyBookingEvent,
+  sendTestNotification,
   updateNotificationDeliveryStatus
 };

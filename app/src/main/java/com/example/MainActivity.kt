@@ -60,8 +60,12 @@ import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
 
+  private lateinit var firebaseRepository: FixflyFirebaseRepository
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    firebaseRepository = FixflyFirebaseRepository(applicationContext)
+    firebaseRepository.isInitialized
     enableEdgeToEdge()
     setContent {
       MyApplicationTheme {

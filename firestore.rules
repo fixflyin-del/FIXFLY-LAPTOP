@@ -100,10 +100,33 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /adminSecrets/{docId} { allow read, write: if false; }
     match /accessTokens/{tokenId} { allow read, write: if false; }
     match /idempotencyKeys/{keyId} { allow read, write: if false; }
     match /counters/{counterId} { allow read, write: if false; }
     match /privateFiles/{fileId} { allow read, write: if false; }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create, update: if isSignedIn() && request.auth.uid == userId &&
+        request.resource.data.keys().hasOnly(['displayName', 'email', 'phone', 'updatedAt']) &&
+        (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 120)) &&
+        (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 160)) &&
+        (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
+      allow delete: if false;
+
+      match /bookings/{bookingId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow create, update: if isSignedIn() && request.auth.uid == userId &&
+          request.resource.data.keys().hasAll(['bookingCode', 'status']) &&
+          request.resource.data.bookingCode is string &&
+          request.resource.data.bookingCode.size() > 0 &&
+          request.resource.data.bookingCode.size() <= 40 &&
+          request.resource.data.status is string &&
+          request.resource.data.status.size() <= 40;
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
 
     match /{document=**} {
       allow read, write: if false;

@@ -39,9 +39,11 @@
     notificationLogs: [],
     whatsappMessages: [],
     overview: null,
+    taskCounts: null,
     reports: null,
     settings: null,
     readiness: null,
+    integrationConfig: null,
     searchQuery: '',
     reportFilters: { dateFrom: '', dateTo: '', status: '' },
     modalBooking: null,
@@ -447,13 +449,14 @@
     try {
       if (tabId === 'tasks') {
         const [ovRes, bRes, eRes] = await Promise.all([
-          apiFetch('/api/admin?view=overview'),
+          apiFetch('/api/admin?view=overview').catch(() => null),
           apiFetch('/api/bookings?status=' + encodeURIComponent(STATE.taskFilter) + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : '')),
-          apiFetch('/api/admin?view=engineers')
+          apiFetch('/api/admin?view=engineers').catch(() => ({ engineers: [] }))
         ]);
-        STATE.overview = ovRes;
+        if (ovRes) STATE.overview = ovRes;
         STATE.bookings = bRes.bookings || [];
-        STATE.engineers = eRes.engineers || [];
+        STATE.taskCounts = bRes.counts || null;
+        STATE.engineers = (eRes && eRes.engineers) || [];
         renderTasksHome();
       } else if (tabId === 'customers') {
         const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : ''));
@@ -501,6 +504,7 @@
         const res = await apiFetch('/api/admin?view=settings');
         STATE.settings = res.settings || {};
         STATE.readiness = res.readiness || {};
+        STATE.integrationConfig = res.integrationConfig || {};
         renderSettingsTab();
       }
     } catch (err) {
@@ -520,9 +524,17 @@
     const el = document.getElementById('ops-admin-content');
     if (!el) return;
     const k = (STATE.overview && STATE.overview.kpis) || {};
-    const pendingCount = k.pendingTasks != null ? k.pendingTasks : ((k.openBookings || 0) + (k.rescheduledBookings || 0));
-    const completedCount = k.completedBookings || 0;
-    const cancelledCount = k.cancelledBookings || 0;
+    const tc = STATE.taskCounts || null;
+    const rawPending = tc && typeof tc.pending === 'number'
+      ? tc.pending
+      : (k.pendingTasks != null ? k.pendingTasks : ((k.openBookings || 0) + (k.rescheduledBookings || 0)));
+    const rawCompleted = tc && typeof tc.completed === 'number' ? tc.completed : (k.completedBookings || 0);
+    const rawCancelled = tc && typeof tc.cancelled === 'number' ? tc.cancelled : (k.cancelledBookings || 0);
+
+    const noSearch = !String(STATE.searchQuery || '').trim();
+    const pendingCount = (noSearch && STATE.taskFilter === 'pending') ? Math.max(rawPending, STATE.bookings.length) : rawPending;
+    const completedCount = (noSearch && STATE.taskFilter === 'completed') ? Math.max(rawCompleted, STATE.bookings.length) : rawCompleted;
+    const cancelledCount = (noSearch && STATE.taskFilter === 'cancelled') ? Math.max(rawCancelled, STATE.bookings.length) : rawCancelled;
 
     const filterTitles = {
       pending: 'Pending Tasks',
@@ -570,16 +582,20 @@
           </div>
 
           ${ns ? `
-            <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
-              <span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: ${esc(waMeta.label)}</span>
-              <span class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls}">Email: ${esc(emMeta.label)}</span>
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px]" onclick="event.stopPropagation()">
+              ${ns.whatsappStatus === 'pending_config'
+                ? `<button type="button" onclick="FixflyAdmin.switchOpsTab('settings')" class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls} hover:brightness-95 cursor-pointer">WA: Setup Auto-Send →</button>`
+                : `<span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: ${esc(waMeta.label)}</span>`}
+              ${ns.emailStatus === 'pending_config'
+                ? `<button type="button" onclick="FixflyAdmin.switchOpsTab('settings')" class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls} hover:brightness-95 cursor-pointer">Email: Setup Auto-Send →</button>`
+                : `<span class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls}">Email: ${esc(emMeta.label)}</span>`}
             </div>` : ''}
 
           <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100" onclick="event.stopPropagation()">
             <div class="flex items-center gap-1.5">
               ${waDigits ? `
                 <a href="tel:+${esc(waDigits)}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📞 Call</a>
-                <a href="https://wa.me/${esc(waDigits)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
+                <a href="${esc((ns && ns.whatsappFallbackUrl) ? ns.whatsappFallbackUrl : ('https://wa.me/' + waDigits))}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
               ` : ''}
             </div>
             <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer">
@@ -1283,25 +1299,102 @@
             </form>
           </div>
 
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
-            <h3 class="text-base font-extrabold text-brandNavy font-heading">Server Integration Status</h3>
-            ${Object.entries({
-              'Firebase Admin SDK': r.firebaseAdmin,
-              'Firebase Web Auth (Google)': r.firebaseWebAuth,
-              'Firebase Storage': r.firebaseStorage,
-              'Email Delivery': r.email,
-              'WhatsApp Cloud API': r.whatsapp,
-              'WhatsApp Webhook': r.whatsappWebhook,
-              'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
-              'Session Security': r.sessionSecurity
-            }).map(([label, obj]) => `
-              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                <span class="font-bold text-brandNavy">${label}</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
-              </div>`).join('')}
+          <div class="space-y-4">
+            <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
+              <div>
+                <h3 class="text-base font-extrabold text-brandNavy font-heading">Auto WhatsApp &amp; Email Setup</h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">Save your SMTP / Resend &amp; Meta WhatsApp Cloud API keys here to send direct View Task links automatically.</p>
+              </div>
+              <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-2.5">
+                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div class="font-extrabold text-brandNavy">Email Delivery (Resend or SMTP)</div>
+                  <input type="password" id="int-resend-key" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasResendApiKey) ? 'Resend API Key saved (enter to update)' : 'Resend API Key (re_...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <div class="grid grid-cols-3 gap-2">
+                    <input type="text" id="int-smtp-host" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpHost) || '')}" placeholder="SMTP Host (smtp.gmail.com)" class="col-span-2 bg-white border border-slate-300 rounded-xl px-3 py-2">
+                    <input type="number" id="int-smtp-port" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpPort) || 465)}" placeholder="465" class="bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  </div>
+                  <input type="email" id="int-smtp-user" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpUser) || '')}" placeholder="SMTP Email / Username" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="password" id="int-smtp-pass" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasSmtpPass) ? 'SMTP Password saved (enter to update)' : 'SMTP App Password'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="text" id="int-email-from" value="${esc((STATE.integrationConfig && STATE.integrationConfig.emailFrom) || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="From Email" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                </div>
+
+                <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-2">
+                  <div class="font-extrabold text-emerald-900">WhatsApp Cloud API (Meta)</div>
+                  <input type="text" id="int-wa-phone-id" value="${esc((STATE.integrationConfig && STATE.integrationConfig.whatsappPhoneNumberId) || '')}" placeholder="WhatsApp Phone Number ID" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="password" id="int-wa-token" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasWhatsappAccessToken) ? 'Access Token saved (enter to update)' : 'Permanent Access Token (EAAG...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="text" id="int-wa-admin" value="${esc((STATE.integrationConfig && STATE.integrationConfig.whatsappAdminRecipients) || '')}" placeholder="Admin Alert WhatsApp (e.g. +919931354354)" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                </div>
+
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow transition cursor-pointer">Save Auto-Notification Setup</button>
+              </form>
+
+              <div class="pt-2 border-t border-slate-100 space-y-2">
+                <div class="font-bold text-slate-700">Test Live Delivery</div>
+                <div class="flex gap-1.5">
+                  <input type="text" id="int-test-target" placeholder="Test Email or 10-digit WhatsApp" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('email')" class="px-2.5 py-2 rounded-xl bg-brandBlue text-white font-bold">Test Mail</button>
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('whatsapp')" class="px-2.5 py-2 rounded-xl bg-[#25D366] text-white font-bold">Test WA</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
+              <h3 class="text-base font-extrabold text-brandNavy font-heading">Server Integration Status</h3>
+              ${Object.entries({
+                'Firebase Firestore DB': r.firebaseAdmin,
+                'Email Auto-Send': r.email,
+                'WhatsApp Auto-Send': r.whatsapp,
+                'WhatsApp Webhook': r.whatsappWebhook,
+                'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
+                'Session Security': r.sessionSecurity
+              }).map(([label, obj]) => `
+                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <span class="font-bold text-brandNavy">${label}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
+                </div>`).join('')}
+            </div>
           </div>
         </div>
       </div>`;
+  }
+
+  async function saveIntegrations(event) {
+    event.preventDefault();
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_integrations',
+          integrations: {
+            resendApiKey: ((document.getElementById('int-resend-key') || {}).value || '').trim(),
+            smtpHost: ((document.getElementById('int-smtp-host') || {}).value || '').trim(),
+            smtpPort: ((document.getElementById('int-smtp-port') || {}).value || '').trim(),
+            smtpUser: ((document.getElementById('int-smtp-user') || {}).value || '').trim(),
+            smtpPass: ((document.getElementById('int-smtp-pass') || {}).value || '').trim(),
+            emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
+            whatsappPhoneNumberId: ((document.getElementById('int-wa-phone-id') || {}).value || '').trim(),
+            whatsappAccessToken: ((document.getElementById('int-wa-token') || {}).value || '').trim(),
+            whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim()
+          }
+        })
+      });
+      showToast('Integration config saved! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ', WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending'));
+      await switchOpsTab('settings');
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  async function sendTestNotif(channel) {
+    const to = ((document.getElementById('int-test-target') || {}).value || '').trim();
+    if (!to) return showToast('Enter a test email or WhatsApp number first.', true);
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'test_notification', channel, to })
+      });
+      const st = res.result && res.result.status;
+      if (st === 'sent') showToast('Test ' + channel + ' sent successfully!');
+      else showToast((res.result && res.result.error) || ('Status: ' + st), true);
+    } catch (e) { showToast(e.message, true); }
   }
 
   async function saveSettings(event) {
@@ -1962,6 +2055,8 @@
     applyReportFilters,
     retryNotification,
     saveSettings,
+    saveIntegrations,
+    sendTestNotif,
     toggleAlertsDropdown,
     markAllAlertsRead,
     openBookingFromAlert,

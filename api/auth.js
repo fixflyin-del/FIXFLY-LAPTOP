@@ -182,6 +182,65 @@ module.exports = async function handler(req, res) {
         }
       }
 
+      if (action === 'track_bookings') {
+        const phone = normalizePhone(body.phone);
+        const email = normalizeEmail(body.email);
+        const bookingCode = String(body.bookingCode || '').trim().toUpperCase();
+
+        if (!phone.e164 && !email) {
+          return sendError(res, 400, 'Please enter your WhatsApp number and email address to view your bookings.');
+        }
+
+        let matchedCustomer = null;
+        let matchedBookingId = null;
+
+        if (bookingCode) {
+          const matches = await db.listCollection('bookings', b => {
+            if (String(b.bookingCode || '').toUpperCase() !== bookingCode) return false;
+            if (phone.e164 && b.customerPhoneE164 === phone.e164) return true;
+            if (email && b.customerEmail && String(b.customerEmail).toLowerCase() === email) return true;
+            return false;
+          });
+          if (matches.length > 0) {
+            matchedBookingId = matches[0].id;
+            matchedCustomer = await db.getDoc('customers', matches[0].customerId);
+          }
+        } else if (phone.e164 && email) {
+          // Match customer by BOTH WhatsApp number + Email (or either when both exist on customer record)
+          const customers = await db.listCollection('customers', c => {
+            const phoneOk = c.phoneE164 === phone.e164;
+            const emailOk = c.email && String(c.email).toLowerCase() === email;
+            return phoneOk && emailOk;
+          });
+          if (customers.length > 0) matchedCustomer = customers[0];
+        } else {
+          // Single-factor phone OR email lookup if user provided one
+          const customers = await db.listCollection('customers', c => {
+            if (phone.e164 && c.phoneE164 === phone.e164) return true;
+            if (email && c.email && String(c.email).toLowerCase() === email) return true;
+            return false;
+          });
+          if (customers.length > 0) matchedCustomer = customers[0];
+        }
+
+        if (!matchedCustomer) {
+          return sendJson(res, 200, { ok: true, found: false, customer: null, bookings: [] });
+        }
+
+        const token = auth.signSessionToken({
+          scope: 'customer',
+          customerId: matchedCustomer.id
+        });
+        auth.setSessionCookie(res, auth.CUSTOMER_COOKIE_NAME, token, req);
+        return sendJson(res, 200, {
+          ok: true,
+          found: true,
+          customer: matchedCustomer,
+          bookingId: matchedBookingId,
+          token
+        });
+      }
+
       if (action === 'firebase_login') {
         try {
           const decoded = await auth.verifyFirebaseIdToken(body.idToken);

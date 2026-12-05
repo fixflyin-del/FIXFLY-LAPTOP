@@ -2210,9 +2210,6 @@
         <p class="text-[11px] text-slate-500 mt-0.5">Quick 30-sec booking • Unique Booking ID generated instantly</p>
       </div>
 
-      <!-- Step 1: 1-Click Firebase Google Login Banner (if not signed in) / Verified Chip (if signed in) -->
-      <div id="modal-google-auth-bar" class="mb-4"></div>
-
       <div id="modal-booking-error" class="hidden mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
       <div id="modal-booking-result" class="hidden"></div>
 
@@ -2278,15 +2275,15 @@
           </div>
         </div>
 
-        <!-- Minimal Contact Details (Name/Email auto-filled from Google Login) -->
+        <!-- Contact Details (Name Optional; Email, WhatsApp Number & Address Mandatory — No Login/Signup) -->
         <div class="space-y-2.5 pt-1 border-t border-slate-100">
           <div id="modal-identity-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="text" id="modal-cust-name" placeholder="Your Full Name *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
-            <input type="email" id="modal-cust-email" placeholder="Email (optional, for PDF invoice)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            <input type="text" id="modal-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            <input type="email" id="modal-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="tel" id="modal-cust-phone" placeholder="10-Digit Mobile / WhatsApp *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
-            <input type="text" id="modal-cust-area" placeholder="Doorstep Address / Area &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+            <input type="tel" id="modal-cust-phone" placeholder="10-Digit WhatsApp Number *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+            <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
           </div>
         </div>
 

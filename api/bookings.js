@@ -234,7 +234,15 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, { ok: true, booking: hydrated });
       }
 
-      let rows = await db.listCollection('bookings');
+      const allRows = await db.listCollection('bookings');
+      const counts = {
+        pending: allRows.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
+        completed: allRows.filter(b => b.status === 'Completed').length,
+        cancelled: allRows.filter(b => b.status === 'Cancelled').length,
+        total: allRows.length
+      };
+
+      let rows = allRows;
       const statusFilter = String(q.status || '').trim().toLowerCase();
       if (statusFilter === 'pending') {
         rows = rows.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status));
@@ -260,7 +268,7 @@ module.exports = async function handler(req, res) {
 
       rows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       const hydrated = await Promise.all(rows.map(b => hydrateBooking(b, { includePrivateAdmin: true })));
-      return sendJson(res, 200, { ok: true, bookings: hydrated });
+      return sendJson(res, 200, { ok: true, bookings: hydrated, counts });
     }
 
     // ==================== POST BOOKINGS (CREATE / PREVIEW / COMPLETE) ====================
@@ -284,10 +292,11 @@ module.exports = async function handler(req, res) {
 
         const isAdminManual = source === 'admin_manual';
         const rawCustomerName = String(body.customerName || '').trim();
-        const customerName = rawCustomerName || (isAdminManual ? 'Walk-in Customer' : '');
         const rawPhoneStr = String(body.customerPhone || '').trim();
         const phone = rawPhoneStr ? normalizePhone(rawPhoneStr) : { e164: '', display: '', digits10: '' };
         const email = normalizeEmail(body.customerEmail);
+        const derivedNameFromEmail = email ? email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase()) : '';
+        const customerName = rawCustomerName || (isAdminManual ? 'Walk-in Customer' : (derivedNameFromEmail || 'Fixfly Customer'));
         const rawDevice = String(body.deviceCategory || '').trim();
         const deviceModel = String(body.deviceModel || '').trim();
         const deviceCategoryMap = {
@@ -312,10 +321,10 @@ module.exports = async function handler(req, res) {
         const preferredTime = String(body.preferredTime || (preferredDate ? '12:00 PM - 3:00 PM' : '')).trim();
 
         if (!isAdminManual) {
-          if (!customerName) return sendError(res, 400, 'Customer name is required.');
-          if (!phone.e164) return sendError(res, 400, 'Please enter a valid 10-digit mobile/WhatsApp number.');
+          if (!phone.e164) return sendError(res, 400, 'Please enter a valid 10-digit WhatsApp number.');
+          if (!email) return sendError(res, 400, 'Please enter a valid email address.');
           if (!issueSummary) return sendError(res, 400, 'Please select or describe the device issue.');
-          if (!serviceAddress) return sendError(res, 400, 'Full service address is required.');
+          if (!serviceAddress) return sendError(res, 400, 'Full doorstep service address is required.');
         } else if (rawPhoneStr && !phone.e164) {
           return sendError(res, 400, 'WhatsApp number format looks invalid. Enter a valid 10-digit mobile number or leave it blank.');
         }
@@ -427,7 +436,7 @@ module.exports = async function handler(req, res) {
           });
         }
 
-        const accessLink = await auth.createCustomerAccessLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
         const notifications = await notifyBookingEvent('booking_confirmed', {
           booking,
           customer,
@@ -683,7 +692,7 @@ module.exports = async function handler(req, res) {
           phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
         };
-        const accessLink = await auth.createCustomerAccessLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
         const notifications = await notifyBookingEvent('booking_completed', {
           booking: updatedBooking,
           customer,
@@ -788,7 +797,7 @@ module.exports = async function handler(req, res) {
           phoneE164: booking.customerPhoneE164,
           email: booking.customerEmail
         };
-        const accessLink = await auth.createCustomerAccessLink(customer, booking.id, req);
+        const accessLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
         const notifications = await notifyBookingEvent('booking_rescheduled', {
           booking: updated,
           customer,
@@ -838,9 +847,11 @@ module.exports = async function handler(req, res) {
           phoneE164: booking.customerPhoneE164,
           email: booking.customerEmail
         };
+        const cancelTrackLink = auth.createDirectBookingTrackLink(customer, booking.id, req);
         const notifications = await notifyBookingEvent('booking_cancelled', {
           booking: updated,
           customer,
+          accessUrl: cancelTrackLink.url,
           extraNote: cancellationReason
         });
 

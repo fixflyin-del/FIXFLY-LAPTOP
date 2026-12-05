@@ -1,5 +1,7 @@
 {
   "project": "Fixfly Innovations Pvt. Ltd.",
+  "firebaseProjectId": "gen-lang-client-0443819490",
+  "firestoreDatabaseId": "ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21",
   "billingMode": "STANDARD_NON_GST_SERVICE_INVOICE",
   "timezone": "Asia/Kolkata",
   "currency": "INR",
@@ -16,10 +18,18 @@
     "services",
     "amcEnquiries",
     "notificationLogs",
+    "adminNotifications",
+    "whatsappMessages",
     "businessSettings",
+    "adminSecrets",
     "adminUsers",
+    "cmsBlogs",
+    "cmsDeletedBlogs",
     "accessTokens",
     "idempotencyKeys",
-    "privateFiles"
+    "counters",
+    "privateFiles",
+    "users",
+    "users/{userId}/bookings"
   ]
 }

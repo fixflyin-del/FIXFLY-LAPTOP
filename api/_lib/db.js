@@ -63,7 +63,17 @@ function initFirebaseAdmin() {
       if (process.env.FIREBASE_STORAGE_BUCKET) opts.storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
       adminSdk.initializeApp(opts);
     }
-    firestoreInstance = adminSdk.firestore();
+    const namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim();
+    if (namedDbId && namedDbId !== '(default)') {
+      try {
+        const { getFirestore } = require('firebase-admin/firestore');
+        firestoreInstance = getFirestore(adminSdk.app(), namedDbId);
+      } catch (e) {
+        firestoreInstance = adminSdk.firestore();
+      }
+    } else {
+      firestoreInstance = adminSdk.firestore();
+    }
     try {
       firestoreInstance.settings({ ignoreUndefinedProperties: true });
     } catch (e) {}
@@ -292,6 +302,23 @@ async function saveIdempotencyRecord(key, payload) {
   });
 }
 
+async function getIntegrationSecrets() {
+  try {
+    const doc = await getDoc('adminSecrets', 'integrations');
+    return doc && typeof doc === 'object' ? doc : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function saveIntegrationSecrets(patch) {
+  const existing = await getIntegrationSecrets();
+  const merged = Object.assign({}, existing, patch || {}, {
+    updatedAt: new Date().toISOString()
+  });
+  return setDoc('adminSecrets', 'integrations', merged, true);
+}
+
 module.exports = {
   isFirestoreActive,
   getStorageBucket,
@@ -305,6 +332,8 @@ module.exports = {
   listSubCollection,
   nextCounter,
   getPublicSettings,
+  getIntegrationSecrets,
+  saveIntegrationSecrets,
   ensureSeedServices,
   getIdempotencyRecord,
   saveIdempotencyRecord,

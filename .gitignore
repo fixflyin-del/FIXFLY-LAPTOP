@@ -21,3 +21,5 @@ debug.keystore
 key.properties
 *.pem
 *.p12
+*-debug.log
+

@@ -852,9 +852,18 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
     assert.ok(modalHtml.includes(dLabel), `Book Now popup must contain "${dLabel}"`);
   }
 
-  // Verify My Booking animated empty state text and Google Auth integration
+  // Verify My Booking animated empty state text, NO login/signup wall, and Book Now field rules (Name optional; Email, WhatsApp & Address mandatory)
   assert.ok(appJs.includes('Not booked any service yet..'), 'fixfly-app.js must show animated "Not booked any service yet.." empty state');
-  assert.ok(appJs.includes('signInWithGoogle') && appJs.includes('GoogleAuthProvider'), 'fixfly-app.js must integrate Firebase Google Auth');
+  assert.equal(indexHtml.includes('id="modal-google-auth-bar"'), false, 'Customer Book Now modal must NOT contain Google login/signup bar');
+  assert.equal(appJs.includes('Sign in with Google'), false, 'Customer website must NOT require login/signup');
+  const nameInputTag = (modalHtml.match(/<input[^>]*id="modal-cust-name"[^>]*>/i) || [''])[0];
+  const emailInputTag = (modalHtml.match(/<input[^>]*id="modal-cust-email"[^>]*>/i) || [''])[0];
+  const phoneInputTag = (modalHtml.match(/<input[^>]*id="modal-cust-phone"[^>]*>/i) || [''])[0];
+  const addrInputTag = (modalHtml.match(/<input[^>]*id="modal-cust-area"[^>]*>/i) || [''])[0];
+  assert.ok(nameInputTag && !/\brequired\b/i.test(nameInputTag), 'Customer Name field must be optional');
+  assert.ok(emailInputTag && /\brequired\b/i.test(emailInputTag), 'Customer Email field must be mandatory');
+  assert.ok(phoneInputTag && /\brequired\b/i.test(phoneInputTag), 'Customer WhatsApp field must be mandatory');
+  assert.ok(addrInputTag && /\brequired\b/i.test(addrInputTag), 'Customer Address field must be mandatory');
 
   // Verify Admin Console live notification bell & Android WebView OAuth user-agent fix
   assert.ok(adminHtml.includes('id="admin-alerts-btn"') && adminHtml.includes('id="admin-alerts-badge"'), 'admin.html must have live booking notification bell');
@@ -896,14 +905,15 @@ test('16. Optional booking date, device alias normalization, unique Booking ID, 
   assert.equal(optRes.data.booking.preferredDate, '');
   assert.equal(optRes.data.booking.preferredDateLabel, 'Flexible / Earliest Available');
 
-  // Booking with "All-in-One" device alias
+  // Booking with "All-in-One" device alias & OPTIONAL (blank) customerName must succeed
   const aioRes = await reqJson('/api/bookings', {
     method: 'POST',
     body: {
       action: 'create',
       source: 'customer_web',
-      customerName: 'Meera Iyer',
+      customerName: '',
       customerPhone: '9819003344',
+      customerEmail: 'meera@example.com',
       deviceCategory: 'All-in-One',
       issueSummary: 'Slow / Overheating',
       serviceAddress: 'Vashi, Navi Mumbai',
@@ -912,6 +922,21 @@ test('16. Optional booking date, device alias normalization, unique Booking ID, 
   });
   assert.equal(aioRes.status, 201);
   assert.equal(aioRes.data.booking.deviceCategory, 'All-in-One PC');
+
+  // Missing mandatory email on customer_web booking must fail with 400
+  const missingEmailRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'No Email User',
+      customerPhone: '9819005566',
+      deviceCategory: 'Laptop',
+      issueSummary: 'Keyboard not working',
+      serviceAddress: 'Andheri West, Mumbai'
+    }
+  });
+  assert.equal(missingEmailRes.status, 400);
 
   // Unauthenticated access to admin alerts must be rejected (401)
   const unauthAlerts = await reqJson('/api/admin?view=alerts');
@@ -1143,6 +1168,86 @@ test('20. Passwordless Admin Panel (no ID/password gate), Vercel Node 22.x fix, 
   // 4) Android Live Preview serves bundled local assets immediately
   assert.ok(mainAct.includes('shouldInterceptRequest') && mainAct.includes('interceptFixflyLocalAsset'), 'MainActivity.kt must intercept local assets for instant Live Preview');
 });
+
+test('21. Pending counts consistency, multi-use direct View Task links, no-login booking lookup & private Admin integration setup', async () => {
+  // 1) GET /api/bookings?status=pending returns real counts matching returned tasks (never 0 when tasks exist)
+  const pendingRes = await reqJson('/api/bookings?status=pending', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(pendingRes.status, 200);
+  assert.ok(pendingRes.data.counts && typeof pendingRes.data.counts.pending === 'number', 'GET /api/bookings must return counts object');
+  assert.equal(pendingRes.data.counts.pending, pendingRes.data.bookings.length, 'counts.pending must match actual pending tasks list');
+  assert.ok(pendingRes.data.counts.pending >= 1);
+
+  // 2) Direct View Task tracking link (trk.*) can be clicked multiple times from WhatsApp/Email and returns exact bookingId
+  const created = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Direct Link Tester',
+      customerPhone: '9820445566',
+      customerEmail: 'direct@example.com',
+      deviceModel: 'HP Envy 15',
+      issueSummary: 'Display hinge repair'
+    }
+  });
+  assert.equal(created.status, 201);
+  const trackUrl = new URL(created.data.trackingUrl);
+  const trkToken = trackUrl.searchParams.get('booking_token');
+  assert.ok(trkToken && trkToken.startsWith('trk.'), 'Auto notification tracking URL must use multi-use trk. token');
+
+  const click1 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: trkToken } });
+  assert.equal(click1.status, 200);
+  assert.equal(click1.data.bookingId, created.data.booking.id);
+
+  // Second click (e.g. after WhatsApp preview prefetch or reopening email) MUST still succeed
+  const click2 = await reqJson('/api/auth', { method: 'POST', body: { action: 'redeem_link', token: trkToken } });
+  assert.equal(click2.status, 200);
+  assert.equal(click2.data.bookingId, created.data.booking.id);
+
+  // 3) No-login customer lookup (track_bookings) works by WhatsApp + Email
+  const lookup = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'track_bookings', phone: '9820445566', email: 'direct@example.com' }
+  });
+  assert.equal(lookup.status, 200);
+  assert.ok(lookup.data.token);
+
+  // 4) Admin Settings Auto WhatsApp & Email Setup saves privately in adminSecrets, updates readiness, and NEVER leaks in /api/public
+  const saveInt = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'save_integrations',
+      integrations: {
+        resendApiKey: 're_test_private_secret_98765',
+        emailFrom: 'Fixfly <info@fixfly.in>',
+        whatsappPhoneNumberId: '123456789012345',
+        whatsappAccessToken: 'EAAG_test_private_wa_token_54321'
+      }
+    }
+  });
+  assert.equal(saveInt.status, 200);
+  assert.equal(saveInt.data.emailConfigured, true);
+  assert.equal(saveInt.data.whatsappConfigured, true);
+  assert.ok(!JSON.stringify(saveInt.data).includes('re_test_private_secret_98765'), 'Raw Resend key must never be echoed back');
+  assert.ok(!JSON.stringify(saveInt.data).includes('EAAG_test_private_wa_token_54321'), 'Raw WA token must never be echoed back');
+
+  const settingsRes = await reqJson('/api/admin?view=settings', { headers: { 'X-Fixfly-Admin': '1' } });
+  assert.equal(settingsRes.status, 200);
+  assert.equal(settingsRes.data.readiness.email.status, 'configured');
+  assert.equal(settingsRes.data.readiness.whatsapp.status, 'configured');
+  assert.equal(settingsRes.data.integrationConfig.hasResendApiKey, true);
+  assert.equal(settingsRes.data.integrationConfig.hasWhatsappAccessToken, true);
+  assert.ok(!JSON.stringify(settingsRes.data).includes('re_test_private_secret_98765'), 'Settings view must never leak raw Resend key');
+  assert.ok(!JSON.stringify(settingsRes.data).includes('EAAG_test_private_wa_token_54321'), 'Settings view must never leak raw WA token');
+
+  const pubCheck = await reqJson('/api/public');
+  assert.equal(pubCheck.status, 200);
+  assert.ok(!JSON.stringify(pubCheck.data).includes('re_test_private_secret_98765'), 'Public API must never expose adminSecrets');
+  assert.ok(!JSON.stringify(pubCheck.data).includes('EAAG_test_private_wa_token_54321'), 'Public API must never expose adminSecrets');
+});
+
 
 
 

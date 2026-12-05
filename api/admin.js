@@ -2,7 +2,7 @@
 
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
-const { retryNotificationLog } = require('./_lib/notifications');
+const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification } = require('./_lib/notifications');
 const {
   OPEN_STATUSES,
   AMC_STATUSES,
@@ -251,11 +251,42 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'settings') {
-        const settings = await db.getPublicSettings();
+        const [settings, cfg] = await Promise.all([
+          db.getPublicSettings(),
+          getResolvedNotificationConfig()
+        ]);
+        const readiness = getIntegrationReadiness();
+        if (cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)) {
+          readiness.email = {
+            status: 'configured',
+            provider: cfg.resendApiKey ? 'resend' : 'smtp',
+            from: cfg.emailFrom
+          };
+        }
+        if (cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken) {
+          readiness.whatsapp = { status: 'configured', apiVersion: cfg.whatsappApiVersion };
+          if (cfg.whatsappAdminRecipients) {
+            readiness.whatsappAdminAlerts = { status: 'configured' };
+          }
+        }
         return sendJson(res, 200, {
           ok: true,
           settings,
-          readiness: getIntegrationReadiness()
+          readiness,
+          integrationConfig: {
+            emailProvider: cfg.resendApiKey ? 'resend' : (cfg.smtpHost ? 'smtp' : ''),
+            hasResendApiKey: Boolean(cfg.resendApiKey),
+            smtpHost: cfg.smtpHost,
+            smtpPort: cfg.smtpPort,
+            smtpUser: cfg.smtpUser,
+            hasSmtpPass: Boolean(cfg.smtpPass),
+            emailFrom: cfg.emailFrom,
+            emailReplyTo: cfg.emailReplyTo,
+            whatsappPhoneNumberId: cfg.whatsappPhoneNumberId,
+            hasWhatsappAccessToken: Boolean(cfg.whatsappAccessToken),
+            whatsappAdminRecipients: cfg.whatsappAdminRecipients,
+            adminAlertEmails: cfg.adminAlertEmails
+          }
         });
       }
 
@@ -381,6 +412,56 @@ module.exports = async function handler(req, res) {
           return sendJson(res, 200, { ok: true, log });
         } catch (err) {
           return sendError(res, 400, err.message);
+        }
+      }
+
+      if (action === 'save_integrations') {
+        const incoming = body.integrations && typeof body.integrations === 'object' ? body.integrations : body;
+        const patch = {};
+        const setStr = (key) => {
+          if (incoming[key] !== undefined && incoming[key] !== null) {
+            const val = String(incoming[key]).trim();
+            patch[key] = val;
+          }
+        };
+        const setSecret = (key) => {
+          if (incoming[key] !== undefined && incoming[key] !== null) {
+            const val = String(incoming[key]).trim();
+            if (val) patch[key] = val;
+          }
+        };
+        setSecret('resendApiKey');
+        setStr('smtpHost');
+        if (incoming.smtpPort !== undefined && String(incoming.smtpPort).trim()) {
+          patch.smtpPort = Number(incoming.smtpPort) || 465;
+        }
+        setStr('smtpUser');
+        setSecret('smtpPass');
+        setStr('emailFrom');
+        setStr('emailReplyTo');
+        setStr('whatsappPhoneNumberId');
+        setSecret('whatsappAccessToken');
+        setStr('whatsappAdminRecipients');
+        setStr('adminAlertEmails');
+
+        await db.saveIntegrationSecrets(patch);
+        const cfg = await getResolvedNotificationConfig();
+        return sendJson(res, 200, {
+          ok: true,
+          emailConfigured: Boolean(cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)),
+          whatsappConfigured: Boolean(cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken)
+        });
+      }
+
+      if (action === 'test_notification') {
+        const channel = String(body.channel || '').trim().toLowerCase();
+        const to = String(body.to || '').trim();
+        if (!to) return sendError(res, 400, 'Recipient email or WhatsApp number is required.');
+        try {
+          const result = await sendTestNotification({ channel, to });
+          return sendJson(res, 200, { ok: true, result });
+        } catch (err) {
+          return sendError(res, 400, err.message || 'Test notification failed.');
         }
       }
 

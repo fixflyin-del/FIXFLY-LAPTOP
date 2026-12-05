@@ -3,21 +3,17 @@
   'use strict';
 
   const CUSTOMER_TOKEN_KEY = 'fixfly_customer_token';
-  const FIREBASE_SDK_VERSION = '10.14.1';
   const STATE = {
     customer: null,
     bookings: [],
+    focusedBookingId: null,
     activeTab: 'all',
     loading: false,
-    authBusy: false,
-    authError: '',
+    lookupError: '',
     tokenError: '',
     claimModalBooking: null,
     claimPhotos: [],
     publicSettings: null,
-    firebaseWebConfig: null,
-    firebaseReady: false,
-    firebaseLoadPromise: null,
     selectedDevice: 'Laptop',
     selectedIssues: [],
     dateMode: '',
@@ -89,12 +85,33 @@
     return getIstYmd(1);
   }
 
+  function saveCustomerToken(tok) {
+    if (!tok) return;
+    try { localStorage.setItem(CUSTOMER_TOKEN_KEY, tok); } catch (e) {}
+    try { sessionStorage.setItem(CUSTOMER_TOKEN_KEY, tok); } catch (e) {}
+  }
+
+  function readCustomerToken() {
+    try {
+      const s = sessionStorage.getItem(CUSTOMER_TOKEN_KEY);
+      if (s) return s;
+    } catch (e) {}
+    try {
+      const l = localStorage.getItem(CUSTOMER_TOKEN_KEY);
+      if (l) return l;
+    } catch (e) {}
+    return '';
+  }
+
+  function clearCustomerToken() {
+    try { localStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch (e) {}
+    try { sessionStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch (e) {}
+  }
+
   function getAuthHeaders(extra) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
-    try {
-      const tok = sessionStorage.getItem(CUSTOMER_TOKEN_KEY);
-      if (tok) headers['Authorization'] = 'Bearer ' + tok;
-    } catch (e) {}
+    const tok = readCustomerToken();
+    if (tok) headers['Authorization'] = 'Bearer ' + tok;
     return headers;
   }
 
@@ -168,189 +185,16 @@
     dot.classList.toggle('hidden', !hasOpen);
   }
 
-  // ==================== FIREBASE GOOGLE AUTHENTICATION ====================
-  function loadExternalScript(src) {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector('script[src="' + src + '"]')) return resolve();
-      const s = document.createElement('script');
-      s.src = src;
-      s.async = true;
-      s.onload = resolve;
-      s.onerror = () => reject(new Error('Failed to load Firebase Authentication SDK.'));
-      document.head.appendChild(s);
-    });
-  }
-
-  async function ensureFirebaseAuth() {
-    if (!STATE.firebaseWebConfig) {
-      await hydratePublicSettings();
-    }
-    const cfg = STATE.firebaseWebConfig;
-    if (!cfg || !cfg.apiKey || !cfg.projectId) {
-      return null;
-    }
-    if (STATE.firebaseReady && window.firebase && typeof window.firebase.auth === 'function') {
-      return window.firebase.auth();
-    }
-    if (!STATE.firebaseLoadPromise) {
-      STATE.firebaseLoadPromise = (async () => {
-        const base = 'https://www.gstatic.com/firebasejs/' + FIREBASE_SDK_VERSION;
-        await loadExternalScript(base + '/firebase-app-compat.js');
-        await loadExternalScript(base + '/firebase-auth-compat.js');
-        if (!window.firebase.apps || window.firebase.apps.length === 0) {
-          window.firebase.initializeApp(cfg);
-        }
-        STATE.firebaseReady = true;
-        return window.firebase.auth();
-      })();
-    }
-    try {
-      return await STATE.firebaseLoadPromise;
-    } catch (err) {
-      STATE.firebaseLoadPromise = null;
-      throw err;
-    }
-  }
-
-  async function exchangeFirebaseUserForSession(fbUser) {
-    const idToken = await fbUser.getIdToken(true);
-    const data = await apiFetch('/api/auth', {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'firebase_login',
-        idToken
-      })
-    });
-    if (data.token) {
-      try { sessionStorage.setItem(CUSTOMER_TOKEN_KEY, data.token); } catch (e) {}
-    }
-    STATE.customer = data.customer || null;
-    STATE.authError = '';
-    prefillBookingFormFromCustomer();
-    renderModalGoogleAuthBar();
-    await loadMyBookingsData();
-    return STATE.customer;
-  }
-
-  async function checkFirebaseRedirectResult() {
-    try {
-      const auth = await ensureFirebaseAuth();
-      if (!auth) return false;
-      const result = await auth.getRedirectResult();
-      if (result && result.user) {
-        await exchangeFirebaseUserForSession(result.user);
-        return true;
-      }
-    } catch (err) {
-      STATE.authError = err.message || 'Google sign-in could not be completed.';
-    }
-    return false;
-  }
-
-  async function signInWithGoogle(context) {
-    if (STATE.authBusy) return;
-    STATE.authError = '';
-    STATE.authBusy = true;
-    renderModalGoogleAuthBar();
-    renderMyBookings();
-
-    try {
-      const auth = await ensureFirebaseAuth();
-      if (!auth) {
-        throw new Error('Google Sign-In is waiting for Firebase Web App configuration (FIREBASE_WEB_API_KEY) on the server.');
-      }
-
-      const provider = new window.firebase.auth.GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-
-      let fbUser = null;
-      const isAndroidWebView = /Android/i.test(navigator.userAgent || '') && (window.location.protocol === 'file:' || typeof window.FixflyAndroid !== 'undefined');
-
-      if (isAndroidWebView) {
-        await auth.signInWithRedirect(provider);
-        return;
-      }
-
-      try {
-        const result = await auth.signInWithPopup(provider);
-        fbUser = result && result.user;
-      } catch (popupErr) {
-        const code = popupErr && popupErr.code ? String(popupErr.code) : '';
-        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-          await auth.signInWithRedirect(provider);
-          return;
-        }
-        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          STATE.authError = '';
-          return;
-        }
-        throw popupErr;
-      }
-
-      if (fbUser) {
-        await exchangeFirebaseUserForSession(fbUser);
-      }
-    } catch (err) {
-      STATE.authError = err.message || 'Could not complete Google Sign-In. Please try again.';
-    } finally {
-      STATE.authBusy = false;
-      renderModalGoogleAuthBar();
-      if (context !== 'modal') {
-        renderMyBookings();
-      } else {
-        renderMyBookings();
-      }
-    }
-  }
-
   function prefillBookingFormFromCustomer() {
     if (!STATE.customer) return;
     const cn = document.getElementById('modal-cust-name');
     const cp = document.getElementById('modal-cust-phone');
     const ce = document.getElementById('modal-cust-email');
     const ca = document.getElementById('modal-cust-area');
-    if (cn && !cn.value && STATE.customer.name) cn.value = STATE.customer.name;
+    if (cn && !cn.value && STATE.customer.name && STATE.customer.name !== 'Fixfly Customer') cn.value = STATE.customer.name;
     if (cp && !cp.value && STATE.customer.phoneDisplay) cp.value = String(STATE.customer.phoneDisplay).replace(/^\+91\s*/, '');
     if (ce && !ce.value && STATE.customer.email) ce.value = STATE.customer.email;
     if (ca && !ca.value && STATE.customer.address) ca.value = STATE.customer.address;
-  }
-
-  function renderModalGoogleAuthBar() {
-    const bar = document.getElementById('modal-google-auth-bar');
-    if (!bar) return;
-
-    if (STATE.customer) {
-      const avatar = STATE.customer.photoUrl
-        ? '<img src="' + esc(STATE.customer.photoUrl) + '" alt="" class="w-8 h-8 rounded-full object-cover border border-emerald-200 flex-shrink-0">'
-        : '<div class="w-8 h-8 rounded-full bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0">' + esc((STATE.customer.name || 'F').charAt(0).toUpperCase()) + '</div>';
-      bar.innerHTML =
-        '<div class="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-emerald-50/80 border border-emerald-200">' +
-          '<div class="flex items-center gap-2.5 min-w-0">' +
-            avatar +
-            '<div class="min-w-0">' +
-              '<div class="text-xs font-extrabold text-emerald-950 truncate">Signed in as ' + esc(STATE.customer.name || 'Customer') + '</div>' +
-              '<div class="text-[11px] text-emerald-700 truncate">' + esc(STATE.customer.email || STATE.customer.phoneDisplay || 'Verified Google Account') + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<span class="text-[10px] font-extrabold text-emerald-700 bg-white px-2 py-1 rounded-full border border-emerald-200 flex-shrink-0">✓ Linked</span>' +
-        '</div>';
-      return;
-    }
-
-    const isConfigured = Boolean(STATE.firebaseWebConfig && STATE.firebaseWebConfig.apiKey);
-    bar.innerHTML =
-      '<div class="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2">' +
-        '<div class="flex items-center justify-between gap-2">' +
-          '<span class="text-[11px] font-bold text-slate-600">Instant Auto-Fill &amp; My Booking Sync</span>' +
-          '<span class="text-[10px] font-bold text-brandBlue bg-blue-50 px-2 py-0.5 rounded-full">1-Click</span>' +
-        '</div>' +
-        '<button type="button" id="modal-google-login-btn" onclick="FixflyPlatform.signInWithGoogle(\'modal\')" ' + (STATE.authBusy ? 'disabled' : '') + ' class="w-full flex items-center justify-center gap-2.5 bg-white hover:bg-slate-50 border border-slate-300 hover:border-slate-400 text-brandNavy font-bold text-xs py-2.5 px-4 rounded-xl shadow-2xs active:scale-[0.99] transition cursor-pointer">' +
-          googleIconSvg('w-4 h-4') +
-          '<span>' + (STATE.authBusy ? 'Connecting Google Account...' : 'Continue with Google') + '</span>' +
-        '</button>' +
-        (!isConfigured ? '<div class="text-[10px] text-amber-700 font-medium">Note: Google Sign-In activates once Firebase Web config env vars are set in Vercel. You can still confirm your booking below.</div>' : '') +
-        (STATE.authError ? '<div class="text-[11px] text-rose-700 font-semibold">' + esc(STATE.authError) + '</div>' : '') +
-      '</div>';
   }
 
   // ==================== BOOK NOW POPUP (ZERO DROPDOWNS) ====================
@@ -484,7 +328,6 @@
     selectBookingDateMode('');
 
     prefillBookingFormFromCustomer();
-    renderModalGoogleAuthBar();
 
     modal.classList.remove('hidden');
   }
@@ -551,9 +394,10 @@
       });
 
       if (data.customerToken) {
-        try { sessionStorage.setItem(CUSTOMER_TOKEN_KEY, data.customerToken); } catch (e) {}
+        saveCustomerToken(data.customerToken);
       }
       if (data.customer) STATE.customer = data.customer;
+      if (data.booking && data.booking.id) STATE.focusedBookingId = data.booking.id;
 
       if (typeof window.fixflyTrackConversionEvent === 'function') {
         window.fixflyTrackConversionEvent('booking_form_submit', {
@@ -620,11 +464,11 @@
     }
   }
 
-  // ==================== MY BOOKING (FIREBASE GOOGLE AUTH + CLEAN CARDS) ====================
+  // ==================== MY BOOKING (NO LOGIN/SIGNUP — DIRECT VIEW TASK & INSTANT TRACK) ====================
   async function redeemUrlTokenIfPresent() {
     try {
       const params = new URLSearchParams(window.location.search);
-      const token = params.get('booking_token');
+      const token = params.get('booking_token') || params.get('track');
       if (!token) return false;
 
       const data = await apiFetch('/api/auth', {
@@ -632,15 +476,17 @@
         body: JSON.stringify({ action: 'redeem_link', token })
       });
       if (data.token) {
-        try { sessionStorage.setItem(CUSTOMER_TOKEN_KEY, data.token); } catch (e) {}
+        saveCustomerToken(data.token);
       }
       STATE.customer = data.customer || null;
+      STATE.focusedBookingId = data.bookingId || null;
+      STATE.tokenError = '';
 
       const cleanUrl = window.location.pathname;
       window.history.replaceState({}, '', cleanUrl);
       return true;
     } catch (err) {
-      STATE.tokenError = err.message || 'Verification link is invalid or expired.';
+      STATE.tokenError = err.message || 'Tracking link is invalid or expired.';
       return false;
     }
   }
@@ -656,7 +502,12 @@
       } else {
         STATE.customer = sessionRes.customer;
         const bRes = await apiFetch('/api/bookings?scope=customer');
-        STATE.bookings = Array.isArray(bRes.bookings) ? bRes.bookings : [];
+        const list = Array.isArray(bRes.bookings) ? bRes.bookings : [];
+        // If opened via WhatsApp/Email View Task link, bring that exact booking to the top
+        if (STATE.focusedBookingId) {
+          list.sort((a, b) => (a.id === STATE.focusedBookingId ? -1 : (b.id === STATE.focusedBookingId ? 1 : 0)));
+        }
+        STATE.bookings = list;
       }
     } catch (err) {
       STATE.customer = null;
@@ -664,66 +515,65 @@
     } finally {
       STATE.loading = false;
       updateBottomNavBookingDot();
-      renderModalGoogleAuthBar();
       renderMyBookings();
     }
   }
 
-  async function requestVerificationLink(event) {
+  async function trackBookingsDirect(event) {
     event.preventDefault();
-    const phoneIn = document.getElementById('mb-verify-phone');
-    const emailIn = document.getElementById('mb-verify-email');
-    const msgEl = document.getElementById('mb-verify-msg');
-    const btn = document.getElementById('mb-verify-btn');
+    const phoneIn = document.getElementById('mb-track-phone');
+    const emailIn = document.getElementById('mb-track-email');
+    const msgEl = document.getElementById('mb-track-msg');
+    const btn = document.getElementById('mb-track-btn');
     if (msgEl) { msgEl.classList.add('hidden'); msgEl.textContent = ''; }
 
     const phone = phoneIn ? phoneIn.value.trim() : '';
     const email = emailIn ? emailIn.value.trim() : '';
     if (!phone && !email) {
       if (msgEl) {
-        msgEl.className = 'p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold';
-        msgEl.textContent = 'Enter your registered WhatsApp/mobile number or email address.';
+        msgEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold';
+        msgEl.textContent = 'Enter your WhatsApp number or email address used while booking.';
       }
       return;
     }
 
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending Secure Link...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Finding Bookings...'; }
     try {
       const res = await apiFetch('/api/auth', {
         method: 'POST',
-        body: JSON.stringify({ action: 'request_link', phone, email })
+        body: JSON.stringify({ action: 'track_bookings', phone, email })
       });
-      if (msgEl) {
-        msgEl.className = 'p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-brandNavy font-medium leading-relaxed';
-        msgEl.textContent = res.message || 'If a matching booking exists, a single-use 15-minute access link has been dispatched.';
+      if (res.found && res.token) {
+        saveCustomerToken(res.token);
+        STATE.customer = res.customer || null;
+        if (res.bookingId) STATE.focusedBookingId = res.bookingId;
+        await loadMyBookingsData();
+      } else if (msgEl) {
+        msgEl.className = 'p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold';
+        msgEl.textContent = 'No bookings found for these details yet. Tap Book Now below to book a doorstep repair!';
       }
     } catch (err) {
       if (msgEl) {
-        msgEl.className = 'p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold';
-        msgEl.textContent = err.message || 'Unable to send verification link.';
+        msgEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold';
+        msgEl.textContent = err.message || 'Unable to find bookings.';
       }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Send Verification Link'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'View My Bookings'; }
     }
   }
 
-  async function logoutCustomer() {
+  async function switchBookingLookup() {
     try {
       await apiFetch('/api/auth', {
         method: 'POST',
         body: JSON.stringify({ action: 'logout', scope: 'customer' })
       });
     } catch (e) {}
-    try {
-      if (STATE.firebaseReady && window.firebase && typeof window.firebase.auth === 'function') {
-        await window.firebase.auth().signOut();
-      }
-    } catch (e) {}
-    try { sessionStorage.removeItem(CUSTOMER_TOKEN_KEY); } catch (e) {}
+    clearCustomerToken();
     STATE.customer = null;
     STATE.bookings = [];
+    STATE.focusedBookingId = null;
     updateBottomNavBookingDot();
-    renderModalGoogleAuthBar();
     renderMyBookings();
   }
 
@@ -838,8 +688,12 @@
         </div>`
       : '';
 
+    const isFocused = Boolean(STATE.focusedBookingId && STATE.focusedBookingId === b.id);
+    const workSectionClass = isFocused ? '' : 'hidden';
+
     return `
-      <div class="bg-white rounded-3xl p-5 shadow-xs hover:shadow-md border border-slate-200/90 transition space-y-2.5">
+      <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl p-5 shadow-xs hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/90'} transition space-y-2.5">
+        ${isFocused ? `<div class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-brandBlue bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">✓ Selected Booking Details</div>` : ''}
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div class="flex flex-wrap items-center gap-2">
@@ -847,7 +701,7 @@
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
               ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-500">${esc(b.invoiceNumber)}</span>` : ''}
             </div>
-            <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2">${esc(b.deviceCategory)} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
           </div>
           <div class="text-left sm:text-right text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">
             <div class="font-bold text-slate-700">${esc(displayDate)}</div>
@@ -855,11 +709,11 @@
           </div>
         </div>
         <p class="text-xs sm:text-sm text-slate-600"><strong class="text-slate-800">Issue:</strong> ${esc(b.issueSummary)}</p>
-        <p class="text-xs text-slate-500"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</p>
+        ${b.serviceAddress ? `<p class="text-xs text-slate-500"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</p>` : ''}
         ${b.assignedEngineerName ? `<p class="text-xs text-brandBlue font-semibold">Engineer: ${esc(b.assignedEngineerName)}${b.assignedEngineerPhoneShared ? ' • ' + esc(b.assignedEngineerPhoneShared) : ''}</p>` : ''}
         ${rescheduleHtml}
         ${cancelledHtml}
-        ${completedDetailsHtml}
+        ${completedDetailsHtml.replace('id="work-' + esc(b.id) + '" class="hidden ', 'id="work-' + esc(b.id) + '" class="' + workSectionClass + ' ')}
       </div>`;
   }
 
@@ -877,50 +731,32 @@
     }
 
     if (!STATE.customer) {
-      const isConfigured = Boolean(STATE.firebaseWebConfig && STATE.firebaseWebConfig.apiKey);
       root.innerHTML = `
-        <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 max-w-md mx-auto text-center space-y-5">
-          <div class="w-14 h-14 rounded-2xl bg-blue-50 text-brandBlue flex items-center justify-center mx-auto">
-            <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
-          </div>
-          <div class="space-y-1.5">
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">Sign in to View My Bookings</h2>
-            <p class="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              One-click Login / Signup with Google to view your bookings, live status, invoices &amp; warranty claims.
-            </p>
-          </div>
-
-          ${STATE.authError ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold text-left">${esc(STATE.authError)}</div>` : ''}
-          ${STATE.tokenError ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold text-left">${esc(STATE.tokenError)}</div>` : ''}
-
-          <button type="button" id="mb-google-login-btn" onclick="FixflyPlatform.signInWithGoogle('my-bookings')" ${STATE.authBusy ? 'disabled' : ''} class="w-full flex items-center justify-center gap-3 bg-white hover:bg-slate-50 border-2 border-slate-200 hover:border-brandBlue text-brandNavy font-extrabold text-sm py-3.5 px-5 rounded-2xl shadow-sm hover:shadow active:scale-[0.99] transition cursor-pointer">
-            ${googleIconSvg('w-5 h-5')}
-            <span>${STATE.authBusy ? 'Signing in with Google...' : 'Continue with Google'}</span>
-          </button>
-
-          ${!isConfigured ? `
-            <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 text-left">
-              <strong>Setup note:</strong> Firebase Web Authentication activates as soon as <code>FIREBASE_WEB_API_KEY</code> is added to Vercel Environment Variables.
-            </div>` : ''}
-
-          <details class="text-left pt-2 border-t border-slate-100">
-            <summary class="text-xs font-bold text-slate-500 hover:text-brandBlue cursor-pointer select-none py-1">
-              Booked earlier without Google? Get a 1-time link
-            </summary>
-            <form onsubmit="FixflyPlatform.requestVerificationLink(event)" class="space-y-2.5 pt-3">
-              <input type="tel" id="mb-verify-phone" placeholder="Registered 10-digit mobile number" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
-              <input type="email" id="mb-verify-email" placeholder="Or registered email address" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
-              <div id="mb-verify-msg" class="hidden"></div>
-              <button type="submit" id="mb-verify-btn" class="w-full bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs py-2.5 px-4 rounded-xl transition">
-                Send Verification Link
-              </button>
-            </form>
-          </details>
-
-          <div class="pt-1">
-            <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="fixfly-book-cta w-full bg-gradient-to-r from-brandBlue to-brandSky text-white font-extrabold text-sm py-3 px-5 rounded-2xl shadow-md transition">
+        <div class="space-y-5 max-w-md mx-auto">
+          <div class="bg-white rounded-3xl p-8 text-center border border-slate-200 shadow-xs space-y-4">
+            <div class="w-14 h-14 rounded-2xl bg-blue-50 text-brandBlue flex items-center justify-center mx-auto fixfly-empty-anim">
+              <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+            </div>
+            <div class="space-y-1">
+              <p class="fixfly-empty-anim text-lg font-extrabold text-brandNavy font-heading">Not booked any service yet..</p>
+              <p class="text-xs text-slate-500">Book a doorstep engineer in 30 seconds — no login or signup needed.</p>
+            </div>
+            ${STATE.tokenError ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold text-left">${esc(STATE.tokenError)}</div>` : ''}
+            <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="fixfly-book-cta w-full bg-gradient-to-r from-brandBlue to-brandSky text-white font-extrabold text-sm py-3.5 px-5 rounded-2xl shadow-md transition">
               Book Now →
             </button>
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
+            <div class="text-xs font-extrabold text-brandNavy">Already booked? Track your booking</div>
+            <form onsubmit="FixflyPlatform.trackBookingsDirect(event)" class="space-y-2.5">
+              <input type="tel" id="mb-track-phone" placeholder="10-Digit WhatsApp Number" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
+              <input type="email" id="mb-track-email" placeholder="Or Email Address" class="w-full text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800">
+              <div id="mb-track-msg" class="hidden"></div>
+              <button type="submit" id="mb-track-btn" class="w-full bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs py-3 px-4 rounded-xl transition cursor-pointer">
+                View My Bookings
+              </button>
+            </form>
           </div>
         </div>`;
       return;
@@ -931,9 +767,7 @@
     const completed = STATE.bookings.filter(b => b.status === 'Completed');
     const cancelled = STATE.bookings.filter(b => b.status === 'Cancelled');
 
-    const avatar = STATE.customer.photoUrl
-      ? '<img src="' + esc(STATE.customer.photoUrl) + '" alt="" class="w-10 h-10 rounded-full object-cover border border-slate-200">'
-      : '<div class="w-10 h-10 rounded-full bg-brandBlue text-white font-extrabold text-sm flex items-center justify-center">' + esc((STATE.customer.name || 'C').charAt(0).toUpperCase()) + '</div>';
+    const avatar = '<div class="w-10 h-10 rounded-full bg-brandBlue text-white font-extrabold text-sm flex items-center justify-center">' + esc((STATE.customer.name || 'C').charAt(0).toUpperCase()) + '</div>';
 
     if (totalCount === 0) {
       root.innerHTML = `
@@ -943,10 +777,10 @@
               ${avatar}
               <div class="min-w-0">
                 <div class="text-sm font-extrabold text-brandNavy truncate">${esc(STATE.customer.name || 'Fixfly Customer')}</div>
-                <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.email || STATE.customer.phoneDisplay || '')}</div>
+                <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.phoneDisplay || STATE.customer.email || '')}</div>
               </div>
             </div>
-            <button type="button" onclick="FixflyPlatform.logoutCustomer()" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 flex-shrink-0 transition">Sign Out</button>
+            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex-shrink-0 transition">Change</button>
           </div>
 
           <div class="bg-white rounded-3xl p-10 sm:p-14 text-center border border-slate-200 shadow-xs space-y-5">
@@ -978,13 +812,13 @@
             ${avatar}
             <div class="min-w-0">
               <div class="text-sm sm:text-base font-extrabold text-brandNavy truncate">${esc(STATE.customer.name || 'Fixfly Customer')}</div>
-              <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.email || STATE.customer.phoneDisplay || '')}</div>
+              <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.phoneDisplay || STATE.customer.email || '')}</div>
             </div>
           </div>
           <div class="flex items-center gap-2">
             <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="px-3.5 py-2 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow-xs transition">+ Book Now</button>
             <button type="button" onclick="FixflyPlatform.loadMyBookingsData()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">↻</button>
-            <button type="button" onclick="FixflyPlatform.logoutCustomer()" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 transition">Sign Out</button>
+            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">Switch</button>
           </div>
         </div>
 
@@ -1217,27 +1051,23 @@
           amcIntro.textContent = res.settings.amcIntro;
         }
       }
-      STATE.firebaseWebConfig = (res && res.firebaseWebConfig) ? res.firebaseWebConfig : null;
-      renderModalGoogleAuthBar();
     } catch (e) {}
   }
 
   async function init() {
     await hydratePublicSettings();
-    const redirected = await checkFirebaseRedirectResult();
     const redeemed = await redeemUrlTokenIfPresent();
-    if ((redeemed || redirected) && typeof window.navigate === 'function') {
+    if (redeemed && typeof window.navigate === 'function') {
       window.navigate('my-bookings', false);
     }
-    if (window.location.pathname.toLowerCase().includes('my-bookings') || redeemed || redirected) {
+    if (window.location.pathname.toLowerCase().includes('my-bookings') || redeemed) {
       loadMyBookingsData();
     } else {
-      // Quietly check existing session so Google chip & bottom nav indicator stay accurate
+      // Quietly check existing session so bottom nav indicator stays accurate
       try {
         const s = await apiFetch('/api/auth?scope=customer');
         if (s && s.authenticated && s.customer) {
           STATE.customer = s.customer;
-          renderModalGoogleAuthBar();
           const bRes = await apiFetch('/api/bookings?scope=customer');
           STATE.bookings = Array.isArray(bRes.bookings) ? bRes.bookings : [];
           updateBottomNavBookingDot();
@@ -1251,14 +1081,13 @@
     selectBookingDevice,
     toggleBookingIssue,
     selectBookingDateMode,
-    signInWithGoogle,
     submitBookingForm,
     loadMyBookingsData,
     loadMyBookingsView: loadMyBookingsData,
     loadAmcView: hydratePublicSettings,
     initMyBookings: loadMyBookingsData,
-    requestVerificationLink,
-    logoutCustomer,
+    trackBookingsDirect,
+    switchBookingLookup,
     setMyBookingsTab,
     toggleSection,
     openClaimModal,
