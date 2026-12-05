@@ -236,21 +236,12 @@
     STATE.admin = { id: 'direct_admin', email: 'admin@fixfly.in', name: 'Fixfly Admin', role: 'super_admin' };
     const ops = document.getElementById('fixfly-ops-admin');
     const alertsWrap = document.getElementById('admin-alerts-wrap');
-    const headerAddBtn = document.getElementById('admin-header-add-btn');
     const bottomNav = document.getElementById('admin-bottom-nav');
-    const mobileFab = document.getElementById('admin-mobile-fab');
-    const userBadge = document.getElementById('admin-header-user');
     if (ops) ops.classList.remove('hidden');
     if (alertsWrap) alertsWrap.classList.remove('hidden');
-    if (headerAddBtn) headerAddBtn.classList.remove('hidden');
     if (bottomNav) bottomNav.classList.remove('hidden');
-    if (mobileFab) mobileFab.classList.remove('hidden');
-    if (userBadge) {
-      userBadge.textContent = 'Direct Admin Console';
-      userBadge.classList.remove('hidden');
-    }
     renderNavState();
-    // Paint the 3 Task Cards immediately so UI is instant even before network responds
+    // Paint the 3 compact Task Tabs immediately so UI is instant even before network responds
     renderTasksHome();
 
     try {
@@ -599,71 +590,61 @@
     }).join('');
 
     el.innerHTML = `
-      <div class="space-y-4">
-        ${syncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-2">
-          <span><strong>Live API Sync:</strong> ${esc(syncNotice)} — deploy latest backend to Vercel for live data.</span>
+      <div class="space-y-3">
+        ${syncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+          <span><strong>Sync:</strong> ${esc(syncNotice)}</span>
           <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0">Retry</button>
         </div>` : ''}
-        <!-- Prominent + Add New Task CTA -->
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 class="text-xl sm:text-2xl font-extrabold text-brandNavy font-heading">Tasks Dashboard</h1>
-            <p class="text-xs text-slate-500">Tap any card to view tasks or update status</p>
-          </div>
-          <button type="button" id="dashboard-add-task-btn" onclick="FixflyAdmin.openCreateBookingModal()" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-brandBlue to-brandSky hover:brightness-105 text-white font-extrabold text-sm py-3.5 px-6 rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.98] transition cursor-pointer">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
-            <span>Add New Task</span>
+
+        <!-- 3 COMPACT TASK TABS (Pending / Completed / Cancelled) -->
+        <div id="admin-home-task-cards" class="grid grid-cols-3 gap-2 sm:gap-3">
+          <button type="button" id="task-tab-pending" onclick="FixflyAdmin.selectTaskFilter('pending')" class="text-left rounded-2xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'pending' ? 'bg-blue-50/90 border-brandBlue shadow-xs ring-2 ring-brandBlue/15' : 'bg-white border-slate-200 hover:border-brandBlue/40'}">
+            <div class="flex items-center justify-between gap-1">
+              <span class="w-7 h-7 rounded-xl ${STATE.taskFilter === 'pending' ? 'bg-brandBlue text-white' : 'bg-blue-50 text-brandBlue'} flex items-center justify-center flex-shrink-0">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              </span>
+              <span class="text-lg sm:text-xl font-extrabold font-heading text-brandNavy leading-none">${pendingCount}</span>
+            </div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight truncate">Pending</div>
+          </button>
+
+          <button type="button" id="task-tab-completed" onclick="FixflyAdmin.selectTaskFilter('completed')" class="text-left rounded-2xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'completed' ? 'bg-emerald-50/90 border-emerald-600 shadow-xs ring-2 ring-emerald-600/15' : 'bg-white border-slate-200 hover:border-emerald-400'}">
+            <div class="flex items-center justify-between gap-1">
+              <span class="w-7 h-7 rounded-xl ${STATE.taskFilter === 'completed' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-600'} flex items-center justify-center flex-shrink-0">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M5 13l4 4L19 7"/></svg>
+              </span>
+              <span class="text-lg sm:text-xl font-extrabold font-heading text-emerald-700 leading-none">${completedCount}</span>
+            </div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight truncate">Completed</div>
+          </button>
+
+          <button type="button" id="task-tab-cancelled" onclick="FixflyAdmin.selectTaskFilter('cancelled')" class="text-left rounded-2xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'cancelled' ? 'bg-rose-50/90 border-rose-500 shadow-xs ring-2 ring-rose-500/15' : 'bg-white border-slate-200 hover:border-rose-300'}">
+            <div class="flex items-center justify-between gap-1">
+              <span class="w-7 h-7 rounded-xl ${STATE.taskFilter === 'cancelled' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'} flex items-center justify-center flex-shrink-0">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M6 18L18 6M6 6l12 12"/></svg>
+              </span>
+              <span class="text-lg sm:text-xl font-extrabold font-heading text-rose-700 leading-none">${cancelledCount}</span>
+            </div>
+            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight truncate">Cancelled</div>
           </button>
         </div>
 
-        <!-- 3 BIG CLEAN TASK CARDS (Pending / Completed / Cancelled) -->
-        <div id="admin-home-task-cards" class="grid grid-cols-3 gap-2.5 sm:gap-4">
-          <button type="button" id="task-tab-pending" onclick="FixflyAdmin.selectTaskFilter('pending')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'pending' ? 'bg-blue-50/90 border-brandBlue shadow-md ring-2 ring-brandBlue/15' : 'bg-white border-slate-200 hover:border-brandBlue/40'}">
-            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'pending' ? 'bg-brandBlue text-white' : 'bg-blue-50 text-brandBlue'} flex items-center justify-center mb-2">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-            </div>
-            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-brandNavy leading-none">${pendingCount}</div>
-            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Pending Tasks</div>
-          </button>
-
-          <button type="button" id="task-tab-completed" onclick="FixflyAdmin.selectTaskFilter('completed')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'completed' ? 'bg-emerald-50/90 border-emerald-600 shadow-md ring-2 ring-emerald-600/15' : 'bg-white border-slate-200 hover:border-emerald-400'}">
-            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'completed' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-600'} flex items-center justify-center mb-2">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"/></svg>
-            </div>
-            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-emerald-700 leading-none">${completedCount}</div>
-            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Completed Tasks</div>
-          </button>
-
-          <button type="button" id="task-tab-cancelled" onclick="FixflyAdmin.selectTaskFilter('cancelled')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.98] cursor-pointer ${STATE.taskFilter === 'cancelled' ? 'bg-rose-50/90 border-rose-500 shadow-md ring-2 ring-rose-500/15' : 'bg-white border-slate-200 hover:border-rose-300'}">
-            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl ${STATE.taskFilter === 'cancelled' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-600'} flex items-center justify-center mb-2">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M6 18L18 6M6 6l12 12"/></svg>
-            </div>
-            <div class="text-2xl sm:text-3xl font-extrabold font-heading text-rose-700 leading-none">${cancelledCount}</div>
-            <div class="text-[11px] sm:text-xs font-extrabold text-slate-700 mt-1.5 leading-tight">Cancelled Tasks</div>
-          </button>
-        </div>
-
-        <!-- Search + Active Section Title -->
+        <!-- Compact Search Bar -->
         <div class="flex items-center gap-2">
           <div class="relative flex-1">
-            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-            <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search ${esc(filterTitles[STATE.taskFilter])} by name, phone, model, ID..." oninput="FixflyAdmin.handleSearchInput(this.value, 'tasks')" class="w-full text-xs sm:text-sm bg-white border border-slate-200 focus:border-brandBlue rounded-2xl pl-10 pr-4 py-3 text-slate-800 focus:outline-none shadow-2xs">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search name, phone, model, ID..." oninput="FixflyAdmin.handleSearchInput(this.value, 'tasks')" class="w-full text-xs sm:text-sm bg-white border border-slate-200 focus:border-brandBlue rounded-xl pl-9 pr-3 py-2.5 text-slate-800 focus:outline-none">
           </div>
-          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" aria-label="Refresh Tasks" class="p-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 shadow-2xs transition cursor-pointer">
+          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" aria-label="Refresh Tasks" class="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 transition cursor-pointer flex-shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           </button>
         </div>
 
-        <div class="flex items-center justify-between px-1">
-          <h2 class="text-sm font-extrabold text-brandNavy uppercase tracking-wider">${esc(filterTitles[STATE.taskFilter])} (${STATE.bookings.length})</h2>
-        </div>
-
         ${STATE.bookings.length === 0
-          ? `<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-3">
-               <div class="text-sm font-bold text-slate-600">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
-               ${STATE.taskFilter === 'pending' ? `<button type="button" onclick="FixflyAdmin.openCreateBookingModal()" class="px-5 py-2.5 rounded-2xl bg-brandBlue text-white text-xs font-extrabold shadow">+ Add New Task</button>` : ''}
+          ? `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200">
+               <div class="text-xs font-semibold text-slate-500">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
              </div>`
-          : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">${cardsHtml}</div>`}
+          : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cardsHtml}</div>`}
       </div>`;
   }
 

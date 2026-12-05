@@ -481,13 +481,19 @@ module.exports = async function handler(req, res) {
           ok: true,
           booking: hydrated,
           customer: Object.assign({}, customer, { created }),
-          customerToken: source === 'admin_manual' ? undefined : customerToken,
           trackingUrl: accessLink.url,
           notifications
         };
+        if (source !== 'admin_manual') {
+          payload.customerToken = customerToken;
+        }
 
         if (idemKey) {
-          await db.saveIdempotencyRecord('create:' + idemKey, payload);
+          try {
+            await db.saveIdempotencyRecord('create:' + idemKey, payload);
+          } catch (idemErr) {
+            console.error('[Fixfly Bookings] Idempotency save skipped:', idemErr.message);
+          }
         }
         return sendJson(res, 201, payload);
       }

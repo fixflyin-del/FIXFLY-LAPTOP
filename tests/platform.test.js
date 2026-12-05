@@ -1072,19 +1072,35 @@ test('19. Redesigned Admin Panel UI/UX structure & synced assets across root, pu
   assert.equal(rootJs, pubJs, 'public/fixfly-admin.js must match root fixfly-admin.js');
   assert.equal(rootJs, apkJs, 'app/src/main/assets/fixfly-admin.js must match root fixfly-admin.js');
 
-  // Verify App-like Mobile-first UI elements
+  // Verify App-like Compact Mobile-first UI elements (only compact + icon button in header; NO FAB, NO home CTA, NO Tasks Dashboard text)
   assert.ok(rootHtml.includes('id="admin-bottom-nav"'), 'Admin Panel must include mobile bottom navigation');
-  assert.ok(rootHtml.includes('id="admin-mobile-fab"'), 'Admin Panel must include floating + Add Task FAB');
-  assert.ok(rootHtml.includes('id="admin-header-add-btn"'), 'Admin Panel must include header Add New Task button');
+  assert.ok(rootHtml.includes('id="admin-header-add-btn"'), 'Admin Panel must include compact + icon button in header');
+  assert.equal(rootHtml.includes('id="admin-mobile-fab"'), false, 'Floating + Add Task FAB must be removed');
+  assert.equal(rootHtml.includes('>Add New Task<'), false, 'Header + button must be icon-only without Add New Task text');
 
-  // Verify 3 large top task tabs & all-optional Add New Task form in fixfly-admin.js
-  assert.ok(rootJs.includes('id="task-tab-pending"'), 'Dashboard must render Pending Tasks card');
-  assert.ok(rootJs.includes('id="task-tab-completed"'), 'Dashboard must render Completed Tasks card');
-  assert.ok(rootJs.includes('id="task-tab-cancelled"'), 'Dashboard must render Cancelled Tasks card');
-  assert.ok(rootJs.includes('id="dashboard-add-task-btn"'), 'Dashboard must render prominent + Add New Task button');
+  // Verify 3 compact task tabs & zero extra Add Task buttons or dashboard header copy on home
+  assert.ok(rootJs.includes('id="task-tab-pending"'), 'Dashboard must render Pending tab');
+  assert.ok(rootJs.includes('id="task-tab-completed"'), 'Dashboard must render Completed tab');
+  assert.ok(rootJs.includes('id="task-tab-cancelled"'), 'Dashboard must render Cancelled tab');
+  assert.equal(rootJs.includes('id="dashboard-add-task-btn"'), false, 'Home page Add New Task button must be removed');
+  assert.equal(rootJs.includes('Tasks Dashboard'), false, 'Home page Tasks Dashboard heading text must be removed');
+  assert.equal(rootJs.includes('Tap any card to view tasks or update status'), false, 'Home page subtitle text must be removed');
   assert.ok(rootJs.includes('id="nt-form"') && rootJs.includes('novalidate'), 'Add New Task form must use novalidate (all fields optional)');
   assert.ok(rootJs.includes('id="nt-phone"') && rootJs.includes('id="nt-name"') && rootJs.includes('id="nt-email"') && rootJs.includes('id="nt-device-model"') && rootJs.includes('id="nt-issue"'), 'Add New Task form must contain all 5 requested optional fields');
   assert.ok(rootJs.includes("location.protocol === 'file:'"), 'fixfly-admin.js must support Android WebView API_BASE resolution');
+
+  // Verify backend Vercel read-only FS fix & Firestore undefined-property sanitizer
+  const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+  assert.ok(dbJs.includes('os.tmpdir()') && dbJs.includes('stripUndefined') && dbJs.includes('ignoreUndefinedProperties'), 'db.js must use os.tmpdir() on Vercel and strip undefined values for Firestore');
+
+  // Verify admin_manual task creation with X-Idempotency-Key returns clean JSON without undefined customerToken
+  const idemTask = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': 'adm_test_idem_' + Date.now() },
+    body: { action: 'create', source: 'admin_manual', customerName: 'Compact Test', deviceModel: 'Dell XPS' }
+  });
+  assert.equal(idemTask.status, 201, 'Admin task creation with X-Idempotency-Key must succeed');
+  assert.equal('customerToken' in idemTask.data, false, 'admin_manual response must omit undefined customerToken');
 
   // Ensure zero `required` attributes exist inside openCreateBookingModal
   const modalStart = rootJs.indexOf('function openCreateBookingModal');

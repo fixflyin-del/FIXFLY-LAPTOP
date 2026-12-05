@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { ROOT_DIR, DEFAULT_PUBLIC_SETTINGS, readLocalSeedServices } = require('./config');
@@ -9,9 +10,30 @@ let adminSdk = null;
 let firestoreInstance = null;
 let storageBucketInstance = null;
 let initialized = false;
+let memoryStore = null;
 
-const LOCAL_STORE_DIR = process.env.FIXFLY_RUNTIME_DIR || path.join(ROOT_DIR, '.fixfly-runtime');
+const LOCAL_STORE_DIR = process.env.FIXFLY_RUNTIME_DIR || (
+  process.env.VERCEL
+    ? path.join(os.tmpdir(), 'fixfly-runtime')
+    : path.join(ROOT_DIR, '.fixfly-runtime')
+);
 const LOCAL_DB_PATH = path.join(LOCAL_STORE_DIR, 'store.json');
+
+function stripUndefined(value) {
+  if (value === undefined) return null;
+  if (value === null || typeof value !== 'object') return value;
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) {
+    return value.filter(v => v !== undefined).map(v => stripUndefined(v));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    out[k] = stripUndefined(v);
+  }
+  return out;
+}
 
 function initFirebaseAdmin() {
   if (initialized) return;
@@ -26,12 +48,15 @@ function initFirebaseAdmin() {
     if (!adminSdk.apps.length) {
       let credObj = null;
       if (hasJson) {
-        credObj = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+        credObj = JSON.parse(String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON).trim());
+        if (credObj && typeof credObj.private_key === 'string') {
+          credObj.private_key = credObj.private_key.replace(/\\n/g, '\n');
+        }
       } else {
         credObj = {
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n')
+          projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
+          clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
+          privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/^["']|["']$/g, '').replace(/\\n/g, '\n')
         };
       }
       const opts = { credential: adminSdk.credential.cert(credObj) };
@@ -39,6 +64,9 @@ function initFirebaseAdmin() {
       adminSdk.initializeApp(opts);
     }
     firestoreInstance = adminSdk.firestore();
+    try {
+      firestoreInstance.settings({ ignoreUndefinedProperties: true });
+    } catch (e) {}
     if (process.env.FIREBASE_STORAGE_BUCKET) {
       storageBucketInstance = adminSdk.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET);
     }
@@ -57,18 +85,26 @@ function getLocalStore() {
         parsed.collections = parsed.collections || {};
         parsed.subcollections = parsed.subcollections || {};
         parsed.counters = parsed.counters || {};
+        memoryStore = parsed;
         return parsed;
       }
     }
   } catch (e) {}
-  return { collections: {}, subcollections: {}, counters: {} };
+  if (memoryStore) return memoryStore;
+  memoryStore = { collections: {}, subcollections: {}, counters: {} };
+  return memoryStore;
 }
 
 function saveLocalStore(store) {
-  fs.mkdirSync(LOCAL_STORE_DIR, { recursive: true });
-  const tmp = LOCAL_DB_PATH + '.tmp-' + process.pid + '-' + Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, LOCAL_DB_PATH);
+  memoryStore = store;
+  try {
+    fs.mkdirSync(LOCAL_STORE_DIR, { recursive: true });
+    const tmp = LOCAL_DB_PATH + '.tmp-' + process.pid + '-' + Date.now();
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, LOCAL_DB_PATH);
+  } catch (err) {
+    console.error('[Fixfly DB] Local store write warning (using in-memory store):', err.message);
+  }
 }
 
 function isFirestoreActive() {
@@ -110,7 +146,7 @@ async function getDoc(collection, id) {
 async function setDoc(collection, id, data, merge = false) {
   initFirebaseAdmin();
   const docId = String(id || newId(collection.slice(0, 3)));
-  const payload = Object.assign({}, data, { id: docId });
+  const payload = stripUndefined(Object.assign({}, data, { id: docId }));
   if (firestoreInstance) {
     await firestoreInstance.collection(collection).doc(docId).set(payload, { merge });
     return getDoc(collection, docId);
@@ -159,7 +195,7 @@ async function listCollection(collection, filterFn = null) {
 async function setSubDoc(parentCollection, parentId, subCollection, docId, data, merge = false) {
   initFirebaseAdmin();
   const id = String(docId || newId(subCollection.slice(0, 3)));
-  const payload = Object.assign({}, data, { id });
+  const payload = stripUndefined(Object.assign({}, data, { id }));
   if (firestoreInstance) {
     await firestoreInstance
       .collection(parentCollection)
