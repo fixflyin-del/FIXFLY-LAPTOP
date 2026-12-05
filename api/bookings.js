@@ -709,13 +709,18 @@ module.exports = async function handler(req, res) {
           createdAt: now
         });
 
-        const customer = (await db.getDoc('customers', booking.customerId)) || {
+        const dbCustComplete = await db.getDoc('customers', booking.customerId);
+        const customer = Object.assign({
           id: booking.customerId,
           name: booking.customerName,
           phoneE164: booking.customerPhoneE164,
           phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
-        };
+        }, dbCustComplete || {}, {
+          email: (dbCustComplete && dbCustComplete.email) || booking.customerEmail || '',
+          phoneE164: (dbCustComplete && dbCustComplete.phoneE164) || booking.customerPhoneE164 || '',
+          phoneDisplay: (dbCustComplete && dbCustComplete.phoneDisplay) || booking.customerPhone || ''
+        });
         const accessLink = auth.createDirectBookingTrackLink(customer, updatedBooking, req);
         const notifications = await notifyBookingEvent('booking_completed', {
           booking: updatedBooking,
@@ -725,7 +730,19 @@ module.exports = async function handler(req, res) {
           pdfBuffer
         });
 
-        const hydrated = await hydrateBooking(updatedBooking, { includePrivateAdmin: true });
+        const updatedWithNotif = await db.setDoc('bookings', booking.id, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: accessLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
         const payload = { ok: true, booking: hydrated, invoice, notifications };
         if (idemKey) {
           await db.saveIdempotencyRecord('complete:' + idemKey, payload);
@@ -815,12 +832,18 @@ module.exports = async function handler(req, res) {
           });
         }
 
-        const customer = (await db.getDoc('customers', booking.customerId)) || {
+        const dbCustResched = await db.getDoc('customers', booking.customerId);
+        const customer = Object.assign({
           id: booking.customerId,
           name: booking.customerName,
           phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
-        };
+        }, dbCustResched || {}, {
+          email: (dbCustResched && dbCustResched.email) || booking.customerEmail || '',
+          phoneE164: (dbCustResched && dbCustResched.phoneE164) || booking.customerPhoneE164 || '',
+          phoneDisplay: (dbCustResched && dbCustResched.phoneDisplay) || booking.customerPhone || ''
+        });
         const accessLink = auth.createDirectBookingTrackLink(customer, updated, req);
         const notifications = await notifyBookingEvent('booking_rescheduled', {
           booking: updated,
@@ -829,7 +852,19 @@ module.exports = async function handler(req, res) {
           extraNote: reason
         });
 
-        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
+        const updatedWithNotif = await db.setDoc('bookings', booking.id, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: accessLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
         return sendJson(res, 200, { ok: true, booking: hydrated, notifications });
       }
 
@@ -865,12 +900,18 @@ module.exports = async function handler(req, res) {
           });
         }
 
-        const customer = (await db.getDoc('customers', booking.customerId)) || {
+        const dbCustCancel = await db.getDoc('customers', booking.customerId);
+        const customer = Object.assign({
           id: booking.customerId,
           name: booking.customerName,
           phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
-        };
+        }, dbCustCancel || {}, {
+          email: (dbCustCancel && dbCustCancel.email) || booking.customerEmail || '',
+          phoneE164: (dbCustCancel && dbCustCancel.phoneE164) || booking.customerPhoneE164 || '',
+          phoneDisplay: (dbCustCancel && dbCustCancel.phoneDisplay) || booking.customerPhone || ''
+        });
         const cancelTrackLink = auth.createDirectBookingTrackLink(customer, updated, req);
         const notifications = await notifyBookingEvent('booking_cancelled', {
           booking: updated,
@@ -879,12 +920,26 @@ module.exports = async function handler(req, res) {
           extraNote: cancellationReason
         });
 
-        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
+        const updatedWithNotif = await db.setDoc('bookings', booking.id, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: cancelTrackLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
         return sendJson(res, 200, { ok: true, booking: hydrated, notifications });
       }
 
       if (action === 'update_status') {
         const patch = { updatedAt: now };
+        const prevStatus = booking.status;
+        const prevEngName = booking.assignedEngineerName || '';
         if (body.status && BOOKING_STATUSES.includes(body.status)) {
           patch.status = body.status;
         }
@@ -901,18 +956,69 @@ module.exports = async function handler(req, res) {
         }
         if (body.shareEngineerPhone !== undefined) {
           patch.assignedEngineerPhoneShared = body.shareEngineerPhone ? (engPhone || body.engineerPhone || '') : '';
+        } else if (engPhone && !booking.assignedEngineerPhoneShared) {
+          patch.assignedEngineerPhoneShared = engPhone;
         }
 
         const updated = await db.setDoc('bookings', booking.id, patch, true);
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'status_updated',
+          visibility: 'customer',
           actorLabel: adminSession.email || 'Admin',
           note: `Status: ${updated.status}${updated.assignedEngineerName ? ' | Engineer: ' + updated.assignedEngineerName : ''}`,
           createdAt: now
         });
 
-        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
-        return sendJson(res, 200, { ok: true, booking: hydrated });
+        const dbCustUpdate = await db.getDoc('customers', booking.customerId);
+        const customer = Object.assign({
+          id: booking.customerId,
+          name: booking.customerName,
+          phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
+          email: booking.customerEmail
+        }, dbCustUpdate || {}, {
+          email: (dbCustUpdate && dbCustUpdate.email) || booking.customerEmail || '',
+          phoneE164: (dbCustUpdate && dbCustUpdate.phoneE164) || booking.customerPhoneE164 || '',
+          phoneDisplay: (dbCustUpdate && dbCustUpdate.phoneDisplay) || booking.customerPhone || ''
+        });
+
+        const statusChanged = Boolean(patch.status && patch.status !== prevStatus);
+        const engineerAssignedNow = Boolean(updated.assignedEngineerName && updated.assignedEngineerName !== prevEngName);
+        let eventKey = 'booking_status_updated';
+        if (engineerAssignedNow && !statusChanged) {
+          eventKey = 'engineer_assigned';
+        } else if (statusChanged && updated.status === 'Cancelled') {
+          eventKey = 'booking_cancelled';
+        } else if (statusChanged && updated.status === 'Completed') {
+          eventKey = 'booking_completed';
+        } else if (statusChanged && updated.status === 'Rescheduled') {
+          eventKey = 'booking_rescheduled';
+        }
+
+        const statusTrackLink = auth.createDirectBookingTrackLink(customer, updated, req);
+        const notifications = await notifyBookingEvent(eventKey, {
+          booking: updated,
+          customer,
+          accessUrl: statusTrackLink.url,
+          extraNote: engineerAssignedNow && statusChanged
+            ? `Engineer ${updated.assignedEngineerName} assigned.`
+            : ''
+        });
+
+        const updatedWithNotif = await db.setDoc('bookings', booking.id, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: statusTrackLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
+        return sendJson(res, 200, { ok: true, booking: hydrated, notifications });
       }
 
       return sendError(res, 400, 'Unsupported booking PATCH action.');

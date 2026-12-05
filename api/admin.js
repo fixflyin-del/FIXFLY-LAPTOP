@@ -269,10 +269,15 @@ module.exports = async function handler(req, res) {
             readiness.whatsappAdminAlerts = { status: 'configured' };
           }
         }
+        const firestoreDiag = db.getFirestoreDiagnostics();
+        if (firestoreDiag.active) {
+          readiness.firebaseAdmin = { status: 'configured', mode: 'firestore', databaseId: firestoreDiag.databaseId };
+        }
         return sendJson(res, 200, {
           ok: true,
           settings,
           readiness,
+          firestore: firestoreDiag,
           integrationConfig: {
             emailProvider: cfg.resendApiKey ? 'resend' : (cfg.smtpHost ? 'smtp' : ''),
             hasResendApiKey: Boolean(cfg.resendApiKey),
@@ -446,11 +451,19 @@ module.exports = async function handler(req, res) {
 
         await db.saveIntegrationSecrets(patch);
         const cfg = await getResolvedNotificationConfig();
+        const persistedToCloud = db.isFirestoreActive();
         return sendJson(res, 200, {
           ok: true,
+          persistedToCloud,
+          firestore: db.getFirestoreDiagnostics(),
           emailConfigured: Boolean(cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)),
           whatsappConfigured: Boolean(cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken)
         });
+      }
+
+      if (action === 'test_firestore') {
+        const result = await db.verifyFirestoreConnection();
+        return sendJson(res, 200, { ok: true, firestore: result });
       }
 
       if (action === 'test_notification') {

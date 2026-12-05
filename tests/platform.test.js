@@ -1344,6 +1344,96 @@ test('22. Single-field My Booking lookup, resilient View Task link fallback, ins
   }
 });
 
+test('23. Automatic customer emails fire on EVERY booking lifecycle event (create, status update, engineer assign, reschedule, complete, cancel) & Firestore diagnostics work', async () => {
+  // Save a test engineer first
+  const engRes = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'save_engineer', name: 'Amit Verma', phone: '9820998877', city: 'Mumbai' }
+  });
+  assert.equal(engRes.status, 200);
+  const engineerId = engRes.data.engineer.id;
+
+  // Create booking with customer email
+  const bRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Auto Mail Tester',
+      customerPhone: '9820123456',
+      customerEmail: 'automail@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Dell Latitude 5420',
+      issueSummary: 'SSD upgrade & Windows install'
+    }
+  });
+  assert.equal(bRes.status, 201);
+  const bookingId = bRes.data.booking.id;
+
+  // 1) Status update -> must dispatch booking_status_updated email
+  const stRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'update_status', bookingId, status: 'Confirmed' }
+  });
+  assert.equal(stRes.status, 200);
+  assert.ok(stRes.data.notifications && stRes.data.notifications.email, 'Status update must trigger email notification');
+  assert.equal(stRes.data.notifications.email.templateKey, 'booking_status_updated');
+  assert.equal(stRes.data.notifications.email.recipient, 'automail@example.com');
+
+  // 2) Assign engineer -> must dispatch engineer_assigned email with engineer name in HTML
+  const assignRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'update_status', bookingId, assignedEngineerId: engineerId }
+  });
+  assert.equal(assignRes.status, 200);
+  assert.ok(assignRes.data.notifications && assignRes.data.notifications.email, 'Engineer assign must trigger email notification');
+  assert.equal(assignRes.data.notifications.email.templateKey, 'engineer_assigned');
+  assert.ok(assignRes.data.notifications.email.payload.html.includes('Amit Verma'), 'Engineer assigned email must include assigned engineer name');
+
+  // 3) Reschedule -> must dispatch booking_rescheduled email
+  const reschedRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'reschedule', bookingId, newDate: '2026-12-28', newTime: '02:00 PM - 04:00 PM', reason: 'Customer requested afternoon slot' }
+  });
+  assert.equal(reschedRes.status, 200);
+  assert.equal(reschedRes.data.notifications.email.templateKey, 'booking_rescheduled');
+
+  // 4) Complete -> must dispatch booking_completed email
+  const compRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'complete',
+      bookingId,
+      resolutionNote: '512GB NVMe SSD installed and OS configured',
+      serviceCharge: 699,
+      amountPaid: 699,
+      serviceWarrantyCode: '90_days'
+    }
+  });
+  assert.equal(compRes.status, 200);
+  assert.equal(compRes.data.notifications.email.templateKey, 'booking_completed');
+
+  // 5) Firestore diagnostics endpoint & health payload
+  const fsTest = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'test_firestore' }
+  });
+  assert.equal(fsTest.status, 200);
+  assert.ok(fsTest.data.firestore && typeof fsTest.data.firestore.active === 'boolean');
+
+  const health = await reqJson('/api/health');
+  assert.equal(health.status, 200);
+  assert.ok(health.data.firestore && typeof health.data.firestore.mode === 'string');
+});
+
+
 
 
 

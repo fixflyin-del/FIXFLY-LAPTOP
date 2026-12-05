@@ -2,12 +2,36 @@
 
 const db = require('./_lib/db');
 const { getIntegrationReadiness } = require('./_lib/config');
-const { sendJson, sendError } = require('./_lib/http');
+const { getResolvedNotificationConfig } = require('./_lib/notifications');
+const { sendJson, sendError, parseQuery } = require('./_lib/http');
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'GET') {
     return sendError(res, 405, 'Method not allowed.');
   }
+  const q = parseQuery(req);
+  const readiness = getIntegrationReadiness();
+  const cfg = await getResolvedNotificationConfig();
+  if (cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)) {
+    readiness.email = {
+      status: 'configured',
+      provider: cfg.resendApiKey ? 'resend' : 'smtp',
+      from: cfg.emailFrom
+    };
+  }
+  if (cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken) {
+    readiness.whatsapp = { status: 'configured', apiVersion: cfg.whatsappApiVersion };
+    if (cfg.whatsappAdminRecipients) {
+      readiness.whatsappAdminAlerts = { status: 'configured' };
+    }
+  }
+  const firestoreDiag = q.deep === '1'
+    ? await db.verifyFirestoreConnection()
+    : db.getFirestoreDiagnostics();
+  if (firestoreDiag.active) {
+    readiness.firebaseAdmin = { status: 'configured', mode: 'firestore', databaseId: firestoreDiag.databaseId };
+  }
+
   return sendJson(res, 200, {
     ok: true,
     service: 'fixfly-platform',
@@ -16,7 +40,9 @@ module.exports = async function handler(req, res) {
     timezone: 'Asia/Kolkata',
     firestoreActive: db.isFirestoreActive(),
     firestoreError: db.getFirestoreError() || null,
-    readiness: getIntegrationReadiness(),
+    firestore: firestoreDiag,
+    readiness,
     timestamp: new Date().toISOString()
   });
 };
+

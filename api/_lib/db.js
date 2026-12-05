@@ -36,6 +36,10 @@ function stripUndefined(value) {
 }
 
 let lastFirestoreError = '';
+let activeFirestoreProjectId = '';
+let activeFirestoreDatabaseId = '';
+const DEFAULT_PROVISIONED_PROJECT_ID = 'gen-lang-client-0443819490';
+const DEFAULT_PROVISIONED_DB_ID = 'ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21';
 
 function parseServiceAccountFromEnv() {
   const rawJson = String(
@@ -48,6 +52,9 @@ function parseServiceAccountFromEnv() {
 
   if (rawJson) {
     let candidate = rawJson;
+    if ((candidate.startsWith('"') && candidate.endsWith('"')) || (candidate.startsWith("'") && candidate.endsWith("'"))) {
+      candidate = candidate.slice(1, -1).trim();
+    }
     if (!candidate.startsWith('{')) {
       try {
         const decoded = Buffer.from(candidate, 'base64').toString('utf8').trim();
@@ -56,7 +63,7 @@ function parseServiceAccountFromEnv() {
     }
     const credObj = JSON.parse(candidate);
     if (credObj && typeof credObj.private_key === 'string') {
-      credObj.private_key = credObj.private_key.replace(/\\n/g, '\n');
+      credObj.private_key = credObj.private_key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n');
     }
     return credObj;
   }
@@ -65,7 +72,10 @@ function parseServiceAccountFromEnv() {
     return {
       projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
       clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
-      privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/^["']|["']$/g, '').replace(/\\n/g, '\n')
+      privateKey: String(process.env.FIREBASE_PRIVATE_KEY)
+        .replace(/^["']|["']$/g, '')
+        .replace(/\\\\n/g, '\n')
+        .replace(/\\n/g, '\n')
     };
   }
 
@@ -93,16 +103,23 @@ function initFirebaseAdmin() {
       if (process.env.FIREBASE_STORAGE_BUCKET) opts.storageBucket = process.env.FIREBASE_STORAGE_BUCKET;
       adminSdk.initializeApp(opts);
     }
-    const namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim();
+    activeFirestoreProjectId = String(credObj.project_id || credObj.projectId || process.env.FIREBASE_PROJECT_ID || '').trim();
+    let namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim();
+    if (!namedDbId && activeFirestoreProjectId === DEFAULT_PROVISIONED_PROJECT_ID) {
+      namedDbId = DEFAULT_PROVISIONED_DB_ID;
+    }
     if (namedDbId && namedDbId !== '(default)') {
       try {
         const { getFirestore } = require('firebase-admin/firestore');
         firestoreInstance = getFirestore(adminSdk.app(), namedDbId);
+        activeFirestoreDatabaseId = namedDbId;
       } catch (e) {
         firestoreInstance = adminSdk.firestore();
+        activeFirestoreDatabaseId = '(default)';
       }
     } else {
       firestoreInstance = adminSdk.firestore();
+      activeFirestoreDatabaseId = '(default)';
     }
     try {
       firestoreInstance.settings({ ignoreUndefinedProperties: true });
@@ -122,6 +139,56 @@ function initFirebaseAdmin() {
 function getFirestoreError() {
   initFirebaseAdmin();
   return lastFirestoreError;
+}
+
+function getFirestoreDiagnostics() {
+  initFirebaseAdmin();
+  return {
+    active: Boolean(firestoreInstance),
+    mode: firestoreInstance ? 'firestore' : 'temporary_local_fallback',
+    projectId: activeFirestoreProjectId || null,
+    databaseId: activeFirestoreDatabaseId || null,
+    error: lastFirestoreError || null
+  };
+}
+
+async function verifyFirestoreConnection() {
+  initFirebaseAdmin();
+  if (!firestoreInstance) {
+    return {
+      ok: false,
+      active: false,
+      mode: 'temporary_local_fallback',
+      projectId: activeFirestoreProjectId || null,
+      databaseId: activeFirestoreDatabaseId || null,
+      error: lastFirestoreError || 'FIREBASE_SERVICE_ACCOUNT_JSON is not set in Vercel Environment Variables.'
+    };
+  }
+  try {
+    const pingRef = firestoreInstance.collection('businessSettings').doc('health_ping');
+    const now = new Date().toISOString();
+    await pingRef.set({ ok: true, checkedAt: now }, { merge: true });
+    const snap = await pingRef.get();
+    return {
+      ok: snap.exists,
+      active: true,
+      mode: 'firestore',
+      projectId: activeFirestoreProjectId || null,
+      databaseId: activeFirestoreDatabaseId || '(default)',
+      checkedAt: now,
+      error: null
+    };
+  } catch (err) {
+    lastFirestoreError = err.message || 'Firestore read/write failed';
+    return {
+      ok: false,
+      active: true,
+      mode: 'firestore_error',
+      projectId: activeFirestoreProjectId || null,
+      databaseId: activeFirestoreDatabaseId || '(default)',
+      error: lastFirestoreError
+    };
+  }
 }
 
 function getLocalStore() {
@@ -359,6 +426,8 @@ async function saveIntegrationSecrets(patch) {
 module.exports = {
   isFirestoreActive,
   getFirestoreError,
+  getFirestoreDiagnostics,
+  verifyFirestoreConnection,
   getStorageBucket,
   getAuthAdmin,
   newId,

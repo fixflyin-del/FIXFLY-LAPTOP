@@ -780,11 +780,13 @@
 
   async function quickSetStatus(bookingId, newStatus) {
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
         body: JSON.stringify({ action: 'update_status', bookingId, status: newStatus })
       });
-      showToast('Status updated to ' + newStatus);
+      const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
+      const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
+      showToast('Status updated to ' + newStatus + mailNote);
       closeModal();
       await switchOpsTab('tasks');
     } catch (e) { showToast(e.message, true); }
@@ -794,11 +796,13 @@
     const sel = document.getElementById('td-eng-id');
     const engId = sel ? sel.value : '';
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
         body: JSON.stringify({ action: 'update_status', bookingId, assignedEngineerId: engId })
       });
-      showToast('Engineer updated.');
+      const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
+      const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
+      showToast('Engineer updated' + mailNote);
       closeModal();
       await switchOpsTab('tasks');
     } catch (e) { showToast(e.message, true); }
@@ -1332,12 +1336,23 @@
             </div>
 
             <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
-              <h3 class="text-base font-extrabold text-brandNavy font-heading">Cloud Sync &amp; Server Status</h3>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-base font-extrabold text-brandNavy font-heading">Cloud Sync &amp; Server Status</h3>
+                <button type="button" onclick="FixflyAdmin.testFirestore()" class="px-2.5 py-1.5 rounded-xl bg-brandNavy text-white text-[11px] font-bold cursor-pointer">Test Firestore</button>
+              </div>
               ${(!r.firebaseAdmin || r.firebaseAdmin.status !== 'configured') ? `
-                <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 space-y-1">
-                  <div class="font-extrabold">Desktop ↔ Mobile ↔ App Real-Time Sync Setup</div>
-                  <div>Add <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> and <code>FIREBASE_DATABASE_ID</code> in Vercel → Settings → Environment Variables, then Redeploy for 100% live cross-device sync.</div>
-                </div>` : ''}
+                <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 space-y-1.5">
+                  <div class="font-extrabold">⚠️ Temporary Memory Mode (Refresh par Keys &amp; Data Reset Hoga)</div>
+                  <div>Vercel par permanent save &amp; auto-sync ke liye <strong>Vercel → Settings → Environment Variables</strong> me add karke <strong>Redeploy</strong> karein:</div>
+                  <div class="font-mono text-[10px] bg-white/80 rounded-lg p-2 border border-rose-200 space-y-0.5 select-all">
+                    <div>FIREBASE_SERVICE_ACCOUNT_JSON = &lt;Firebase Service Account JSON&gt;</div>
+                    <div>FIREBASE_DATABASE_ID = ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21</div>
+                    <div>RESEND_API_KEY = re_...</div>
+                  </div>
+                </div>` : `
+                <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-bold">
+                  ✓ Cloud Firestore Active — All tasks, bookings &amp; API keys save permanently across refresh &amp; all devices.
+                </div>`}
               ${Object.entries({
                 'Firebase Firestore DB': r.firebaseAdmin,
                 'Email Auto-Send': r.email,
@@ -1354,6 +1369,22 @@
           </div>
         </div>
       </div>`;
+  }
+
+  async function testFirestore() {
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'test_firestore' })
+      });
+      const f = res.firestore || {};
+      if (f.ok && f.active) {
+        showToast('Cloud Firestore Connected ✓ (' + (f.projectId || 'Firebase') + ' / ' + (f.databaseId || '(default)') + ')');
+      } else {
+        showToast(f.error || 'Firestore not connected — add FIREBASE_SERVICE_ACCOUNT_JSON in Vercel Env Vars.', true);
+      }
+      await switchOpsTab('settings');
+    } catch (e) { showToast(e.message, true); }
   }
 
   async function saveIntegrations(event) {
@@ -1376,7 +1407,11 @@
           }
         })
       });
-      showToast('Integration config saved! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ', WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending'));
+      if (res.persistedToCloud) {
+        showToast('Saved permanently in Cloud Firestore! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ', WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending'));
+      } else {
+        showToast('Saved in temporary memory only! Add FIREBASE_SERVICE_ACCOUNT_JSON in Vercel Env Vars so keys never reset on refresh.', true);
+      }
       await switchOpsTab('settings');
     } catch (e) { showToast(e.message, true); }
   }
@@ -2054,6 +2089,7 @@
     retryNotification,
     saveSettings,
     saveIntegrations,
+    testFirestore,
     sendTestNotif,
     toggleAlertsDropdown,
     markAllAlertsRead,

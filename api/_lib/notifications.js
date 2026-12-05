@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('./db');
-const { formatInr, formatDisplayDate, normalizePhone } = require('./config');
+const { formatInr, formatDisplayDate, normalizePhone, normalizeEmail } = require('./config');
 
 let nodemailer = null;
 try {
@@ -73,24 +73,27 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
   const replyTo = cfg.emailReplyTo;
 
   if (cfg.resendApiKey) {
+    const resendPayload = {
+      from,
+      to: Array.isArray(to) ? to : [to],
+      subject,
+      html,
+      text
+    };
+    if (replyTo) resendPayload.reply_to = replyTo;
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      resendPayload.attachments = attachments.map(a => ({
+        filename: a.filename,
+        content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content
+      }));
+    }
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${cfg.resendApiKey}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        from,
-        to: Array.isArray(to) ? to : [to],
-        reply_to: replyTo,
-        subject,
-        html,
-        text,
-        attachments: attachments.map(a => ({
-          filename: a.filename,
-          content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content
-        }))
-      })
+      body: JSON.stringify(resendPayload)
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.message || data.error || `Resend API error ${resp.status}`);
@@ -329,7 +332,7 @@ function escapeHtml(val) {
     .replace(/'/g, '&#39;');
 }
 
-function buildBrandedEmailHtml({ heading, customerName, code, deviceLabel, issueSummary, slotLabel, statusLabel, bodyText, trackingUrl, ctaLabel }) {
+function buildBrandedEmailHtml({ heading, customerName, code, deviceLabel, issueSummary, slotLabel, statusLabel, engineerName = '', bodyText, trackingUrl, ctaLabel }) {
   const safeUrl = trackingUrl || 'https://fixfly.in/my-bookings';
   return `<!DOCTYPE html>
 <html>
@@ -347,6 +350,7 @@ function buildBrandedEmailHtml({ heading, customerName, code, deviceLabel, issue
         <div style="margin-bottom:6px;"><span style="color:#64748b;">Device / Model:</span> <strong>${escapeHtml(deviceLabel || 'Computer / Laptop')}</strong></div>
         <div style="margin-bottom:6px;"><span style="color:#64748b;">Issue:</span> ${escapeHtml(issueSummary || 'Service Request')}</div>
         <div style="margin-bottom:6px;"><span style="color:#64748b;">Schedule:</span> ${escapeHtml(slotLabel || 'Flexible / Earliest Available')}</div>
+        ${engineerName ? `<div style="margin-bottom:6px;"><span style="color:#64748b;">Assigned Engineer:</span> <strong style="color:#0f172a;">${escapeHtml(engineerName)}</strong></div>` : ''}
         <div><span style="color:#64748b;">Status:</span> <strong style="color:#0879D1;">${escapeHtml(statusLabel || 'Confirmed')}</strong></div>
       </div>
       <div style="text-align:center;margin:22px 0;">
@@ -384,6 +388,11 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
   const trackingUrl = accessUrl || 'https://fixfly.in/my-bookings';
   const custName = (customer && customer.name) || booking.customerName || 'Customer';
 
+  const engLabel = booking.assignedEngineerName
+    ? `${booking.assignedEngineerName}${booking.assignedEngineerPhoneShared ? ' (' + booking.assignedEngineerPhoneShared + ')' : ''}`
+    : '';
+  const statusNow = booking.status || 'Confirmed';
+
   const copyMap = {
     booking_confirmed: {
       heading: `Booking Registered (${code})`,
@@ -392,6 +401,22 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
       text: `Hello ${custName}, your Fixfly booking ${code} is registered.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView Booking Details & Live Status: ${trackingUrl}\nHelpline: 9931354354`,
       ctaLabel: 'View Booking Details & Status →',
       params: [custName, code, `${deviceLabel} | ${issueText}`.slice(0, 180), trackingUrl]
+    },
+    booking_status_updated: {
+      heading: `Booking Status Updated: ${statusNow} (${code})`,
+      subject: `Booking ${code} Status: ${statusNow} — Fixfly Innovations`,
+      bodyText: `Your Fixfly service booking ${code} status is now "${statusNow}".${engLabel ? ' Assigned Engineer: ' + engLabel + '.' : ''}${extraNote ? ' ' + extraNote : ''} You can track live updates anytime below.`,
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) status is now ${statusNow}.${engLabel ? ' Engineer: ' + engLabel + '.' : ''} View live status: ${trackingUrl}`,
+      ctaLabel: 'View Live Booking Status →',
+      params: [custName, code, statusNow, trackingUrl]
+    },
+    engineer_assigned: {
+      heading: `Engineer Assigned (${code})`,
+      subject: `Engineer Assigned for Booking ${code} — Fixfly Innovations`,
+      bodyText: `${engLabel ? `Fixfly engineer ${engLabel} has been assigned to your doorstep booking ${code}.` : `Your Fixfly booking ${code} has been updated.`}${extraNote ? ' ' + extraNote : ''} View live booking details below.`,
+      text: `Hello ${custName}, engineer ${engLabel || 'Fixfly Technician'} has been assigned to your Fixfly booking ${code} (${deviceLabel}). Status: ${statusNow}. View details: ${trackingUrl}`,
+      ctaLabel: 'View Engineer & Booking Details →',
+      params: [custName, code, engLabel || 'Fixfly Engineer', trackingUrl]
     },
     booking_rescheduled: {
       heading: `Booking Rescheduled (${code})`,
@@ -411,11 +436,15 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     },
     booking_completed: {
       heading: `Service Completed & Invoice Ready (${code})`,
-      subject: `Service Completed & Standard Invoice ${invoice ? invoice.invoiceNumber : ''} (${code}) — Fixfly`,
-      bodyText: `Your Fixfly repair ${code} is completed. Total: ${invoice ? formatInr(invoice.grandTotal) : '-'}, Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}, Balance: ${invoice ? formatInr(invoice.balanceDue) : '-'}.`,
-      text: `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. Total: ${invoice ? formatInr(invoice.grandTotal) : '-'}. Paid: ${invoice ? formatInr(invoice.amountPaid) : '-'}. Balance: ${invoice ? formatInr(invoice.balanceDue) : '-'}. View invoice & warranty: ${trackingUrl}`,
+      subject: `Service Completed${invoice ? ` & Standard Invoice ${invoice.invoiceNumber}` : ''} (${code}) — Fixfly`,
+      bodyText: invoice
+        ? `Your Fixfly repair ${code} is completed. Total: ${formatInr(invoice.grandTotal)}, Paid: ${formatInr(invoice.amountPaid)}, Balance: ${formatInr(invoice.balanceDue)}.`
+        : `Your Fixfly repair ${code} has been marked Completed. View details and warranty anytime using the button below.`,
+      text: invoice
+        ? `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. Total: ${formatInr(invoice.grandTotal)}. Paid: ${formatInr(invoice.amountPaid)}. Balance: ${formatInr(invoice.balanceDue)}. View invoice & warranty: ${trackingUrl}`
+        : `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. View details: ${trackingUrl}`,
       ctaLabel: 'View Invoice & Warranty →',
-      params: [custName, code, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.grandTotal) : '-']
+      params: [custName, code, invoice ? invoice.invoiceNumber : code, invoice ? formatInr(invoice.grandTotal) : 'Completed']
     },
     payment_update: {
       heading: `Payment Update (${code})`,
@@ -440,12 +469,18 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     ? [{ filename: `${invoice.invoiceNumber}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }]
     : [];
 
-  if (customer && customer.email) {
+  const recipientEmail = normalizeEmail((customer && customer.email) || (booking && booking.customerEmail) || '');
+  const recipientPhoneE164 = (customer && customer.phoneE164)
+    || (booking && booking.customerPhoneE164)
+    || normalizePhone((customer && customer.phoneDisplay) || (booking && booking.customerPhone) || '').e164
+    || '';
+
+  if (recipientEmail) {
     results.email = await dispatchEmail({
       bookingId: booking.id,
-      customerId: customer.id,
+      customerId: (customer && customer.id) || booking.customerId || null,
       templateKey: eventKey,
-      to: customer.email,
+      to: recipientEmail,
       subject: cfg.subject,
       text: cfg.text,
       html: buildBrandedEmailHtml({
@@ -455,7 +490,8 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
         deviceLabel,
         issueSummary: issueText,
         slotLabel: slot,
-        statusLabel: booking.status || 'New',
+        statusLabel: statusNow,
+        engineerName: engLabel,
         bodyText: cfg.bodyText,
         trackingUrl,
         ctaLabel: cfg.ctaLabel
@@ -464,12 +500,12 @@ async function notifyBookingEvent(eventKey, { booking, customer, invoice = null,
     });
   }
 
-  if (customer && customer.phoneE164 && booking.whatsappOptIn !== false) {
+  if (recipientPhoneE164 && booking.whatsappOptIn !== false) {
     results.whatsapp = await dispatchWhatsApp({
       bookingId: booking.id,
-      customerId: customer.id,
+      customerId: (customer && customer.id) || booking.customerId || null,
       templateKey: eventKey,
-      toPhoneE164: customer.phoneE164,
+      toPhoneE164: recipientPhoneE164,
       bodyParams: cfg.params,
       fallbackText: cfg.text
     });

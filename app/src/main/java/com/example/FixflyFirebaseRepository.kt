@@ -29,11 +29,6 @@ class FixflyFirebaseRepository(private val context: Context) {
 
   private val tag = "FixflyFirebaseRepo"
 
-  private fun resolveStringResource(name: String, fallback: String): String {
-    val resId = context.resources.getIdentifier(name, "string", context.packageName)
-    return if (resId != 0) context.getString(resId) else fallback
-  }
-
   val isInitialized: Boolean by lazy {
     try {
       FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
@@ -46,11 +41,7 @@ class FixflyFirebaseRepository(private val context: Context) {
   val auth: FirebaseAuth by lazy { Firebase.auth }
 
   val firestore: FirebaseFirestore by lazy {
-    val dbId = resolveStringResource(
-      "firestore_database_id",
-      "ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21"
-    )
-    FirebaseFirestore.getInstance(dbId)
+    FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
   }
 
   fun observeAuthUser(): Flow<FirebaseUser?> = callbackFlow {
@@ -63,10 +54,7 @@ class FixflyFirebaseRepository(private val context: Context) {
 
   suspend fun signInWithGoogle(activityContext: Context): Result<FirebaseUser> {
     return try {
-      val serverClientId = resolveStringResource("default_web_client_id", "")
-      if (serverClientId.isBlank()) {
-        return Result.failure(IllegalStateException("Google Sign-In client ID not configured"))
-      }
+      val serverClientId = context.getString(R.string.default_web_client_id)
       val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
       val request = GetCredentialRequest.Builder()
         .addCredentialOption(googleOption)
@@ -87,6 +75,7 @@ class FixflyFirebaseRepository(private val context: Context) {
         Result.failure(IllegalStateException("Unsupported credential type"))
       }
     } catch (e: GetCredentialCancellationException) {
+      Log.w("Auth", "Google Sign-In cancelled by user or config check: ${e.message}")
       Result.failure(e)
     } catch (e: Exception) {
       Log.w(tag, "Google Sign-In failed: ${e.message}")
