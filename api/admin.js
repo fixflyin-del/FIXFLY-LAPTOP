@@ -9,6 +9,7 @@ const {
   ALLOWED_PUBLIC_SETTING_KEYS,
   FORBIDDEN_SETTING_PATTERN,
   FAST2SMS_WHATSAPP_ENDPOINT,
+  WHATSAPP_BUTTON_URL_PARAM_OPTIONS,
   WHATSAPP_SUPPORTED_VARIABLES,
   WHATSAPP_TEMPLATE_SPECS,
   getTodayIstYmd,
@@ -435,6 +436,7 @@ module.exports = async function handler(req, res) {
             fast2smsSenderNumber: cfg.fast2smsSenderNumber,
             whatsappAdminRecipients: cfg.whatsappAdminRecipients,
             whatsappTemplates: cfg.whatsappTemplatesList,
+            whatsappButtonUrlParamOptions: WHATSAPP_BUTTON_URL_PARAM_OPTIONS,
             availableTemplateVariables: WHATSAPP_SUPPORTED_VARIABLES,
             adminAlertEmails: cfg.adminAlertEmails
           }
@@ -757,11 +759,13 @@ module.exports = async function handler(req, res) {
 
         if (incoming.whatsappTemplates && typeof incoming.whatsappTemplates === 'object' && !Array.isArray(incoming.whatsappTemplates)) {
           const existingSecrets = await db.getIntegrationSecrets();
-          const prevMap = existingSecrets && existingSecrets.whatsappTemplates && typeof existingSecrets.whatsappTemplates === 'object'
-            ? existingSecrets.whatsappTemplates
-            : {};
+          const prevClean = sanitizeTemplateMappingInput(
+            existingSecrets && existingSecrets.whatsappTemplates && typeof existingSecrets.whatsappTemplates === 'object'
+              ? existingSecrets.whatsappTemplates
+              : {}
+          );
           const cleanedTemplates = sanitizeTemplateMappingInput(incoming.whatsappTemplates);
-          patch.whatsappTemplates = Object.assign({}, prevMap, cleanedTemplates);
+          patch.whatsappTemplates = Object.assign({}, prevClean, cleanedTemplates);
         }
 
         await db.saveIntegrationSecrets(patch);
@@ -787,11 +791,11 @@ module.exports = async function handler(req, res) {
       if (action === 'test_notification') {
         const channel = String(body.channel || '').trim().toLowerCase();
         const to = String(body.to || '').trim();
-        const templateKey = String(body.templateKey || 'booking_confirmed').trim();
+        const templateKey = String(body.templateKey || 'newbooking').trim();
         const sampleVariables = body.sampleVariables && typeof body.sampleVariables === 'object' ? body.sampleVariables : {};
         if (!to) return sendError(res, 400, 'Recipient email or WhatsApp number is required.');
         try {
-          const result = await sendTestNotification({ channel, to, templateKey, sampleVariables });
+          const result = await sendTestNotification({ channel, to, templateKey, sampleVariables, req });
           return sendJson(res, 200, { ok: true, result });
         } catch (err) {
           return sendError(res, 400, err.message || 'Test notification failed.');

@@ -4,7 +4,7 @@ const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const { normalizePhone, normalizeEmail } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
-const { dispatchEmail, dispatchWhatsApp } = require('./_lib/notifications');
+const { dispatchEmail } = require('./_lib/notifications');
 const bookingsHandler = require('./bookings');
 
 function extractDigits10(val) {
@@ -174,21 +174,11 @@ module.exports = async function handler(req, res) {
               html: `<div style="font-family:sans-serif;color:#0f172a;line-height:1.6;"><h2 style="color:#072242;">Fixfly Innovations Pvt. Ltd.</h2><p>Use this single-use verification link (valid for 15 minutes) to view your Fixfly bookings, standard service invoices, and warranty details:</p><p><a href="${link.url}" style="display:inline-block;padding:10px 18px;background:#0679cc;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:bold;">Open My Bookings</a></p><p style="font-size:12px;color:#64748b;">If you did not request this link, you can safely ignore this email.</p></div>`
             });
           }
-
-          if (customer.phoneE164) {
-            await dispatchWhatsApp({
-              customerId: customer.id,
-              templateKey: 'access_link',
-              toPhoneE164: customer.phoneE164,
-              bodyParams: [customer.name || 'Customer', link.url],
-              fallbackText: msgText
-            });
-          }
         }
 
         return sendJson(res, 200, {
           ok: true,
-          message: 'If a matching Fixfly booking exists, a single-use 15-minute verification link has been sent via WhatsApp/Email.'
+          message: 'If a matching Fixfly booking exists, a single-use 15-minute verification link has been sent to your registered Email.'
         });
       }
 

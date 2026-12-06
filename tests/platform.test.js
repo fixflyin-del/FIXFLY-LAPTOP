@@ -747,8 +747,10 @@ test('13. Official WhatsApp Cloud API Webhook (GET verify, HMAC-SHA256 POST, del
     assert.equal(inbound.customerId, customerAId);
     assert.equal(inbound.body, 'Please arrive around 4 PM today.');
 
-    const adminWaAlert = notifView.data.logs.find(l => l.channel === 'whatsapp' && l.templateKey === 'admin_new_booking' && l.recipient === '+919931354354');
-    assert.ok(adminWaAlert, 'Admin WhatsApp booking alert must be dispatched & logged');
+    const custNewWa = notifView.data.logs.find(l => l.channel === 'whatsapp' && l.templateKey === 'newbooking' && l.bookingId === alertBooking.data.booking.id);
+    assert.ok(custNewWa, 'Customer newbooking WhatsApp notification must be logged');
+    const blockedAdminWa = notifView.data.logs.find(l => l.channel === 'whatsapp' && l.templateKey === 'admin_new_booking');
+    assert.equal(blockedAdminWa, undefined, 'Unapproved admin_new_booking WhatsApp template must NOT be dispatched');
   } finally {
     if (prevVerify === undefined) delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN; else process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = prevVerify;
     if (prevSecret === undefined) delete process.env.WHATSAPP_APP_SECRET; else process.env.WHATSAPP_APP_SECRET = prevSecret;
@@ -1959,7 +1961,7 @@ test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, E
   assert.ok(mainKt.includes('if (BuildConfig.DEBUG) "$LOCAL_APP_ORIGIN/admin.html"'), 'Google AI Studio preview (DEBUG build) must launch Fixfly Admin app by default');
 });
 
-test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 template mappings, exact Direct Booking Access URL, duplicate prevention, Test WA & secret redaction', async () => {
+test('29. Fast2SMS WhatsApp API strict 6 approved templates, View My Booking URL button parameter, unapproved template blocking, duplicate prevention & secret redaction', async () => {
   const http = require('http');
   const notificationsLib = require('../api/_lib/notifications');
   const receivedCalls = [];
@@ -2004,18 +2006,18 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
   delete process.env.FAST2SMS_API_KEY;
 
   try {
-    // 1) Save Fast2SMS credentials + all 10 template mappings via Admin Settings API
-    const allTenTemplates = {
-      booking_confirmed: { enabled: true, messageId: '10001', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate', 'taskLink'] },
-      admin_created_task: { enabled: true, messageId: '10002', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate', 'taskLink'] },
-      booking_rescheduled: { enabled: true, messageId: '10003', variables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime', 'taskLink'] },
-      booking_cancelled: { enabled: true, messageId: '10004', variables: ['customerName', 'bookingId', 'reason', 'adminContact'] },
-      payment_completed: { enabled: true, messageId: '10005', variables: ['customerName', 'bookingId', 'paymentAmount', 'invoiceLink'] },
-      service_started: { enabled: true, messageId: '10006', variables: ['customerName', 'bookingId', 'deviceModel', 'engineerName', 'taskLink'] },
-      booking_completed: { enabled: true, messageId: '10007', variables: ['customerName', 'bookingId', 'paymentAmount', 'taskLink'] },
-      invoice_generated: { enabled: true, messageId: '10008', variables: ['customerName', 'bookingId', 'invoiceNumber', 'paymentAmount', 'invoiceLink'] },
-      warranty_update: { enabled: true, messageId: '10009', variables: ['customerName', 'bookingId', 'status', 'taskLink'] },
-      admin_new_booking: { enabled: true, messageId: '10010', variables: ['bookingId', 'customerName', 'customerPhone', 'deviceModel', 'bookingDate'] }
+    // 1) Save Fast2SMS credentials + ONLY the 6 approved templates (and confirm unapproved keys like payment_completed / booknow are stripped)
+    const sixApprovedTemplates = {
+      newbooking: { enabled: true, messageId: '60001', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+      engineer_assigned: { enabled: true, messageId: '60002', variables: ['customerName', 'bookingId', 'engineerName', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+      booking_cancelled: { enabled: true, messageId: '60003', variables: ['customerName', 'bookingId', 'reason'], buttonUrlParam: 'bookingTrackCode' },
+      booking_rescheduled: { enabled: true, messageId: '60004', variables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime'], buttonUrlParam: 'bookingTrackCode' },
+      booking_completed: { enabled: true, messageId: '60005', variables: ['customerName', 'bookingId', 'paymentAmount'], buttonUrlParam: 'bookingTrackCode' },
+      warranty_support_booking: { enabled: true, messageId: '60006', variables: ['customerName', 'bookingId', 'originalBookingId', 'deviceModel'], buttonUrlParam: 'bookingTrackCode' },
+      // Attempt to inject unapproved legacy keys — MUST be rejected/stripped
+      payment_completed: { enabled: true, messageId: '99991', variables: ['customerName'] },
+      booknow: { enabled: true, messageId: '99992', variables: ['customerName'] },
+      admin_new_booking: { enabled: true, messageId: '99993', variables: ['bookingId'] }
     };
 
     const saveRes = await reqJson('/api/admin', {
@@ -2026,24 +2028,31 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
         integrations: {
           fast2smsApiKey: testApiKey,
           fast2smsSenderNumber: '+919931354354',
-          whatsappAdminRecipients: '+919931354354',
-          whatsappTemplates: allTenTemplates
+          whatsappTemplates: sixApprovedTemplates
         }
       }
     });
     assert.equal(saveRes.status, 200);
     assert.equal(saveRes.data.whatsappConfigured, true);
-    assert.equal(saveRes.data.configuredTemplatesCount, 10);
+    assert.equal(saveRes.data.configuredTemplatesCount, 6, 'Exactly 6 approved WhatsApp templates must be saved');
 
-    // Verify GET settings exposes all 10 templates and zero raw API key
+    // Verify GET settings exposes STRICTLY the 6 approved template keys and zero raw API key
     const getSet = await reqJson('/api/admin?view=settings', { token: adminToken });
     assert.equal(getSet.status, 200);
-    assert.equal(getSet.data.integrationConfig.whatsappTemplates.length, 10);
+    const tplKeys = getSet.data.integrationConfig.whatsappTemplates.map(t => t.key);
+    assert.deepEqual(tplKeys, [
+      'newbooking',
+      'engineer_assigned',
+      'booking_cancelled',
+      'booking_rescheduled',
+      'booking_completed',
+      'warranty_support_booking'
+    ], 'Admin Settings must expose ONLY the 6 approved WhatsApp templates');
+    assert.ok(Array.isArray(getSet.data.integrationConfig.whatsappButtonUrlParamOptions) && getSet.data.integrationConfig.whatsappButtonUrlParamOptions.length >= 4);
     assert.equal(getSet.data.integrationConfig.hasFast2smsApiKey, true);
-    assert.equal(getSet.data.integrationConfig.fast2smsSenderNumber, '+919931354354');
     assert.ok(!JSON.stringify(getSet.data).includes(testApiKey), 'Settings API must NEVER leak Fast2SMS API key');
 
-    // 2) Live Test WhatsApp sends via Fast2SMS with raw Authorization header (NO Bearer), exact message_id & 10-digit numbers
+    // 2) Live Test WhatsApp sends via Fast2SMS with raw Authorization header (NO Bearer), exact message_id & View My Booking button suffix appended last
     const testWa = await reqJson('/api/admin', {
       method: 'POST',
       token: adminToken,
@@ -2051,35 +2060,53 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
         action: 'test_notification',
         channel: 'whatsapp',
         to: '+91 9820998877',
-        templateKey: 'booking_confirmed'
+        templateKey: 'newbooking'
       }
     });
     assert.equal(testWa.status, 200);
     assert.equal(testWa.data.result.status, 'sent');
     assert.equal(testWa.data.result.provider, 'fast2sms');
     assert.equal(testWa.data.result.httpStatus, 200);
-    assert.equal(testWa.data.result.apiResponse.status, true);
+    assert.equal(testWa.data.result.buttonUrlParam, 'bookingTrackCode');
+    const testBtnCode = testWa.data.result.buttonUrlParamValue;
+    assert.match(String(testBtnCode || ''), /^FF-\d{4}-\d+$/, 'Test WA View My Booking button param must be a real FF-YYYY-XXXX booking code');
+    assert.ok(String(testWa.data.result.buttonResolvedUrl || '').endsWith('/t/' + testBtnCode));
 
     const lastTestCall = receivedCalls[receivedCalls.length - 1];
     assert.equal(lastTestCall.authHeader, testApiKey, 'Fast2SMS requires raw API key in Authorization header (not Bearer)');
-    assert.equal(lastTestCall.messageId, '10001');
+    assert.equal(lastTestCall.messageId, '60001');
     assert.equal(lastTestCall.numbers, '9820998877');
-    assert.equal(lastTestCall.phoneNumberId, null, 'Optional phone_number_id must NOT be sent unless configured');
-    assert.ok(lastTestCall.variablesValues.includes('FF-2026-TEST') && lastTestCall.variablesValues.includes('|'));
+    assert.equal(lastTestCall.phoneNumberId, null);
+    const testParts = lastTestCall.variablesValues.split('|');
+    assert.equal(testParts[testParts.length - 1], testBtnCode, 'Dynamic View My Booking URL button parameter must be appended last in variables_values');
 
-    // 3) Missing required variable returns clear error without hitting Fast2SMS
+    // 3) Unapproved templates (payment_completed, booknow, invoice_generated, service_started, admin_new_booking, access_link, warranty_update) MUST NEVER hit Fast2SMS
+    const callsBeforeBlocked = receivedCalls.length;
+    for (const blockedKey of ['payment_completed', 'booknow', 'invoice_generated', 'service_started', 'admin_new_booking', 'access_link', 'warranty_update']) {
+      const blockedRes = await notificationsLib.dispatchWhatsApp({
+        templateKey: blockedKey,
+        toPhoneE164: '+919820998877',
+        variableContext: { customerName: 'Blocked Check', bookingId: 'FF-2026-9999', bookingTrackCode: 'FF-2026-9999', taskLink: 'https://fixfly.in/t/FF-2026-9999' },
+        skipDedupe: true
+      });
+      assert.equal(blockedRes.status, 'skipped', `Template ${blockedKey} must be skipped`);
+      assert.ok(String(blockedRes.reason || '').includes('6 approved templates'), `Template ${blockedKey} must cite the strict 6 approved templates restriction`);
+    }
+    assert.equal(receivedCalls.length, callsBeforeBlocked, 'Unapproved templates must NEVER call Fast2SMS');
+
+    // 4) Missing required variable returns clear error without hitting Fast2SMS
     const beforeMissingCount = receivedCalls.length;
     const missingRes = await notificationsLib.dispatchWhatsApp({
-      templateKey: 'booking_confirmed',
+      templateKey: 'newbooking',
       toPhoneE164: '+919820998877',
       variableContext: { customerName: 'Test Only' },
       skipDedupe: true
     });
     assert.equal(missingRes.status, 'failed');
-    assert.ok(missingRes.error.includes('Missing required WhatsApp template variable'), 'Missing variable must return clear error');
-    assert.equal(receivedCalls.length, beforeMissingCount, 'Fast2SMS must NOT be called when required template variables are missing');
+    assert.ok(missingRes.error.includes('Missing required WhatsApp template variable'));
+    assert.equal(receivedCalls.length, beforeMissingCount);
 
-    // 4) Customer booking -> booking_confirmed (with exact /t/FF-... Direct Booking Access URL) + admin_new_booking alert
+    // 5) Full lifecycle of normal booking events firing approved WhatsApp templates (newbooking, engineer_assigned, booking_rescheduled, booking_completed, booking_cancelled)
     const createCust = await reqJson('/api/bookings', {
       method: 'POST',
       body: {
@@ -2102,14 +2129,11 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
     const expectedDirectUrl = createCust.data.trackingUrl;
     assert.ok(expectedDirectUrl.endsWith('/t/' + b1.bookingCode));
 
-    const custConfirmCall = receivedCalls.find(c => c.messageId === '10001' && c.numbers === '9820112233');
-    assert.ok(custConfirmCall, 'Customer booking must trigger booking_confirmed via Fast2SMS');
-    assert.ok(custConfirmCall.variablesValues.includes(expectedDirectUrl), 'WhatsApp template MUST pass exact existing Direct Booking Access URL');
+    const newBookingCall = receivedCalls.find(c => c.messageId === '60001' && c.numbers === '9820112233' && c.variablesValues.endsWith('|' + b1.bookingCode));
+    assert.ok(newBookingCall, 'New Booking must trigger newbooking (60001) with View My Booking URL suffix last');
+    assert.ok(!newBookingCall.variablesValues.includes('/my-bookings'), 'Must NEVER send generic /my-bookings URL');
 
-    const adminNewCall = receivedCalls.find(c => c.messageId === '10010' && c.numbers === '9931354354' && c.variablesValues.includes(b1.bookingCode));
-    assert.ok(adminNewCall, 'Customer booking must trigger admin_new_booking alert to Admin WhatsApp');
-
-    // 5) Admin created task -> admin_created_task (10002) + admin alert
+    // Admin created task ALSO triggers approved `newbooking` (60001)
     const createAdm = await reqJson('/api/bookings', {
       method: 'POST',
       token: adminToken,
@@ -2128,25 +2152,28 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
     });
     assert.equal(createAdm.status, 201);
     const b2 = createAdm.data.booking;
-    assert.ok(receivedCalls.some(c => c.messageId === '10002' && c.numbers === '9820334455' && c.variablesValues.includes(createAdm.data.trackingUrl)), 'Admin created task must fire admin_created_task with exact direct link');
+    assert.ok(receivedCalls.some(c => c.messageId === '60001' && c.numbers === '9820334455' && c.variablesValues.endsWith('|' + b2.bookingCode)), 'Admin created task must fire approved newbooking with customer View My Booking suffix');
 
-    // 6) Service Started (In Progress -> 10006), Rescheduled (10003), Completed (10007) + Invoice Generated (10008), Payment Completed (10005), Warranty Update (10009), Cancelled (10004)
-    const startRes = await reqJson('/api/bookings', {
+    // Engineer Assigned -> engineer_assigned (60002)
+    const assignRes = await reqJson('/api/bookings', {
       method: 'PATCH',
       token: adminToken,
       body: { action: 'update_status', bookingId: b1.id, status: 'In Progress', assignedEngineerName: 'Amit Verma' }
     });
-    assert.equal(startRes.status, 200);
-    assert.ok(receivedCalls.some(c => c.messageId === '10006' && c.numbers === '9820112233' && c.variablesValues.includes('Amit Verma')), 'In Progress must trigger service_started');
+    assert.equal(assignRes.status, 200);
+    assert.ok(receivedCalls.some(c => c.messageId === '60002' && c.numbers === '9820112233' && c.variablesValues.includes('Amit Verma') && c.variablesValues.endsWith('|' + b1.bookingCode)), 'Assigning engineer must trigger engineer_assigned (60002) with View My Booking button suffix');
 
+    // Booking Rescheduled -> booking_rescheduled (60004)
     const reschedRes = await reqJson('/api/bookings', {
       method: 'PATCH',
       token: adminToken,
       body: { action: 'reschedule', bookingId: b1.id, newDate: '2026-12-30', newTime: '03:00 PM - 06:00 PM', reason: 'Part arrival' }
     });
     assert.equal(reschedRes.status, 200);
-    assert.ok(receivedCalls.some(c => c.messageId === '10003' && c.numbers === '9820112233'), 'Reschedule must trigger booking_rescheduled');
+    assert.ok(receivedCalls.some(c => c.messageId === '60004' && c.numbers === '9820112233' && c.variablesValues.endsWith('|' + b1.bookingCode)), 'Reschedule must trigger booking_rescheduled (60004) with View My Booking button suffix');
 
+    // Booking Completed -> booking_completed (60005) — and NO extra invoice_generated WhatsApp call
+    const callsBeforeComp = receivedCalls.length;
     const compRes = await reqJson('/api/bookings', {
       method: 'POST',
       token: adminToken,
@@ -2163,41 +2190,88 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
     });
     assert.equal(compRes.status, 200);
     const invId = compRes.data.invoice.id;
-    assert.ok(receivedCalls.some(c => c.messageId === '10007' && c.numbers === '9820112233'), 'Complete must trigger booking_completed');
-    assert.ok(receivedCalls.some(c => c.messageId === '10008' && c.numbers === '9820112233' && c.variablesValues.includes(compRes.data.invoice.invoiceNumber)), 'Complete with invoice must trigger invoice_generated');
+    const compWaCalls = receivedCalls.slice(callsBeforeComp);
+    assert.equal(compWaCalls.length, 1, 'Completion must trigger ONLY booking_completed on WhatsApp (no invoice_generated)');
+    assert.equal(compWaCalls[0].messageId, '60005');
+    assert.ok(compWaCalls[0].variablesValues.endsWith('|' + b1.bookingCode));
 
+    // Recording payment MUST NOT trigger any WhatsApp message (Email only; payment_completed is not in the 6 approved templates)
+    const callsBeforePay = receivedCalls.length;
     const payRes = await reqJson('/api/invoices', {
       method: 'POST',
       token: adminToken,
       body: { invoiceId: invId, amount: 1400, method: 'UPI', status: 'Received' }
     });
     assert.equal(payRes.status, 201);
-    assert.ok(receivedCalls.some(c => c.messageId === '10005' && c.numbers === '9820112233' && c.variablesValues.includes('/api/invoices?invoiceId=')), 'Payment record must trigger payment_completed with signed invoice link');
+    assert.equal(receivedCalls.length, callsBeforePay, 'Recording payment must NOT trigger any unapproved WhatsApp template');
 
-    const claimRes = await reqJson('/api/warranty', {
-      method: 'POST',
-      token: adminToken,
-      body: { actor: 'admin', bookingId: b1.id, itemId: compRes.data.booking.items[0].id, claimReason: 'Enter key double typing' }
-    });
-    assert.equal(claimRes.status, 201);
-    assert.ok(receivedCalls.some(c => c.messageId === '10009' && c.numbers === '9820112233' && c.variablesValues.includes('Submitted')), 'Warranty claim submit must trigger warranty_update');
-
+    // Booking Cancelled -> booking_cancelled (60003)
     const cancelRes = await reqJson('/api/bookings', {
       method: 'PATCH',
       token: adminToken,
       body: { action: 'cancel', bookingId: b2.id, cancellationReason: 'Customer postponed visit' }
     });
     assert.equal(cancelRes.status, 200);
-    assert.ok(receivedCalls.some(c => c.messageId === '10004' && c.numbers === '9820334455'), 'Cancel must trigger booking_cancelled');
+    assert.ok(receivedCalls.some(c => c.messageId === '60003' && c.numbers === '9820334455' && c.variablesValues.endsWith('|' + b2.bookingCode)), 'Cancel must trigger booking_cancelled (60003) with View My Booking button suffix');
 
-    // 7) Duplicate WhatsApp Prevention: identical dedupeKey must NOT hit Fast2SMS a second time
+    // 6) View My Booking Passwordless Direct Access Customer Isolation Test:
+    // Customer A's /t/<b1.bookingCode> link opens ONLY Customer A's booking without login/OTP and NEVER exposes Customer B (b2)
+    const trackRedirect = await fetch(`${baseUrl}/t/${encodeURIComponent(b1.bookingCode)}`, { redirect: 'manual' });
+    assert.equal(trackRedirect.status, 302);
+    assert.ok((trackRedirect.headers.get('location') || '').includes('/my-bookings?track=' + encodeURIComponent(b1.bookingCode)));
+    const redeemCustA = await reqJson('/api/auth', {
+      method: 'POST',
+      body: { action: 'redeem_link', token: b1.bookingCode }
+    });
+    assert.equal(redeemCustA.status, 200);
+    assert.equal(redeemCustA.data.bookingId, b1.id);
+    assert.ok(redeemCustA.data.bookings.some(x => x.id === b1.id), 'Customer A must see their own booking');
+    assert.equal(redeemCustA.data.bookings.some(x => x.id === b2.id), false, 'Customer A View My Booking link must NEVER expose Customer B bookings');
+
+    // 7) Signed token mode (bookingAccessToken) preserves full trk.<hmac> without truncation
+    const saveTokMode = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_integrations',
+        integrations: {
+          whatsappTemplates: {
+            newbooking: { enabled: true, messageId: '60001', variables: ['customerName', 'bookingId'], buttonUrlParam: 'bookingAccessToken' }
+          }
+        }
+      }
+    });
+    assert.equal(saveTokMode.status, 200);
+    const tokTest = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'test_notification', channel: 'whatsapp', to: '9820998877', templateKey: 'newbooking' }
+    });
+    assert.equal(tokTest.status, 200);
+    assert.equal(tokTest.data.result.status, 'sent');
+    assert.ok(String(tokTest.data.result.buttonUrlParamValue || '').startsWith('trk.'), 'bookingAccessToken mode must send full signed trk. token');
+    // Restore bookingTrackCode default
+    await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_integrations',
+        integrations: {
+          whatsappTemplates: {
+            newbooking: { enabled: true, messageId: '60001', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' }
+          }
+        }
+      }
+    });
+
+    // 8) Duplicate WhatsApp Prevention
     const callsBeforeDedupe = receivedCalls.length;
-    const dedupeKey = `dedupe_test_${b1.id}:booking_confirmed:9820112233:New`;
+    const dedupeKey = `dedupe_test_${b1.id}:newbooking:9820112233:New`;
     const firstSend = await notificationsLib.dispatchWhatsApp({
       bookingId: b1.id,
-      templateKey: 'booking_confirmed',
+      templateKey: 'newbooking',
       toPhoneE164: '+919820112233',
-      variableContext: { customerName: 'Aarav Joshi', bookingId: b1.bookingCode, deviceModel: 'Dell XPS 13', bookingDate: '28 Dec 2026', taskLink: expectedDirectUrl },
+      variableContext: { customerName: 'Aarav Joshi', bookingId: b1.bookingCode, deviceModel: 'Dell XPS 13', bookingDate: '28 Dec 2026', bookingTrackCode: b1.bookingCode, taskLink: expectedDirectUrl },
       dedupeKey
     });
     assert.equal(firstSend.status, 'sent');
@@ -2205,33 +2279,31 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
 
     const dupSend = await notificationsLib.dispatchWhatsApp({
       bookingId: b1.id,
-      templateKey: 'booking_confirmed',
+      templateKey: 'newbooking',
       toPhoneE164: '+919820112233',
-      variableContext: { customerName: 'Aarav Joshi', bookingId: b1.bookingCode, deviceModel: 'Dell XPS 13', bookingDate: '28 Dec 2026', taskLink: expectedDirectUrl },
+      variableContext: { customerName: 'Aarav Joshi', bookingId: b1.bookingCode, deviceModel: 'Dell XPS 13', bookingDate: '28 Dec 2026', bookingTrackCode: b1.bookingCode, taskLink: expectedDirectUrl },
       dedupeKey
     });
     assert.equal(dupSend.status, 'duplicate_skipped');
     assert.equal(dupSend.skippedDuplicate, true);
-    assert.equal(receivedCalls.length, callsBeforeDedupe + 1, 'Duplicate WhatsApp dispatch must be skipped without calling Fast2SMS');
+    assert.equal(receivedCalls.length, callsBeforeDedupe + 1);
 
-    // 8) Secret Redaction on Fast2SMS error responses & logs
+    // 9) Secret Redaction on Fast2SMS error responses
     forceApiError = true;
     const errTest = await reqJson('/api/admin', {
       method: 'POST',
       token: adminToken,
-      body: { action: 'test_notification', channel: 'whatsapp', to: '9820998877', templateKey: 'booking_confirmed' }
+      body: { action: 'test_notification', channel: 'whatsapp', to: '9820998877', templateKey: 'newbooking' }
     });
     assert.equal(errTest.status, 200);
     assert.equal(errTest.data.result.status, 'failed');
     assert.ok(!JSON.stringify(errTest.data).includes(testApiKey), 'Fast2SMS API key must be redacted from error response');
     assert.ok(errTest.data.result.error.includes('[REDACTED]'));
 
-    // 9) Admin UI verification: Meta fields removed, Fast2SMS + 10-template mapping + Test WA live viewer present
+    // 10) Admin UI verification: Meta fields removed, Fast2SMS + 6 approved templates + buttonUrlParam selector + Test WA viewer present
     const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
-    assert.ok(!adminJs.includes('int-wa-phone-id') && !adminJs.includes('int-wa-token'), 'Meta WhatsApp Cloud API inputs must be removed from Admin UI');
-    assert.ok(adminJs.includes('int-fast2sms-key') && adminJs.includes('int-fast2sms-sender') && adminJs.includes('int-wa-admin'), 'Fast2SMS inputs must be present in Admin Settings');
-    assert.ok(adminJs.includes('wa-tpl-msgid-') && adminJs.includes('wa-tpl-enabled-') && adminJs.includes('addWaTemplateVar'), '10-event Fast2SMS template mapping UI must be present');
-    assert.ok(adminJs.includes('int-test-wa-phone') && adminJs.includes('int-test-wa-template') && adminJs.includes('wa-test-response-box'), 'Test Fast2SMS WA UI & live response viewer must be present');
+    assert.ok(!adminJs.includes('int-wa-phone-id') && !adminJs.includes('int-wa-token'), 'Meta WhatsApp Cloud API inputs must be removed');
+    assert.ok(adminJs.includes('int-fast2sms-key') && adminJs.includes('wa-tpl-msgid-') && adminJs.includes('wa-tpl-btnparam-') && adminJs.includes('setWaTemplateButtonParam'), 'Admin Settings must expose Fast2SMS 6-template mapping & View My Booking button parameter selector');
   } finally {
     if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
     else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;
@@ -2241,4 +2313,208 @@ test('29. Fast2SMS WhatsApp API full migration: Authorization header, all 10 tem
   }
 });
 
+test('30. Warranty Claim creates brand-new Warranty Support Booking (preserving original booking), fires warranty_support_booking WhatsApp + full normal Support Booking lifecycle', async () => {
+  const http = require('http');
+  const receivedCalls = [];
+  const testApiKey = 'f2s_warranty_lifecycle_secret_7788';
 
+  const mockFast2SmsServer = http.createServer((req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    receivedCalls.push({
+      authHeader: req.headers['authorization'] || '',
+      messageId: parsedUrl.searchParams.get('message_id') || '',
+      numbers: parsedUrl.searchParams.get('numbers') || '',
+      variablesValues: parsedUrl.searchParams.get('variables_values') || ''
+    });
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ status: true, message: 'OK', request_id: `f2s_wsb_${receivedCalls.length}` }));
+  });
+
+  await new Promise(resolve => mockFast2SmsServer.listen(0, '127.0.0.1', resolve));
+  const mockAddr = mockFast2SmsServer.address();
+  const prevEndpointOverride = process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+  process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = `http://127.0.0.1:${mockAddr.port}/dev/whatsapp`;
+
+  try {
+    // Configure all 6 approved templates
+    await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_integrations',
+        integrations: {
+          fast2smsApiKey: testApiKey,
+          fast2smsSenderNumber: '+919931354354',
+          whatsappTemplates: {
+            newbooking: { enabled: true, messageId: '70001', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+            engineer_assigned: { enabled: true, messageId: '70002', variables: ['customerName', 'bookingId', 'engineerName', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+            booking_cancelled: { enabled: true, messageId: '70003', variables: ['customerName', 'bookingId', 'reason'], buttonUrlParam: 'bookingTrackCode' },
+            booking_rescheduled: { enabled: true, messageId: '70004', variables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime'], buttonUrlParam: 'bookingTrackCode' },
+            booking_completed: { enabled: true, messageId: '70005', variables: ['customerName', 'bookingId', 'paymentAmount'], buttonUrlParam: 'bookingTrackCode' },
+            warranty_support_booking: { enabled: true, messageId: '70006', variables: ['customerName', 'bookingId', 'originalBookingId', 'deviceModel'], buttonUrlParam: 'bookingTrackCode' }
+          }
+        }
+      }
+    });
+
+    // 1) Create and complete original booking with warranty-covered spare part
+    const origCreate = await reqJson('/api/bookings', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        source: 'customer_web',
+        customerName: 'Sonal Kulkarni',
+        customerPhone: '9820556677',
+        customerEmail: 'sonal.warranty@example.com',
+        serviceAddress: 'Hiranandani, Powai, Mumbai',
+        deviceCategory: 'Laptop',
+        deviceModel: 'HP Spectre x360',
+        issueSummary: 'SSD failure',
+        preferredDate: '2026-12-20',
+        preferredTime: '11:00 AM - 02:00 PM',
+        whatsappOptIn: true
+      }
+    });
+    assert.equal(origCreate.status, 201);
+    const origBookingId = origCreate.data.booking.id;
+    const origBookingCode = origCreate.data.booking.bookingCode;
+    const custToken = origCreate.data.customerToken;
+
+    const origComplete = await reqJson('/api/bookings', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'complete',
+        bookingId: origBookingId,
+        engineerName: 'Rajesh Sharma',
+        resolutionNote: 'Installed 1TB NVMe SSD with 1-year replacement warranty.',
+        serviceCharge: 800,
+        serviceWarrantyCode: '90_days',
+        spares: [{ partName: '1TB NVMe SSD', quantity: 1, unitPrice: 5200, warrantyCode: '1_year' }],
+        markPaidInFull: true
+      }
+    });
+    assert.equal(origComplete.status, 200);
+    const origInvoiceNumber = origComplete.data.invoice.invoiceNumber;
+    const origItemId = origComplete.data.booking.items[0].id;
+    const origCompletedAt = origComplete.data.booking.completedAt;
+
+    // 2) Customer submits a Warranty Claim -> MUST create a brand-new Support Booking & fire warranty_support_booking (70006)
+    const callsBeforeClaim = receivedCalls.length;
+    const claimRes = await reqJson('/api/warranty', {
+      method: 'POST',
+      token: custToken,
+      body: {
+        bookingId: origBookingId,
+        itemId: origItemId,
+        claimReason: 'SSD not detected intermittently during boot'
+      }
+    });
+    assert.equal(claimRes.status, 201, JSON.stringify(claimRes.data));
+    const claim = claimRes.data.claim;
+    const supportBooking = claimRes.data.supportBooking;
+    assert.ok(supportBooking && supportBooking.id, 'Warranty claim must create a brand-new Support Booking');
+    assert.notEqual(supportBooking.id, origBookingId, 'Support Booking must have a brand-new booking ID');
+    assert.notEqual(supportBooking.bookingCode, origBookingCode, 'Support Booking must have a brand-new unique FF-YYYY-XXXX code');
+    assert.equal(supportBooking.bookingType, 'Warranty Support');
+    assert.equal(supportBooking.isWarrantySupport, true);
+    assert.equal(supportBooking.originalBookingId, origBookingId);
+    assert.equal(supportBooking.originalBookingCode, origBookingCode);
+    assert.equal(supportBooking.warrantyClaimId, claim.id);
+    assert.equal(supportBooking.status, 'New');
+    assert.equal(claim.supportBookingId, supportBooking.id);
+    assert.equal(claim.supportBookingCode, supportBooking.bookingCode);
+    assert.ok(claimRes.data.trackingUrl.endsWith('/t/' + supportBooking.bookingCode), 'Tracking URL must point to the NEW Support Booking');
+
+    // Verify warranty_support_booking WhatsApp (70006) fired with NEW Support Booking ID, originalBookingCode & NEW View My Booking button suffix
+    const claimCalls = receivedCalls.slice(callsBeforeClaim);
+    assert.equal(claimCalls.length, 1);
+    assert.equal(claimCalls[0].messageId, '70006');
+    assert.equal(claimCalls[0].numbers, '9820556677');
+    assert.ok(claimCalls[0].variablesValues.includes(supportBooking.bookingCode), 'Must include new Support Booking code');
+    assert.ok(claimCalls[0].variablesValues.includes(origBookingCode), 'Must include original Booking reference');
+    assert.ok(claimCalls[0].variablesValues.endsWith('|' + supportBooking.bookingCode), 'View My Booking button must point to NEW Support Booking');
+
+    // 3) Verify Original Booking is 100% PRESERVED (still Completed, same invoice, same completedAt, same warranty items)
+    const origCheck = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(origBookingId)}`, { token: adminToken });
+    assert.equal(origCheck.status, 200);
+    assert.equal(origCheck.data.booking.status, 'Completed', 'Original booking must NOT be reopened');
+    assert.equal(origCheck.data.booking.invoiceNumber, origInvoiceNumber, 'Original invoice must remain intact');
+    assert.equal(origCheck.data.booking.completedAt, origCompletedAt, 'Original completion timestamp must remain intact');
+    assert.equal(origCheck.data.booking.items.length, 1, 'Original warranty items must remain intact');
+
+    // 4) Customer My Bookings & Passwordless Direct Link show BOTH original booking and new Warranty Support Booking
+    const redeemSupport = await reqJson('/api/auth', {
+      method: 'POST',
+      body: { action: 'redeem_link', token: supportBooking.bookingCode }
+    });
+    assert.equal(redeemSupport.status, 200);
+    assert.equal(redeemSupport.data.bookingId, supportBooking.id);
+    assert.ok(redeemSupport.data.bookings.some(b => b.id === origBookingId && b.status === 'Completed'));
+    assert.ok(redeemSupport.data.bookings.some(b => b.id === supportBooking.id && b.bookingType === 'Warranty Support'));
+
+    // 5) Full normal lifecycle on the NEW Warranty Support Booking:
+    // 5a) Assign Engineer -> triggers engineer_assigned (70002) with Support Booking View My Booking button
+    const sAssign = await reqJson('/api/bookings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: { action: 'update_status', bookingId: supportBooking.id, assignedEngineerName: 'Vikram Patel' }
+    });
+    assert.equal(sAssign.status, 200);
+    assert.ok(receivedCalls.some(c => c.messageId === '70002' && c.variablesValues.includes('Vikram Patel') && c.variablesValues.endsWith('|' + supportBooking.bookingCode)), 'Support Booking engineer assignment must fire engineer_assigned');
+
+    // 5b) Reschedule Support Booking -> triggers booking_rescheduled (70004)
+    const sResched = await reqJson('/api/bookings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: { action: 'reschedule', bookingId: supportBooking.id, newDate: '2026-12-26', newTime: '02:00 PM - 04:00 PM', reason: 'Replacement SSD dispatched from warehouse' }
+    });
+    assert.equal(sResched.status, 200);
+    assert.ok(receivedCalls.some(c => c.messageId === '70004' && c.variablesValues.endsWith('|' + supportBooking.bookingCode)), 'Support Booking reschedule must fire booking_rescheduled');
+
+    // 5c) Complete Support Booking -> triggers booking_completed (70005)
+    const sComplete = await reqJson('/api/bookings', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'complete',
+        bookingId: supportBooking.id,
+        engineerName: 'Vikram Patel',
+        resolutionNote: 'Replaced defective 1TB NVMe SSD under active warranty at ₹0 cost.',
+        serviceCharge: 0,
+        markPaidInFull: true
+      }
+    });
+    assert.equal(sComplete.status, 200);
+    assert.equal(sComplete.data.booking.status, 'Completed');
+    assert.ok(receivedCalls.some(c => c.messageId === '70005' && c.variablesValues.endsWith('|' + supportBooking.bookingCode)), 'Support Booking completion must fire booking_completed');
+
+    // 6) Second Warranty Claim (service coverage) -> Cancel Support Booking -> triggers booking_cancelled (70003)
+    const claim2Res = await reqJson('/api/warranty', {
+      method: 'POST',
+      token: custToken,
+      body: {
+        bookingId: origBookingId,
+        itemId: 'service',
+        claimReason: 'Follow-up check requested'
+      }
+    });
+    assert.equal(claim2Res.status, 201);
+    const supportBooking2 = claim2Res.data.supportBooking;
+    assert.ok(supportBooking2 && supportBooking2.id !== supportBooking.id);
+
+    const sCancel = await reqJson('/api/bookings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: { action: 'cancel', bookingId: supportBooking2.id, cancellationReason: 'Issue resolved remotely via phone guidance' }
+    });
+    assert.equal(sCancel.status, 200);
+    assert.equal(sCancel.data.booking.status, 'Cancelled');
+    assert.ok(receivedCalls.some(c => c.messageId === '70003' && c.variablesValues.endsWith('|' + supportBooking2.bookingCode)), 'Support Booking cancel must fire booking_cancelled');
+  } finally {
+    if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+    else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;
+    await new Promise(resolve => mockFast2SmsServer.close(resolve));
+  }
+});

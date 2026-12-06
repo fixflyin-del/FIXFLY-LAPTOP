@@ -217,7 +217,9 @@ module.exports = async function handler(req, res) {
           customer,
           invoice: updatedInvoice,
           accessUrl: payAccessLink.url,
-          invoiceLink: signedInvoiceLink
+          accessLink: payAccessLink,
+          invoiceLink: signedInvoiceLink,
+          req
         });
       }
 

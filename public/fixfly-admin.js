@@ -777,6 +777,7 @@
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-mono text-[11px] font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${badgeClass(b.status)}">${esc(b.status)}</span>
+              ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support${b.originalBookingCode ? ' • Ref ' + esc(b.originalBookingCode) : ''}</span>` : ''}
             </div>
             <span class="text-[11px] font-semibold text-slate-400 whitespace-nowrap">${esc(formatDate(b.preferredDate || b.createdAt))}</span>
           </div>
@@ -907,9 +908,10 @@
         <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-mono text-[11px] font-extrabold text-brandNavy bg-slate-100 px-2 py-0.5 rounded-md">${esc(b.bookingCode)}</span>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${badgeClass(b.status)}">${esc(b.status)}</span>
+              ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support</span>` : ''}
             </div>
             <h3 class="text-base font-extrabold text-brandNavy font-heading mt-1 truncate">${esc(b.customerName || 'Walk-in Customer')}</h3>
           </div>
@@ -917,6 +919,8 @@
         </div>
 
         <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-xs space-y-1.5 text-slate-700">
+          ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<div class="flex justify-between gap-2 pb-1 border-b border-emerald-200/80 text-emerald-900"><span>Booking Type</span><strong>🛡️ Warranty Support${b.originalBookingCode ? ' (Ref: ' + esc(b.originalBookingCode) + ')' : ''}</strong></div>` : ''}
+          ${b.warrantyClaimCode ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Warranty Claim</span><strong class="font-mono text-emerald-700">${esc(b.warrantyClaimCode)}${b.coveredItemName ? ' • ' + esc(b.coveredItemName) : ''}</strong></div>` : ''}
           ${b.customerPhone ? `<div class="flex justify-between gap-2"><span class="text-slate-500">WhatsApp</span><strong class="text-brandNavy">${esc(b.customerPhone)}</strong></div>` : ''}
           ${b.customerEmail ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Email</span><strong class="text-brandNavy truncate">${esc(b.customerEmail)}</strong></div>` : ''}
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
@@ -1734,8 +1738,12 @@
                     <div class="font-extrabold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)}</div>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(c.status)}">${esc(c.status)}</span>
                   </div>
-                  <div class="text-slate-600">${esc(c.bookingCode)} • ${esc(c.customerName)} — ${esc(c.claimReason)}</div>
-                  <button type="button" onclick="FixflyAdmin.openClaimReviewModal('${esc(c.id)}')" class="px-3 py-1.5 rounded-xl bg-brandBlue text-white font-bold">Review Claim</button>
+                  <div class="text-slate-600">Original Booking: <strong class="font-mono text-brandNavy">${esc(c.bookingCode)}</strong> • ${esc(c.customerName)} — ${esc(c.claimReason)}</div>
+                  ${c.supportBookingCode ? `<div class="text-[11px] font-bold text-emerald-700">🛡️ Support Booking Created: <span class="font-mono">${esc(c.supportBookingCode)}</span></div>` : ''}
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="FixflyAdmin.openClaimReviewModal('${esc(c.id)}')" class="px-3 py-1.5 rounded-xl bg-brandBlue text-white font-bold cursor-pointer">Review Claim</button>
+                    ${c.supportBookingId ? `<button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(c.supportBookingId)}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer">Open Support Booking →</button>` : ''}
+                  </div>
                 </div>`).join('')}</div>`}
         </div>
 
@@ -1789,7 +1797,8 @@
         STATE.waTemplatesDraft[tpl.key] = {
           enabled: tpl.enabled !== false,
           messageId: tpl.messageId || '',
-          variables: Array.isArray(tpl.variables) ? tpl.variables.slice() : (Array.isArray(tpl.defaultVariables) ? tpl.defaultVariables.slice() : [])
+          variables: Array.isArray(tpl.variables) ? tpl.variables.slice() : (Array.isArray(tpl.defaultVariables) ? tpl.defaultVariables.slice() : []),
+          buttonUrlParam: tpl.buttonUrlParam || tpl.defaultButtonUrlParam || 'bookingTrackCode'
         };
       }
     }
@@ -1803,8 +1812,10 @@
     for (const tpl of list) {
       const msgEl = document.getElementById('wa-tpl-msgid-' + tpl.key);
       const enEl = document.getElementById('wa-tpl-enabled-' + tpl.key);
+      const btnEl = document.getElementById('wa-tpl-btnparam-' + tpl.key);
       if (msgEl) STATE.waTemplatesDraft[tpl.key].messageId = String(msgEl.value || '').trim();
       if (enEl) STATE.waTemplatesDraft[tpl.key].enabled = Boolean(enEl.checked);
+      if (btnEl) STATE.waTemplatesDraft[tpl.key].buttonUrlParam = String(btnEl.value || '').trim() || 'bookingTrackCode';
     }
   }
 
@@ -1812,6 +1823,13 @@
     syncWaTemplatesDraftFromDom();
     if (!STATE.waTemplatesDraft[key]) return;
     STATE.waTemplatesDraft[key].enabled = Boolean(enabled);
+  }
+
+  function setWaTemplateButtonParam(key, paramKey) {
+    syncWaTemplatesDraftFromDom();
+    if (!STATE.waTemplatesDraft[key]) return;
+    STATE.waTemplatesDraft[key].buttonUrlParam = String(paramKey || '').trim() || 'bookingTrackCode';
+    renderSettingsTab();
   }
 
   function addWaTemplateVar(key) {
@@ -1850,13 +1868,14 @@
     const spec = list.find(t => t.key === key);
     if (!spec || !STATE.waTemplatesDraft[key]) return;
     STATE.waTemplatesDraft[key].variables = Array.isArray(spec.defaultVariables) ? spec.defaultVariables.slice() : [];
+    STATE.waTemplatesDraft[key].buttonUrlParam = spec.defaultButtonUrlParam || 'bookingTrackCode';
     renderSettingsTab();
   }
 
   function renderTestWaResponseHtml() {
     const res = STATE.lastTestWaResult;
     if (!res) {
-      return '<div class="text-[11px] text-slate-400">Select a template, enter a 10-digit WhatsApp number, and click <strong>Send Test WA</strong> to inspect the live Fast2SMS API response.</div>';
+      return '<div class="text-[11px] text-slate-400">Select one of the 6 approved templates, enter a 10-digit WhatsApp number, and click <strong>Send Test WA</strong> to inspect the live Fast2SMS API response.</div>';
     }
     const isSent = res.status === 'sent';
     const badgeCls = isSent
@@ -1876,7 +1895,8 @@
           </span>
         </div>
         ${res.error ? `<div class="font-bold text-rose-800">${esc(res.error)}</div>` : `<div class="font-bold text-emerald-800">Fast2SMS accepted template "${esc(res.templateKey || '')}" for ${esc(res.recipient || '')}.</div>`}
-        ${Array.isArray(res.variablesSent) && res.variablesSent.length ? `<div class="text-[10px] text-slate-600"><span class="font-bold">Variables Sent:</span> <span class="font-mono">${esc(res.variablesSent.join(' | '))}</span></div>` : ''}
+        ${Array.isArray(res.variablesSent) && res.variablesSent.length ? `<div class="text-[10px] text-slate-600 break-all"><span class="font-bold">variables_values Sent:</span> <span class="font-mono">${esc(res.variablesSent.join(' | '))}</span></div>` : ''}
+        ${res.buttonUrlParamValue ? `<div class="text-[10px] text-emerald-900 break-all"><span class="font-bold">View My Booking Button Param (${esc(res.buttonUrlParam || 'bookingTrackCode')}):</span> <span class="font-mono">${esc(res.buttonUrlParamValue)}</span>${res.buttonResolvedUrl ? ` → <span class="underline">${esc(res.buttonResolvedUrl)}</span>` : ''}</div>` : ''}
         <pre class="bg-brandNavy text-emerald-200 rounded-xl p-2.5 text-[10px] overflow-x-auto max-h-40 font-mono leading-relaxed">${esc(jsonPreview)}</pre>
       </div>`;
   }
@@ -1888,6 +1908,14 @@
     const ic = STATE.integrationConfig || {};
     const templates = ensureWaTemplatesDraft();
     const availVars = Array.isArray(ic.availableTemplateVariables) ? ic.availableTemplateVariables : [];
+    const btnUrlOpts = Array.isArray(ic.whatsappButtonUrlParamOptions) && ic.whatsappButtonUrlParamOptions.length
+      ? ic.whatsappButtonUrlParamOptions
+      : [
+          { key: 'bookingTrackCode', label: 'Booking Track Code (Recommended — e.g. FF-2026-0001 for https://fixfly.in/t/{{1}})' },
+          { key: 'bookingTrackPath', label: 'Relative Track Path (e.g. t/FF-2026-0001 for https://fixfly.in/{{1}})' },
+          { key: 'bookingAccessToken', label: 'Signed Direct Access Token (e.g. trk.<hmac> for https://fixfly.in/my-bookings?booking_token={{1}})' },
+          { key: 'taskLink', label: 'Full Direct Booking Access URL (https://fixfly.in/t/FF-2026-0001)' }
+        ];
     const varLabelByKey = Object.fromEntries(availVars.map(v => [v.key, v.label]));
     const configuredTplCount = templates.filter(t => {
       const d = STATE.waTemplatesDraft[t.key] || t;
@@ -2022,12 +2050,12 @@
           </div>
         </div>
 
-        <!-- Fast2SMS WhatsApp Template Mapping (All 10 Events) -->
+        <!-- Fast2SMS WhatsApp Template Mapping (Strictly 6 Approved Customer Templates) -->
         <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-base font-extrabold text-brandNavy font-heading">Fast2SMS WhatsApp Template Mapping (${configuredTplCount}/${templates.length} Configured)</h2>
-              <p class="text-[11px] text-slate-500 mt-0.5">Enter your approved Fast2SMS <strong>Message ID</strong> and exact variable order (<code class="font-mono">variables_values</code> pipe-separated) for each event. Include <code class="font-mono">taskLink</code> for the passwordless Direct Booking Access CTA button.</p>
+              <h2 class="text-base font-extrabold text-brandNavy font-heading">Fast2SMS Approved WhatsApp Templates (${configuredTplCount}/${templates.length} Configured)</h2>
+              <p class="text-[11px] text-slate-500 mt-0.5">Only the <strong>6 approved customer WhatsApp templates</strong> are enabled. Enter your actual Fast2SMS <strong>Message ID</strong> and body variable order. The customer-specific passwordless <strong>View My Booking</strong> dynamic URL button parameter is automatically appended last in <code class="font-mono">variables_values</code> per Fast2SMS format.</p>
             </div>
             <button type="button" onclick="FixflyAdmin.saveIntegrations(event)" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow cursor-pointer">Save Template Mapping</button>
           </div>
@@ -2036,16 +2064,18 @@
             ${templates.map(tpl => {
               const d = STATE.waTemplatesDraft[tpl.key] || tpl;
               const vars = Array.isArray(d.variables) ? d.variables : [];
-              const audienceCls = tpl.audience === 'admin'
-                ? 'bg-purple-100 text-purple-800 border-purple-200'
-                : 'bg-sky-100 text-sky-800 border-sky-200';
+              const btnParam = d.buttonUrlParam || tpl.defaultButtonUrlParam || 'bookingTrackCode';
+              const fullPreviewVars = vars.slice();
+              if (!fullPreviewVars.length || fullPreviewVars[fullPreviewVars.length - 1] !== btnParam) {
+                fullPreviewVars.push(btnParam + ' [View My Booking Button]');
+              }
               return `
                 <div class="p-4 rounded-2xl border ${d.enabled !== false ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-100/80 border-slate-200 opacity-75'} space-y-2.5">
                   <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-extrabold text-brandNavy text-sm">${esc(tpl.label)}</span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase ${audienceCls}">${esc(tpl.audience || 'customer')}</span>
+                        <span class="font-mono px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">${esc(tpl.key)}</span>
                       </div>
                       <div class="text-[11px] text-slate-500 mt-0.5">${esc(tpl.description || '')}</div>
                     </div>
@@ -2057,17 +2087,26 @@
 
                   <div>
                     <label class="block text-[11px] font-bold text-slate-700 mb-1">Fast2SMS Approved Message ID</label>
-                    <input type="text" id="wa-tpl-msgid-${esc(tpl.key)}" value="${esc(d.messageId || '')}" placeholder="e.g. 174291 (from Fast2SMS WhatsApp Manager)" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs">
+                    <input type="text" id="wa-tpl-msgid-${esc(tpl.key)}" value="${esc(d.messageId || '')}" placeholder="Enter actual Fast2SMS Message ID" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs">
+                  </div>
+
+                  <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-extrabold text-emerald-900">🔗 View My Booking URL Button Parameter (Auto-Appended Last)</span>
+                    </div>
+                    <select id="wa-tpl-btnparam-${esc(tpl.key)}" onchange="FixflyAdmin.setWaTemplateButtonParam('${esc(tpl.key)}', this.value)" class="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-brandNavy">
+                      ${btnUrlOpts.map(opt => `<option value="${esc(opt.key)}" ${btnParam === opt.key ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+                    </select>
                   </div>
 
                   <div class="space-y-1.5">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-[11px] font-bold text-slate-700">Ordered Variables (${vars.length})</span>
+                      <span class="text-[11px] font-bold text-slate-700">Body Variables (${vars.length})</span>
                       <button type="button" onclick="FixflyAdmin.resetWaTemplateVars('${esc(tpl.key)}')" class="text-[10px] font-bold text-brandBlue hover:underline cursor-pointer">Reset Default</button>
                     </div>
                     <div class="flex flex-wrap gap-1.5">
                       ${vars.length === 0
-                        ? '<span class="text-[11px] text-slate-400 italic">No variables (static template)</span>'
+                        ? '<span class="text-[11px] text-slate-400 italic">No body variables (only View My Booking button parameter will be sent)</span>'
                         : vars.map((vKey, idx) => `
                             <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-brandNavy">
                               <span class="text-[10px] font-mono font-extrabold text-brandBlue">{{${idx + 1}}}</span>
@@ -2083,7 +2122,7 @@
                       </select>
                       <button type="button" onclick="FixflyAdmin.addWaTemplateVar('${esc(tpl.key)}')" class="px-2.5 py-1.5 rounded-xl bg-brandNavy text-white text-[11px] font-bold cursor-pointer">+ Add Var</button>
                     </div>
-                    ${vars.length > 0 ? `<div class="text-[10px] font-mono text-slate-500 truncate">variables_values: ${esc(vars.map(v => '{' + v + '}').join(' | '))}</div>` : ''}
+                    <div class="text-[10px] font-mono text-slate-600 bg-white rounded-lg px-2 py-1 border border-slate-200 truncate">variables_values: ${esc(fullPreviewVars.map(v => '{' + v + '}').join(' | '))}</div>
                   </div>
                 </div>`;
             }).join('')}
@@ -2158,7 +2197,7 @@
 
     if (channel === 'whatsapp') {
       const to = ((document.getElementById('int-test-wa-phone') || {}).value || '').trim();
-      const templateKey = ((document.getElementById('int-test-wa-template') || {}).value || 'booking_confirmed').trim();
+      const templateKey = ((document.getElementById('int-test-wa-template') || {}).value || 'newbooking').trim();
       if (!to) return showToast('Enter a 10-digit WhatsApp mobile number first.', true);
       try {
         const res = await apiFetch('/api/admin', {
@@ -3011,6 +3050,7 @@
     saveSettings,
     saveIntegrations,
     toggleWaTemplate,
+    setWaTemplateButtonParam,
     addWaTemplateVar,
     removeWaTemplateVar,
     moveWaTemplateVar,

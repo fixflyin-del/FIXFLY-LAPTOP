@@ -302,7 +302,7 @@ module.exports = async function handler(req, res) {
       const search = String(q.q || '').trim().toLowerCase();
       if (search) {
         rows = rows.filter(b =>
-          [b.bookingCode, b.customerName, b.customerPhone, b.customerEmail, b.deviceCategory, b.deviceModel, b.serviceTitle, b.issueSummary, b.serviceAddress, b.invoiceNumber]
+          [b.bookingCode, b.bookingType, b.originalBookingCode, b.warrantyClaimCode, b.customerName, b.customerPhone, b.customerEmail, b.deviceCategory, b.deviceModel, b.serviceTitle, b.issueSummary, b.serviceAddress, b.invoiceNumber]
             .some(v => String(v || '').toLowerCase().includes(search))
         );
       }
@@ -417,6 +417,12 @@ module.exports = async function handler(req, res) {
 
         const booking = await db.setDoc('bookings', bookingId, {
           bookingCode,
+          bookingType: 'Standard Service',
+          isWarrantySupport: false,
+          originalBookingId: null,
+          originalBookingCode: null,
+          warrantyClaimId: null,
+          warrantyClaimCode: null,
           source,
           status: 'New',
           customerId: customer.id,
@@ -482,7 +488,9 @@ module.exports = async function handler(req, res) {
         const notifications = await notifyBookingEvent(createEventKey, {
           booking,
           customer,
-          accessUrl: accessLink.url
+          accessLink,
+          accessUrl: accessLink.url,
+          req
         });
 
         const notificationSummary = {
@@ -496,11 +504,7 @@ module.exports = async function handler(req, res) {
         };
         const updatedBookingWithNotif = await db.setDoc('bookings', booking.id, { notificationSummary }, true);
 
-        // Persistent Admin Console live notification entry
-        const adminWaResults = Array.isArray(notifications.adminWhatsApp) ? notifications.adminWhatsApp : [];
-        const adminWaStatus = adminWaResults.length > 0
-          ? (adminWaResults.some(r => r && r.status === 'sent') ? 'sent' : (adminWaResults[0] && adminWaResults[0].status) || 'pending_config')
-          : 'unconfigured';
+        const adminWaStatus = 'disabled';
 
         await db.setDoc('adminNotifications', db.newId('admnotif'), {
           type: 'new_booking',
@@ -759,9 +763,11 @@ module.exports = async function handler(req, res) {
           booking: updatedBooking,
           customer,
           invoice,
+          accessLink,
           accessUrl: accessLink.url,
           invoiceLink: absoluteInvoiceLink,
-          pdfBuffer
+          pdfBuffer,
+          req
         });
 
         const updatedWithNotif = await db.setDoc('bookings', booking.id, {
@@ -923,9 +929,11 @@ module.exports = async function handler(req, res) {
         const notifications = await notifyBookingEvent('booking_rescheduled', {
           booking: updated,
           customer,
+          accessLink,
           accessUrl: accessLink.url,
           extraNote: reason,
-          rescheduleImages: storedImages
+          rescheduleImages: storedImages,
+          req
         });
 
         const updatedWithNotif = await db.setDoc('bookings', booking.id, {
@@ -992,8 +1000,10 @@ module.exports = async function handler(req, res) {
         const notifications = await notifyBookingEvent('booking_cancelled', {
           booking: updated,
           customer,
+          accessLink: cancelTrackLink,
           accessUrl: cancelTrackLink.url,
-          extraNote: cancellationReason
+          extraNote: cancellationReason,
+          req
         });
 
         const updatedWithNotif = await db.setDoc('bookings', booking.id, {
@@ -1061,26 +1071,28 @@ module.exports = async function handler(req, res) {
         const statusChanged = Boolean(patch.status && patch.status !== prevStatus);
         const engineerAssignedNow = Boolean(updated.assignedEngineerName && updated.assignedEngineerName !== prevEngName);
         let eventKey = 'booking_status_updated';
-        if (statusChanged && updated.status === 'In Progress') {
-          eventKey = 'service_started';
-        } else if (engineerAssignedNow && !statusChanged) {
-          eventKey = 'engineer_assigned';
-        } else if (statusChanged && updated.status === 'Cancelled') {
+        if (statusChanged && updated.status === 'Cancelled') {
           eventKey = 'booking_cancelled';
         } else if (statusChanged && updated.status === 'Completed') {
           eventKey = 'booking_completed';
         } else if (statusChanged && updated.status === 'Rescheduled') {
           eventKey = 'booking_rescheduled';
+        } else if (engineerAssignedNow) {
+          eventKey = 'engineer_assigned';
+        } else if (statusChanged && updated.status === 'In Progress') {
+          eventKey = 'service_started';
         }
 
         const statusTrackLink = auth.createDirectBookingTrackLink(customer, updated, req);
         const notifications = await notifyBookingEvent(eventKey, {
           booking: updated,
           customer,
+          accessLink: statusTrackLink,
           accessUrl: statusTrackLink.url,
           extraNote: engineerAssignedNow && statusChanged
             ? `Engineer ${updated.assignedEngineerName} assigned.`
-            : ''
+            : '',
+          req
         });
 
         const updatedWithNotif = await db.setDoc('bookings', booking.id, {

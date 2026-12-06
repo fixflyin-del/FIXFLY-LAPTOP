@@ -842,6 +842,7 @@
                   <div>
                     <div class="font-bold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)}</div>
                     <div class="text-slate-600">${esc(c.claimReason)}</div>
+                    ${c.supportBookingCode ? `<div class="text-emerald-700 font-bold mt-1">🛡️ Support Booking Created: <span class="font-mono">${esc(c.supportBookingCode)}</span></div>` : ''}
                     ${c.adminDecisionNote ? `<div class="text-brandBlue font-medium mt-0.5">Fixfly Update: ${esc(c.adminDecisionNote)}</div>` : ''}
                   </div>
                   <span class="self-start sm:self-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(c.status)}">${esc(c.status)}</span>
@@ -869,6 +870,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
+              ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support${b.originalBookingCode ? ' • Ref ' + esc(b.originalBookingCode) : ''}</span>` : ''}
               ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-500">${esc(b.invoiceNumber)}</span>` : ''}
             </div>
             <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
@@ -1146,7 +1148,7 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Submitting Claim...'; }
 
     try {
-      await apiFetch('/api/warranty', {
+      const res = await apiFetch('/api/warranty', {
         method: 'POST',
         body: JSON.stringify({
           bookingId: STATE.claimModalBooking.id,
@@ -1155,8 +1157,12 @@
           photos: STATE.claimPhotos
         })
       });
+      if (res && res.supportBooking && res.supportBooking.id) {
+        STATE.focusedBookingId = res.supportBooking.id;
+      }
       closeClaimModal();
       await loadMyBookingsData();
+      focusSelectedBookingCard();
     } catch (e) {
       if (err) {
         err.textContent = e.message || 'Could not submit warranty claim.';

@@ -158,125 +158,144 @@ function formatDisplayDate(isoOrYmd) {
 
 const FAST2SMS_WHATSAPP_ENDPOINT = 'https://www.fast2sms.com/dev/whatsapp';
 
+const WHATSAPP_BUTTON_URL_PARAM_OPTIONS = [
+  {
+    key: 'bookingTrackCode',
+    label: 'Booking Code Suffix — https://fixfly.in/t/{{1}} (Recommended)',
+    urlPrefix: 'https://fixfly.in/t/',
+    example: 'FF-2026-0001'
+  },
+  {
+    key: 'bookingTrackPath',
+    label: 'Short Path Suffix — https://fixfly.in/{{1}}',
+    urlPrefix: 'https://fixfly.in/',
+    example: 't/FF-2026-0001'
+  },
+  {
+    key: 'bookingAccessToken',
+    label: 'Signed Token Suffix — https://fixfly.in/my-bookings?booking_token={{1}}',
+    urlPrefix: 'https://fixfly.in/my-bookings?booking_token=',
+    example: 'trk.signed_customer_token'
+  },
+  {
+    key: 'taskLink',
+    label: 'Full Direct Booking Access URL',
+    urlPrefix: '',
+    example: 'https://fixfly.in/t/FF-2026-0001'
+  }
+];
+
+const WHATSAPP_BUTTON_URL_PARAM_KEYS = new Set(WHATSAPP_BUTTON_URL_PARAM_OPTIONS.map(o => o.key));
+
 const WHATSAPP_SUPPORTED_VARIABLES = [
   { key: 'customerName', label: 'Customer Name', example: 'Rohan Mehta' },
   { key: 'bookingId', label: 'Booking ID', example: 'FF-2026-0001' },
+  { key: 'originalBookingId', label: 'Original Booking ID (Warranty Ref)', example: 'FF-2026-0001' },
+  { key: 'bookingType', label: 'Booking Type', example: 'Warranty Support' },
+  { key: 'warrantyClaimCode', label: 'Warranty Claim Code', example: 'FF-WC-2026-0001' },
+  { key: 'coveredItemName', label: 'Warranty Covered Item', example: 'Laptop Battery' },
   { key: 'deviceModel', label: 'Device / Model', example: 'Laptop — HP Pavilion 15' },
   { key: 'issue', label: 'Reported Issue', example: 'Screen replacement / Not turning on' },
   { key: 'bookingDate', label: 'Booking Date', example: '08 Dec 2026' },
   { key: 'bookingTime', label: 'Booking Time Slot', example: '12:00 PM - 3:00 PM' },
-  { key: 'paymentAmount', label: 'Payment / Bill Amount', example: 'Rs. 1,499' },
-  { key: 'invoiceLink', label: 'Invoice PDF Link', example: 'https://fixfly.in/my-bookings' },
-  { key: 'taskLink', label: 'Direct Booking Access Link', example: 'https://fixfly.in/t/FF-2026-0001' },
-  { key: 'adminContact', label: 'Fixfly Helpline Contact', example: '+91 9931354354' },
-  { key: 'status', label: 'Current Status', example: 'In Progress' },
   { key: 'engineerName', label: 'Assigned Engineer', example: 'Amit Sharma' },
-  { key: 'reason', label: 'Update / Cancel Reason', example: 'Customer requested evening slot' },
+  { key: 'engineerPhone', label: 'Engineer Contact', example: '+91 9931354354' },
+  { key: 'status', label: 'Current Status', example: 'Confirmed' },
+  { key: 'reason', label: 'Reschedule / Cancel Reason', example: 'Customer requested evening slot' },
+  { key: 'paymentAmount', label: 'Total / Paid Amount', example: 'Rs. 1,499' },
   { key: 'invoiceNumber', label: 'Invoice Number', example: 'FF-INV-2026-0001' },
-  { key: 'customerPhone', label: 'Customer Phone', example: '+91 9876543210' }
+  { key: 'adminContact', label: 'Fixfly Helpline Contact', example: '+91 9931354354' },
+  { key: 'customerPhone', label: 'Customer Phone', example: '+91 9876543210' },
+  { key: 'bookingTrackCode', label: 'View My Booking Button Suffix (/t/{{1}})', example: 'FF-2026-0001' },
+  { key: 'bookingTrackPath', label: 'View My Booking Path (t/FF-...)', example: 't/FF-2026-0001' },
+  { key: 'bookingAccessToken', label: 'Signed Booking Token (trk....)', example: 'trk.signed_token' },
+  { key: 'taskLink', label: 'Full Direct Booking Access URL', example: 'https://fixfly.in/t/FF-2026-0001' }
 ];
 
 const WHATSAPP_SUPPORTED_VARIABLE_KEYS = new Set(WHATSAPP_SUPPORTED_VARIABLES.map(v => v.key));
 
+// STRICT ALLOWLIST: ONLY these 6 approved Fixfly WhatsApp templates are permitted.
 const WHATSAPP_TEMPLATE_SPECS = [
   {
-    key: 'booking_confirmed',
-    label: 'New Booking Confirmation',
+    key: 'newbooking',
+    label: 'New Booking Created',
     audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_BOOKING_CONFIRMED',
-    description: 'Sent automatically when a customer submits a new service booking.',
+    envVar: 'FAST2SMS_MSG_ID_NEWBOOKING',
+    description: 'Triggered when a new customer or admin booking is created. Includes View My Booking button.',
     category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate', 'taskLink']
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
+    defaultVariables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate', 'bookingTime']
   },
   {
-    key: 'admin_created_task',
-    label: 'Admin Created New Task',
+    key: 'engineer_assigned',
+    label: 'Engineer Assigned',
     audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_ADMIN_CREATED_TASK',
-    description: 'Sent automatically when Admin creates a new doorstep repair task for a customer.',
+    envVar: 'FAST2SMS_MSG_ID_ENGINEER_ASSIGNED',
+    description: 'Triggered when a technician/engineer is assigned to a booking or Warranty Support booking. Includes View My Booking button.',
     category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate', 'taskLink']
-  },
-  {
-    key: 'booking_rescheduled',
-    label: 'Booking Rescheduled',
-    audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_BOOKING_RESCHEDULED',
-    description: 'Sent automatically when booking date or time slot is rescheduled.',
-    category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime', 'taskLink']
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
+    defaultVariables: ['customerName', 'bookingId', 'engineerName', 'deviceModel', 'bookingDate']
   },
   {
     key: 'booking_cancelled',
     label: 'Booking Cancelled',
     audience: 'customer',
     envVar: 'FAST2SMS_MSG_ID_BOOKING_CANCELLED',
-    description: 'Sent automatically when a booking is cancelled.',
+    description: 'Triggered when a booking or Warranty Support booking is cancelled. Includes View My Booking button.',
     category: 'UTILITY',
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
     defaultVariables: ['customerName', 'bookingId', 'reason', 'adminContact']
   },
   {
-    key: 'payment_completed',
-    label: 'Payment Completed',
+    key: 'booking_rescheduled',
+    label: 'Booking Rescheduled',
     audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_PAYMENT_COMPLETED',
-    description: 'Sent automatically when payment is recorded for an invoice/booking.',
+    envVar: 'FAST2SMS_MSG_ID_BOOKING_RESCHEDULED',
+    description: 'Triggered when a booking or Warranty Support booking is rescheduled. Includes View My Booking button.',
     category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'paymentAmount', 'invoiceLink']
-  },
-  {
-    key: 'service_started',
-    label: 'Service Started',
-    audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_SERVICE_STARTED',
-    description: 'Sent automatically when repair status moves to In Progress.',
-    category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'deviceModel', 'engineerName', 'taskLink']
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
+    defaultVariables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime', 'reason']
   },
   {
     key: 'booking_completed',
-    label: 'Service Completed',
+    label: 'Booking Completed',
     audience: 'customer',
     envVar: 'FAST2SMS_MSG_ID_BOOKING_COMPLETED',
-    description: 'Sent automatically when repair service is marked Completed.',
+    description: 'Triggered when service is completed and invoice is issued. Includes View My Booking button.',
     category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'paymentAmount', 'taskLink']
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
+    defaultVariables: ['customerName', 'bookingId', 'paymentAmount', 'invoiceNumber']
   },
   {
-    key: 'invoice_generated',
-    label: 'Invoice Generated',
+    key: 'warranty_support_booking',
+    label: 'Warranty Claim – Support Booking Booked',
     audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_INVOICE_GENERATED',
-    description: 'Sent automatically when Standard Service Invoice PDF is generated.',
+    envVar: 'FAST2SMS_MSG_ID_WARRANTY_SUPPORT_BOOKING',
+    description: 'Triggered when a customer submits a warranty claim and a new Warranty Support Booking is created. Includes View My Booking button.',
     category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'invoiceNumber', 'paymentAmount', 'invoiceLink']
-  },
-  {
-    key: 'warranty_update',
-    label: 'Warranty Update',
-    audience: 'customer',
-    envVar: 'FAST2SMS_MSG_ID_WARRANTY_UPDATE',
-    description: 'Sent automatically when a warranty claim is submitted or status is updated.',
-    category: 'UTILITY',
-    defaultVariables: ['customerName', 'bookingId', 'status', 'taskLink']
-  },
-  {
-    key: 'admin_new_booking',
-    label: 'Admin New Booking Alert',
-    audience: 'admin',
-    envVar: 'FAST2SMS_MSG_ID_ADMIN_NEW_BOOKING',
-    description: 'Sent to Admin Alert WhatsApp number on new customer bookings, admin tasks, cancellations & important updates.',
-    category: 'UTILITY',
-    defaultVariables: ['bookingId', 'customerName', 'customerPhone', 'deviceModel', 'bookingDate']
+    buttonLabel: 'View My Booking',
+    defaultButtonUrlParam: 'bookingTrackCode',
+    defaultVariables: ['customerName', 'bookingId', 'originalBookingId', 'deviceModel', 'issue']
   }
 ];
 
-const WHATSAPP_TEMPLATE_ALIASES = {
-  payment_update: 'payment_completed',
-  warranty_claim_received: 'warranty_update',
-  warranty_claim_status: 'warranty_update',
-  booking_status_updated: 'service_started',
-  engineer_assigned: 'service_started'
+const ALLOWED_WHATSAPP_TEMPLATE_KEYS = new Set(WHATSAPP_TEMPLATE_SPECS.map(s => s.key));
+
+// Only map internal booking creation events to `newbooking`; all unapproved events map to null (never sent via WhatsApp).
+const WHATSAPP_EVENT_TO_APPROVED_TEMPLATE = {
+  newbooking: 'newbooking',
+  booking_confirmed: 'newbooking',
+  admin_created_task: 'newbooking',
+  engineer_assigned: 'engineer_assigned',
+  booking_cancelled: 'booking_cancelled',
+  booking_rescheduled: 'booking_rescheduled',
+  booking_completed: 'booking_completed',
+  warranty_support_booking: 'warranty_support_booking'
 };
 
 function getFirebaseWebConfig() {
@@ -344,10 +363,13 @@ module.exports = {
   ALLOWED_PUBLIC_SETTING_KEYS,
   FORBIDDEN_SETTING_PATTERN,
   FAST2SMS_WHATSAPP_ENDPOINT,
+  WHATSAPP_BUTTON_URL_PARAM_OPTIONS,
+  WHATSAPP_BUTTON_URL_PARAM_KEYS,
   WHATSAPP_SUPPORTED_VARIABLES,
   WHATSAPP_SUPPORTED_VARIABLE_KEYS,
   WHATSAPP_TEMPLATE_SPECS,
-  WHATSAPP_TEMPLATE_ALIASES,
+  ALLOWED_WHATSAPP_TEMPLATE_KEYS,
+  WHATSAPP_EVENT_TO_APPROVED_TEMPLATE,
   getAppBaseUrl,
   normalizePhone,
   normalizeEmail,

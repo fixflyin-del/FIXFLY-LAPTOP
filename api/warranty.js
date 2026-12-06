@@ -3,8 +3,9 @@
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
-const { WARRANTY_CLAIM_STATUSES, DEFAULT_PUBLIC_SETTINGS, getTodayIstYmd, isWarrantyActive, formatDisplayDate, normalizePhone } = require('./_lib/config');
-const { dispatchEmail, dispatchWhatsApp } = require('./_lib/notifications');
+const { WARRANTY_CLAIM_STATUSES, getTodayIstYmd, isWarrantyActive } = require('./_lib/config');
+const { dispatchEmail, notifyBookingEvent } = require('./_lib/notifications');
+const bookingsHandler = require('./bookings');
 const { sendJson, sendError, readJsonBody } = require('./_lib/http');
 
 module.exports = async function handler(req, res) {
@@ -46,15 +47,15 @@ module.exports = async function handler(req, res) {
         return sendError(res, 400, 'Booking, covered item, and claim reason are required.');
       }
 
-      const booking = await db.getDoc('bookings', bookingId);
-      if (!booking) return sendError(res, 404, 'Booking not found.');
+      const originalBooking = await db.getDoc('bookings', bookingId);
+      if (!originalBooking) return sendError(res, 404, 'Booking not found.');
 
       if (!isAdminActor) {
-        if (!customerSession || booking.customerId !== customerSession.customerId) {
+        if (!customerSession || !bookingsHandler.customerOwnsBooking(originalBooking, customerSession)) {
           return sendError(res, 403, 'Access denied to submit warranty claim for this booking.');
         }
       }
-      if (booking.status !== 'Completed') {
+      if (originalBooking.status !== 'Completed') {
         return sendError(res, 400, 'Warranty claims can only be submitted on completed bookings.');
       }
 
@@ -65,11 +66,11 @@ module.exports = async function handler(req, res) {
 
       if (itemId === 'service') {
         coveredItemName = 'Service / Labour Coverage';
-        warrantyCode = booking.serviceWarrantyCode || 'none';
-        warrantyLabel = booking.serviceWarrantyLabel || 'No Warranty';
-        warrantyExpiry = booking.serviceWarrantyExpiry || null;
+        warrantyCode = originalBooking.serviceWarrantyCode || 'none';
+        warrantyLabel = originalBooking.serviceWarrantyLabel || 'No Warranty';
+        warrantyExpiry = originalBooking.serviceWarrantyExpiry || null;
       } else {
-        const items = await db.listSubCollection('bookings', booking.id, 'items');
+        const items = await db.listSubCollection('bookings', originalBooking.id, 'items');
         const found = items.find(i => i.id === itemId);
         if (!found) return sendError(res, 404, 'Selected spare part item was not found on this booking.');
         coveredItemName = found.partName;
@@ -101,6 +102,7 @@ module.exports = async function handler(req, res) {
 
       const photoUrls = [];
       const photoFileIds = [];
+      const claimEventImages = [];
       for (let i = 0; i < photosInput.length; i++) {
         let parsed;
         try {
@@ -112,27 +114,109 @@ module.exports = async function handler(req, res) {
           buffer: parsed.buffer,
           mime: parsed.mime,
           fileName: parsed.fileName,
-          ownerCustomerId: booking.customerId,
-          bookingId: booking.id,
+          ownerCustomerId: originalBooking.customerId,
+          bookingId: originalBooking.id,
           purpose: 'warranty_claim'
         });
         photoUrls.push(stored.url);
         photoFileIds.push(stored.id);
+        claimEventImages.push({ fileId: stored.id, url: stored.url, fileName: stored.fileName });
       }
 
-      const seq = await db.nextCounter('warranty_claim');
-      const year = getTodayIstYmd().slice(0, 4);
-      const claimCode = `FF-WC-${year}-${String(seq).padStart(4, '0')}`;
       const now = new Date().toISOString();
+      const year = getTodayIstYmd().slice(0, 4);
+      const [claimSeq, supportBookingSeq] = await Promise.all([
+        db.nextCounter('warranty_claim'),
+        db.nextCounter('booking')
+      ]);
 
-      const claim = await db.setDoc('warrantyClaims', db.newId('wc'), {
+      const claimCode = `FF-WC-${year}-${String(claimSeq).padStart(4, '0')}`;
+      const claimId = db.newId('wc');
+      const supportBookingCode = `FF-${year}-${String(supportBookingSeq).padStart(4, '0')}`;
+      const supportBookingId = db.newId('bkg');
+
+      const rawPrefDate = body.preferredDate == null ? '' : String(body.preferredDate).trim();
+      const preferredDate = /^\d{4}-\d{2}-\d{2}$/.test(rawPrefDate) ? rawPrefDate : '';
+      const preferredDateLabel = preferredDate || 'Priority Warranty Support (Earliest Available)';
+      const preferredTime = String(body.preferredTime || (preferredDate ? '12:00 PM - 3:00 PM' : '')).trim();
+      const serviceAddress = String(body.serviceAddress || originalBooking.serviceAddress || '').trim();
+
+      // IMPORTANT: NEVER reopen or overwrite originalBooking.
+      // Create a brand-new Support Booking in Firestore linked via originalBookingId.
+      const supportBooking = await db.setDoc('bookings', supportBookingId, {
+        bookingCode: supportBookingCode,
+        bookingType: 'Warranty Support',
+        isWarrantySupport: true,
+        originalBookingId: originalBooking.id,
+        originalBookingCode: originalBooking.bookingCode,
+        warrantyClaimId: claimId,
+        warrantyClaimCode: claimCode,
+        coveredItemId: itemId,
+        coveredItemName,
+        coveredWarrantyLabel: warrantyLabel,
+        coveredWarrantyExpiry: warrantyExpiry,
+        source: isAdminActor ? 'admin_warranty_support' : 'warranty_claim',
+        status: 'New',
+        customerId: originalBooking.customerId,
+        customerUid: originalBooking.customerUid || null,
+        customerName: originalBooking.customerName,
+        customerPhone: originalBooking.customerPhone || '',
+        customerPhoneE164: originalBooking.customerPhoneE164 || '',
+        customerEmail: originalBooking.customerEmail || '',
+        deviceCategory: originalBooking.deviceCategory || 'Laptop',
+        deviceModel: originalBooking.deviceModel || '',
+        serviceId: originalBooking.serviceId || '',
+        serviceTitle: `Warranty Support — ${coveredItemName}`,
+        issueSummary: `[Warranty Support: ${coveredItemName}] ${claimReason}`,
+        serviceAddress,
+        preferredDate,
+        preferredDateLabel,
+        preferredTime,
+        previousDate: null,
+        previousTime: null,
+        whatsappOptIn: originalBooking.whatsappOptIn !== false,
+        assignedEngineerId: '',
+        assignedEngineerName: '',
+        assignedEngineerPhoneShared: '',
+        resolutionNote: '',
+        cancellationReason: '',
+        cancellationCustomerNote: '',
+        invoiceId: null,
+        invoiceNumber: null,
+        subtotal: 0,
+        discount: 0,
+        grandTotal: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+        paymentStatus: 'Unpaid',
+        serviceCharge: 0,
+        serviceWarrantyCode: 'none',
+        serviceWarrantyLabel: 'No Warranty',
+        serviceWarrantyStart: null,
+        serviceWarrantyExpiry: null,
+        createdAt: now,
+        updatedAt: now
+      });
+
+      await db.setSubDoc('bookings', supportBooking.id, 'events', db.newId('evt'), {
+        type: 'created',
+        visibility: 'customer',
+        actorLabel: isAdminActor ? (adminSession.email || 'Admin') : 'Customer Warranty Claim',
+        note: `Warranty Support Booking created against ${originalBooking.bookingCode} (${coveredItemName}). Claim: ${claimCode}.`,
+        images: claimEventImages,
+        createdAt: now
+      });
+
+      const claim = await db.setDoc('warrantyClaims', claimId, {
         claimCode,
-        bookingId: booking.id,
-        bookingCode: booking.bookingCode,
-        customerId: booking.customerId,
-        customerName: booking.customerName,
-        customerPhone: booking.customerPhone,
-        customerEmail: booking.customerEmail || '',
+        bookingId: originalBooking.id,
+        bookingCode: originalBooking.bookingCode,
+        supportBookingId: supportBooking.id,
+        supportBookingCode: supportBooking.bookingCode,
+        customerId: originalBooking.customerId,
+        customerName: originalBooking.customerName,
+        customerPhone: originalBooking.customerPhone,
+        customerEmail: originalBooking.customerEmail || '',
         itemId,
         coveredItemName,
         warrantyCode,
@@ -151,58 +235,73 @@ module.exports = async function handler(req, res) {
         updatedAt: now
       });
 
-      const msg = `Hello ${booking.customerName}, your Fixfly warranty claim ${claimCode} for ${coveredItemName} (Booking ${booking.bookingCode}) has been received and is under review.`;
-      if (booking.customerEmail) {
-        await dispatchEmail({
-          bookingId: booking.id,
-          customerId: booking.customerId,
-          templateKey: 'warranty_claim_received',
-          to: booking.customerEmail,
-          subject: `Warranty Claim Received: ${claimCode} — Fixfly Innovations`,
-          text: msg,
-          html: `<p>${msg}</p>`
-        });
-      }
-      if (booking.customerPhoneE164) {
-        const dbCustClaim = await db.getDoc('customers', booking.customerId);
-        const claimCustomer = Object.assign({
-          id: booking.customerId,
-          name: booking.customerName,
-          phoneE164: booking.customerPhoneE164,
-          phoneDisplay: booking.customerPhone,
-          email: booking.customerEmail
-        }, dbCustClaim || {});
-        const claimAccessLink = auth.createDirectBookingTrackLink(claimCustomer, booking, req);
-        const claimDigits10 = normalizePhone(booking.customerPhoneE164).digits10 || '';
-        const pubSet = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
-        await dispatchWhatsApp({
-          bookingId: booking.id,
-          customerId: booking.customerId,
-          templateKey: 'warranty_update',
-          toPhoneE164: booking.customerPhoneE164,
-          variableContext: {
-            customerName: booking.customerName || 'Customer',
-            bookingId: booking.bookingCode || claimCode,
-            deviceModel: booking.deviceModel ? `${booking.deviceCategory || 'Device'} — ${booking.deviceModel}` : (booking.deviceCategory || 'Device'),
-            issue: coveredItemName,
-            bookingDate: booking.preferredDate ? formatDisplayDate(booking.preferredDate) : formatDisplayDate(now),
-            bookingTime: booking.preferredTime || 'Flexible Slot',
-            taskLink: claimAccessLink.url,
-            invoiceLink: claimAccessLink.url,
-            adminContact: (pubSet && pubSet.helplinePhone) || '+91 9931354354',
-            status: 'Submitted',
-            reason: claimReason,
-            engineerName: booking.assignedEngineerName || 'Fixfly Engineer',
-            invoiceNumber: booking.invoiceNumber || claimCode,
-            customerPhone: booking.customerPhone || booking.customerPhoneE164
-          },
-          dedupeKey: `${booking.id}:warranty_update:${claim.id}:Submitted:${claimDigits10}`,
-          fallbackText: msg
-        });
-      }
+      const dbCustClaim = await db.getDoc('customers', originalBooking.customerId);
+      const claimCustomer = Object.assign({
+        id: originalBooking.customerId,
+        name: originalBooking.customerName,
+        phoneE164: originalBooking.customerPhoneE164,
+        phoneDisplay: originalBooking.customerPhone,
+        email: originalBooking.customerEmail
+      }, dbCustClaim || {}, {
+        email: (dbCustClaim && dbCustClaim.email) || originalBooking.customerEmail || '',
+        phoneE164: (dbCustClaim && dbCustClaim.phoneE164) || originalBooking.customerPhoneE164 || '',
+        phoneDisplay: (dbCustClaim && dbCustClaim.phoneDisplay) || originalBooking.customerPhone || ''
+      });
 
+      // Reuse exact existing Passwordless Direct Booking Access link pointing to the NEW Support Booking
+      const supportAccessLink = auth.createDirectBookingTrackLink(claimCustomer, supportBooking, req);
+      const notifications = await notifyBookingEvent('warranty_support_booking', {
+        booking: supportBooking,
+        customer: claimCustomer,
+        accessLink: supportAccessLink,
+        accessUrl: supportAccessLink.url,
+        warrantyClaim: claim,
+        extraNote: claimReason,
+        req
+      });
+
+      const notificationSummary = {
+        whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+        whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+        whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+        emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+        emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+        trackingUrl: supportAccessLink.url,
+        updatedAt: now
+      };
+      const updatedSupportBooking = await db.setDoc('bookings', supportBooking.id, { notificationSummary }, true);
+
+      await db.setDoc('adminNotifications', db.newId('admnotif'), {
+        type: 'warranty_support_booking',
+        bookingId: supportBooking.id,
+        bookingCode: supportBooking.bookingCode,
+        originalBookingId: originalBooking.id,
+        originalBookingCode: originalBooking.bookingCode,
+        warrantyClaimId: claim.id,
+        warrantyClaimCode: claimCode,
+        customerId: claimCustomer.id,
+        customerName: claimCustomer.name,
+        customerPhone: claimCustomer.phoneDisplay || '',
+        deviceCategory: supportBooking.deviceCategory,
+        deviceModel: supportBooking.deviceModel || '',
+        issueSummary: supportBooking.issueSummary,
+        preferredDate: supportBooking.preferredDate,
+        preferredDateLabel: supportBooking.preferredDateLabel,
+        read: false,
+        createdAt: now
+      });
+
+      const hydratedSupportBooking = await bookingsHandler.hydrateBooking(updatedSupportBooking, {
+        includePrivateAdmin: isAdminActor
+      });
       const responseClaim = isAdminActor ? claim : (({ internalNotes, ...rest }) => rest)(claim);
-      return sendJson(res, 201, { ok: true, claim: responseClaim });
+      return sendJson(res, 201, {
+        ok: true,
+        claim: responseClaim,
+        supportBooking: hydratedSupportBooking,
+        trackingUrl: supportAccessLink.url,
+        notifications
+      });
     }
 
     if (req.method === 'PATCH') {
@@ -226,54 +325,18 @@ module.exports = async function handler(req, res) {
         updatedAt: now
       }, true);
 
-      const booking = await db.getDoc('bookings', existing.bookingId);
+      // Email update for claim status review (no unapproved WhatsApp template is triggered here;
+      // lifecycle updates on the linked Warranty Support Booking use the 6 approved WhatsApp templates).
       const msg = `Hello ${existing.customerName}, your Fixfly warranty claim ${existing.claimCode} status is now "${status}".${updated.adminDecisionNote ? ' Note: ' + updated.adminDecisionNote : ''}`;
       if (existing.customerEmail) {
         await dispatchEmail({
-          bookingId: existing.bookingId,
+          bookingId: existing.supportBookingId || existing.bookingId,
           customerId: existing.customerId,
           templateKey: 'warranty_claim_status',
           to: existing.customerEmail,
           subject: `Warranty Claim Update: ${existing.claimCode} (${status})`,
           text: msg,
           html: `<p>${msg}</p>`
-        });
-      }
-      if (booking && booking.customerPhoneE164) {
-        const dbCustClaimUpd = await db.getDoc('customers', existing.customerId);
-        const claimCustomerUpd = Object.assign({
-          id: existing.customerId,
-          name: existing.customerName,
-          phoneE164: booking.customerPhoneE164,
-          phoneDisplay: booking.customerPhone,
-          email: existing.customerEmail
-        }, dbCustClaimUpd || {});
-        const claimUpdLink = auth.createDirectBookingTrackLink(claimCustomerUpd, booking, req);
-        const claimUpdDigits10 = normalizePhone(booking.customerPhoneE164).digits10 || '';
-        const pubSetUpd = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
-        await dispatchWhatsApp({
-          bookingId: existing.bookingId,
-          customerId: existing.customerId,
-          templateKey: 'warranty_update',
-          toPhoneE164: booking.customerPhoneE164,
-          variableContext: {
-            customerName: existing.customerName || 'Customer',
-            bookingId: existing.bookingCode || existing.claimCode,
-            deviceModel: booking.deviceModel ? `${booking.deviceCategory || 'Device'} — ${booking.deviceModel}` : (booking.deviceCategory || 'Device'),
-            issue: existing.coveredItemName || 'Warranty Coverage',
-            bookingDate: booking.preferredDate ? formatDisplayDate(booking.preferredDate) : formatDisplayDate(now),
-            bookingTime: booking.preferredTime || 'Flexible Slot',
-            taskLink: claimUpdLink.url,
-            invoiceLink: claimUpdLink.url,
-            adminContact: (pubSetUpd && pubSetUpd.helplinePhone) || '+91 9931354354',
-            status,
-            reason: updated.adminDecisionNote || existing.claimReason || status,
-            engineerName: booking.assignedEngineerName || 'Fixfly Engineer',
-            invoiceNumber: booking.invoiceNumber || existing.claimCode,
-            customerPhone: booking.customerPhone || booking.customerPhoneE164
-          },
-          dedupeKey: `${existing.bookingId}:warranty_update:${existing.id}:${status}:${claimUpdDigits10}`,
-          fallbackText: msg
         });
       }
 

@@ -1,10 +1,13 @@
 'use strict';
 
 const db = require('./db');
+const auth = require('./auth');
 const {
   FAST2SMS_WHATSAPP_ENDPOINT,
+  WHATSAPP_BUTTON_URL_PARAM_KEYS,
   WHATSAPP_TEMPLATE_SPECS,
-  WHATSAPP_TEMPLATE_ALIASES,
+  ALLOWED_WHATSAPP_TEMPLATE_KEYS,
+  WHATSAPP_EVENT_TO_APPROVED_TEMPLATE,
   WHATSAPP_SUPPORTED_VARIABLE_KEYS,
   DEFAULT_PUBLIC_SETTINGS,
   formatInr,
@@ -28,8 +31,8 @@ function buildManualWhatsappUrl(phoneE164, text) {
 
 function resolveCanonicalTemplateKey(eventKey) {
   const raw = String(eventKey || '').trim();
-  if (!raw) return 'booking_confirmed';
-  return WHATSAPP_TEMPLATE_ALIASES[raw] || raw;
+  if (!raw) return null;
+  return WHATSAPP_EVENT_TO_APPROVED_TEMPLATE[raw] || null;
 }
 
 function sanitizeTemplateMappingInput(rawMap) {
@@ -40,16 +43,17 @@ function sanitizeTemplateMappingInput(rawMap) {
     if (!incoming || typeof incoming !== 'object') continue;
     const messageId = String(incoming.messageId == null ? '' : incoming.messageId).trim().slice(0, 80);
     const enabled = incoming.enabled !== false;
-    let variables = Array.isArray(incoming.variables)
+    const rawBtnParam = String(incoming.buttonUrlParam || '').trim();
+    const buttonUrlParam = WHATSAPP_BUTTON_URL_PARAM_KEYS.has(rawBtnParam)
+      ? rawBtnParam
+      : (spec.defaultButtonUrlParam || 'bookingTrackCode');
+    const variables = Array.isArray(incoming.variables)
       ? incoming.variables
           .map(v => String(v || '').trim())
           .filter(v => WHATSAPP_SUPPORTED_VARIABLE_KEYS.has(v))
           .slice(0, 12)
       : spec.defaultVariables.slice();
-    if (!Array.isArray(incoming.variables)) {
-      variables = spec.defaultVariables.slice();
-    }
-    cleaned[spec.key] = { enabled, messageId, variables };
+    cleaned[spec.key] = { enabled, messageId, variables, buttonUrlParam };
   }
   return cleaned;
 }
@@ -64,6 +68,10 @@ function resolveWhatsappTemplates(savedTemplates) {
     const savedMsgId = String(s.messageId || '').trim();
     const messageId = savedMsgId || envMsgId || '';
     const enabled = s.enabled !== undefined ? Boolean(s.enabled) : true;
+    const rawBtnParam = String(s.buttonUrlParam || '').trim();
+    const buttonUrlParam = WHATSAPP_BUTTON_URL_PARAM_KEYS.has(rawBtnParam)
+      ? rawBtnParam
+      : (spec.defaultButtonUrlParam || 'bookingTrackCode');
     const variables = Array.isArray(s.variables)
       ? s.variables.map(v => String(v || '').trim()).filter(v => WHATSAPP_SUPPORTED_VARIABLE_KEYS.has(v))
       : spec.defaultVariables.slice();
@@ -74,10 +82,13 @@ function resolveWhatsappTemplates(savedTemplates) {
       audience: spec.audience,
       description: spec.description,
       category: spec.category,
+      buttonLabel: spec.buttonLabel || 'View My Booking',
       enabled,
       messageId,
       variables,
-      defaultVariables: spec.defaultVariables.slice()
+      defaultVariables: spec.defaultVariables.slice(),
+      buttonUrlParam,
+      defaultButtonUrlParam: spec.defaultButtonUrlParam || 'bookingTrackCode'
     };
     map[spec.key] = item;
     list.push(item);
@@ -85,13 +96,19 @@ function resolveWhatsappTemplates(savedTemplates) {
   return { map, list };
 }
 
-function sanitizeFast2smsParamValue(val) {
+function sanitizeFast2smsParamValue(val, key = '') {
+  const maxLen = (key === 'bookingAccessToken' || key === 'taskLink') ? 1800 : 260;
   return String(val == null ? '' : val)
     .replace(/\|+/g, ' - ')
     .replace(/[\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 260);
+    .slice(0, maxLen);
+}
+
+function isGenericMyBookingsUrl(val) {
+  const s = String(val || '').trim().toLowerCase().replace(/\/+$/, '');
+  return s === '/my-bookings' || s === 'my-bookings' || /^https?:\/\/[^/]+\/my-bookings$/i.test(s);
 }
 
 function redactSecrets(value, secretKey) {
@@ -120,25 +137,39 @@ function redactSecrets(value, secretKey) {
 }
 
 function resolveOrderedTemplateVariables(templateCfg, variableContext = {}, fallbackParams = []) {
-  const orderedKeys = templateCfg && Array.isArray(templateCfg.variables)
-    ? templateCfg.variables
+  const bodyKeys = templateCfg && Array.isArray(templateCfg.variables)
+    ? templateCfg.variables.slice()
     : [];
 
-  if (orderedKeys.length === 0) {
-    if (Array.isArray(fallbackParams) && fallbackParams.length > 0 && (!templateCfg || !Array.isArray(templateCfg.variables))) {
-      const vals = fallbackParams.map(sanitizeFast2smsParamValue);
-      return { ok: true, orderedKeys: [], values: vals, variablesValuesStr: vals.join('|') };
+  const buttonKey = (templateCfg && WHATSAPP_BUTTON_URL_PARAM_KEYS.has(templateCfg.buttonUrlParam))
+    ? templateCfg.buttonUrlParam
+    : ((templateCfg && templateCfg.defaultButtonUrlParam) || 'bookingTrackCode');
+
+  // Official Fast2SMS variables_values ordering: Header -> Body -> Dynamic URL Button Suffix (always last).
+  // Avoid duplicating the button param if already listed as the final entry of bodyKeys.
+  const effectiveKeys = bodyKeys.slice();
+  const lastBodyKey = effectiveKeys.length > 0 ? effectiveKeys[effectiveKeys.length - 1] : '';
+  const buttonAlreadyAtEnd = lastBodyKey === buttonKey || WHATSAPP_BUTTON_URL_PARAM_KEYS.has(lastBodyKey);
+  if (!buttonAlreadyAtEnd) {
+    effectiveKeys.push(buttonKey);
+  }
+  const actualButtonKey = buttonAlreadyAtEnd ? lastBodyKey : buttonKey;
+
+  if (effectiveKeys.length === 0) {
+    if (Array.isArray(fallbackParams) && fallbackParams.length > 0) {
+      const vals = fallbackParams.map(v => sanitizeFast2smsParamValue(v));
+      return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: vals, buttonUrlParamKey: '', buttonUrlParamValue: '', values: vals, variablesValuesStr: vals.join('|') };
     }
-    return { ok: true, orderedKeys: [], values: [], variablesValuesStr: '' };
+    return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: [], buttonUrlParamKey: '', buttonUrlParamValue: '', values: [], variablesValuesStr: '' };
   }
 
   const missing = [];
   const values = [];
-  for (const key of orderedKeys) {
+  for (const key of effectiveKeys) {
     const raw = variableContext && Object.prototype.hasOwnProperty.call(variableContext, key)
       ? variableContext[key]
       : '';
-    const cleaned = sanitizeFast2smsParamValue(raw);
+    const cleaned = sanitizeFast2smsParamValue(raw, key);
     if (!cleaned) {
       missing.push(key);
     } else {
@@ -149,15 +180,29 @@ function resolveOrderedTemplateVariables(templateCfg, variableContext = {}, fall
   if (missing.length > 0) {
     return {
       ok: false,
-      orderedKeys,
+      orderedKeys: effectiveKeys,
       missingVariables: missing,
-      error: `Missing required WhatsApp template variable(s) for "${templateCfg.label || templateCfg.key}": ${missing.join(', ')}.`
+      error: `Missing required WhatsApp template variable(s) for "${(templateCfg && (templateCfg.label || templateCfg.key)) || 'template'}": ${missing.join(', ')}.`
+    };
+  }
+
+  const buttonVal = values[values.length - 1] || '';
+  if (!buttonVal || isGenericMyBookingsUrl(buttonVal)) {
+    return {
+      ok: false,
+      orderedKeys: effectiveKeys,
+      missingVariables: [actualButtonKey],
+      error: 'View My Booking button requires a customer-specific Direct Booking Access link/code (generic /my-bookings URL is not permitted).'
     };
   }
 
   return {
     ok: true,
-    orderedKeys,
+    orderedKeys: effectiveKeys,
+    bodyKeys: effectiveKeys.slice(0, -1),
+    bodyValues: values.slice(0, -1),
+    buttonUrlParamKey: actualButtonKey,
+    buttonUrlParamValue: buttonVal,
     values,
     variablesValuesStr: values.join('|')
   };
@@ -166,7 +211,7 @@ function resolveOrderedTemplateVariables(templateCfg, variableContext = {}, fall
 function getWhatsAppTemplateName(eventKey) {
   const canonical = resolveCanonicalTemplateKey(eventKey);
   const spec = WHATSAPP_TEMPLATE_SPECS.find(s => s.key === canonical);
-  return spec ? spec.label : canonical;
+  return spec ? spec.label : String(eventKey || '');
 }
 
 async function getResolvedNotificationConfig() {
@@ -272,8 +317,20 @@ async function sendWhatsAppViaProvider({
 }) {
   const cfg = await getResolvedNotificationConfig();
   const canonicalKey = resolveCanonicalTemplateKey(templateKey);
-  const templateCfg = cfg.whatsappTemplatesMap[canonicalKey] || null;
   const fallbackUrl = buildManualWhatsappUrl(toPhoneE164, fallbackText);
+
+  if (!canonicalKey || !ALLOWED_WHATSAPP_TEMPLATE_KEYS.has(canonicalKey)) {
+    return {
+      provider: 'fast2sms',
+      unapprovedTemplate: true,
+      canonicalKey: String(templateKey || ''),
+      messageId: '',
+      error: `WhatsApp template "${String(templateKey || '')}" is not in the 6 approved Fixfly templates.`,
+      fallbackUrl
+    };
+  }
+
+  const templateCfg = cfg.whatsappTemplatesMap[canonicalKey] || null;
   const norm = normalizePhone(toPhoneE164);
   const digits10 = norm.digits10 || '';
 
@@ -335,6 +392,7 @@ async function sendWhatsAppViaProvider({
     };
   }
 
+  const buttonResolvedUrl = String(variableContext.taskLink || '').trim();
   const endpoint = String(process.env.FAST2SMS_API_ENDPOINT_OVERRIDE || FAST2SMS_WHATSAPP_ENDPOINT).trim();
   const qs = new URLSearchParams();
   qs.set('message_id', messageId);
@@ -387,6 +445,9 @@ async function sendWhatsAppViaProvider({
       providerMessageId: requestId,
       orderedKeys: resolvedVars.orderedKeys,
       variablesSent: resolvedVars.values,
+      buttonUrlParamKey: resolvedVars.buttonUrlParamKey || '',
+      buttonUrlParamValue: resolvedVars.buttonUrlParamValue || '',
+      buttonResolvedUrl,
       apiResponse: safeApiResponse,
       error: redactSecrets(String(rawErr), cfg.fast2smsApiKey),
       fallbackUrl
@@ -402,6 +463,9 @@ async function sendWhatsAppViaProvider({
     providerMessageId: requestId,
     orderedKeys: resolvedVars.orderedKeys,
     variablesSent: resolvedVars.values,
+    buttonUrlParamKey: resolvedVars.buttonUrlParamKey || '',
+    buttonUrlParamValue: resolvedVars.buttonUrlParamValue || '',
+    buttonResolvedUrl,
     apiResponse: safeApiResponse,
     error: '',
     fallbackUrl
@@ -476,6 +540,16 @@ async function dispatchWhatsApp({
   }
 
   const canonicalKey = resolveCanonicalTemplateKey(templateKey);
+  if (!canonicalKey || !ALLOWED_WHATSAPP_TEMPLATE_KEYS.has(canonicalKey)) {
+    return {
+      channel: 'whatsapp',
+      provider: 'fast2sms',
+      templateKey: String(templateKey || ''),
+      status: 'skipped',
+      reason: 'WhatsApp notifications are strictly limited to the 6 approved templates.'
+    };
+  }
+
   const norm = normalizePhone(toPhoneE164);
   const recipientE164 = norm.e164 || String(toPhoneE164).trim();
   const recipientDigits10 = norm.digits10 || '';
@@ -516,6 +590,9 @@ async function dispatchWhatsApp({
   let apiResponse = null;
   let orderedKeys = [];
   let variablesSent = [];
+  let buttonUrlParamKey = '';
+  let buttonUrlParamValue = '';
+  let buttonResolvedUrl = String(ctaUrl || (variableContext && variableContext.taskLink) || '').trim();
   let error = '';
 
   try {
@@ -532,6 +609,9 @@ async function dispatchWhatsApp({
     apiResponse = res.apiResponse || null;
     orderedKeys = Array.isArray(res.orderedKeys) ? res.orderedKeys : [];
     variablesSent = Array.isArray(res.variablesSent) ? res.variablesSent : [];
+    buttonUrlParamKey = res.buttonUrlParamKey || '';
+    buttonUrlParamValue = res.buttonUrlParamValue || '';
+    if (res.buttonResolvedUrl) buttonResolvedUrl = res.buttonResolvedUrl;
 
     if (res.disabled) {
       status = 'disabled';
@@ -561,7 +641,7 @@ async function dispatchWhatsApp({
   if (variableContext && typeof variableContext === 'object') {
     for (const [k, v] of Object.entries(variableContext)) {
       if (WHATSAPP_SUPPORTED_VARIABLE_KEYS.has(k)) {
-        safeVariableContext[k] = sanitizeFast2smsParamValue(v);
+        safeVariableContext[k] = sanitizeFast2smsParamValue(v, k);
       }
     }
   }
@@ -579,6 +659,10 @@ async function dispatchWhatsApp({
     dedupeKey: dedupeKey || '',
     orderedKeys,
     variablesSent,
+    buttonUrlParam: buttonUrlParamKey,
+    buttonUrlParamKey,
+    buttonUrlParamValue,
+    buttonResolvedUrl,
     httpStatus,
     apiResponse,
     textPreview: String(fallbackText || '').slice(0, 500),
@@ -662,6 +746,8 @@ function buildBrandedEmailHtml({ eventKey = 'booking_confirmed', heading, custom
     payment_completed: { accent: '#0D9488', accentEnd: '#14B8A6', badgeBg: '#CCFBF1', badgeText: '#115E59', dot: '#14B8A6', icon: '💳', step: 4, tag: 'PAYMENT RECEIPT' },
     payment_update: { accent: '#0D9488', accentEnd: '#14B8A6', badgeBg: '#CCFBF1', badgeText: '#115E59', dot: '#14B8A6', icon: '💳', step: 4, tag: 'PAYMENT RECEIPT' },
     warranty_update: { accent: '#0284C7', accentEnd: '#38BDF8', badgeBg: '#E0F2FE', badgeText: '#075985', dot: '#0EA5E9', icon: '🛡️', step: 4, tag: 'WARRANTY UPDATE' },
+    warranty_support_booking: { accent: '#0284C7', accentEnd: '#38BDF8', badgeBg: '#E0F2FE', badgeText: '#075985', dot: '#0EA5E9', icon: '🛡️', step: 1, tag: 'WARRANTY SUPPORT BOOKED' },
+    newbooking: { accent: '#0879D1', accentEnd: '#36BDF5', badgeBg: '#E0F2FE', badgeText: '#0369A1', dot: '#0EA5E9', icon: '⚡', step: 1, tag: 'BOOKING REGISTERED' },
     booking_cancelled: { accent: '#E11D48', accentEnd: '#FB7185', badgeBg: '#FFE4E6', badgeText: '#9F1239', dot: '#F43F5E', icon: '✕', step: 0, tag: 'BOOKING CANCELLED' }
   };
   const theme = themeMap[eventKey] || themeMap.booking_confirmed;
@@ -904,23 +990,28 @@ async function notifyBookingEvent(eventKey, {
   customer,
   invoice = null,
   accessUrl = '',
+  accessLink = null,
   invoiceLink = '',
   extraNote = '',
   pdfBuffer = null,
-  rescheduleImages = []
+  rescheduleImages = [],
+  warrantyClaim = null,
+  req = null
 }) {
   const results = {
     email: { channel: 'email', status: 'skipped', reason: 'No email address provided.' },
     whatsapp: { channel: 'whatsapp', status: 'skipped', reason: 'No WhatsApp number provided.' },
-    invoiceWhatsApp: null,
-    adminEmail: null,
-    adminWhatsApp: []
+    adminEmail: null
   };
 
   const publicSettings = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
   const adminContact = String((publicSettings && publicSettings.helplinePhone) || DEFAULT_PUBLIC_SETTINGS.helplinePhone || '+91 9931354354').trim();
 
   const code = booking.bookingCode;
+  const originalCode = booking.originalBookingCode || code;
+  const bookingTypeLabel = booking.bookingType || (booking.isWarrantySupport ? 'Warranty Support' : 'Standard Service');
+  const warrantyClaimCode = booking.warrantyClaimCode || (warrantyClaim && warrantyClaim.claimCode) || '-';
+  const coveredItemName = booking.coveredItemName || (warrantyClaim && warrantyClaim.coveredItemName) || '-';
   const deviceLabel = booking.deviceModel
     ? (booking.deviceCategory && booking.deviceCategory !== 'General Device'
         ? `${booking.deviceCategory} — ${booking.deviceModel}`
@@ -935,8 +1026,22 @@ async function notifyBookingEvent(eventKey, {
     ? `${dateLabel}${booking.preferredTime ? ' (' + booking.preferredTime + ')' : ''}`
     : dateLabel;
 
-  // CRITICAL: Reuse exact existing Direct Booking Access URL generated by auth.createDirectBookingTrackLink
-  const trackingUrl = accessUrl || 'https://fixfly.in/my-bookings';
+  // CRITICAL: Reuse exact existing Passwordless Direct Booking Access URL generation logic already used in Email
+  const customerForLink = Object.assign({
+    id: (customer && customer.id) || booking.customerId || '',
+    name: (customer && customer.name) || booking.customerName || 'Fixfly Customer',
+    phoneE164: (customer && customer.phoneE164) || booking.customerPhoneE164 || '',
+    phoneDisplay: (customer && customer.phoneDisplay) || booking.customerPhone || '',
+    email: (customer && customer.email) || booking.customerEmail || ''
+  }, customer || {});
+  const directLink = (accessLink && accessLink.url)
+    ? accessLink
+    : auth.createDirectBookingTrackLink(customerForLink, booking, req);
+  const trackingUrl = accessUrl || directLink.url;
+  const bookingTrackCode = directLink.shortCode || code || '';
+  const bookingTrackPath = bookingTrackCode ? `t/${bookingTrackCode}` : '';
+  const bookingAccessToken = directLink.rawToken || '';
+
   const resolvedInvoiceUrl = invoiceLink || trackingUrl;
   const custName = (customer && customer.name) || booking.customerName || 'Customer';
   const custPhoneDisplay = (customer && (customer.phoneDisplay || customer.phoneE164)) || booking.customerPhone || booking.customerPhoneE164 || '-';
@@ -944,6 +1049,7 @@ async function notifyBookingEvent(eventKey, {
   const engLabel = booking.assignedEngineerName
     ? `${booking.assignedEngineerName}${booking.assignedEngineerPhoneShared ? ' (' + booking.assignedEngineerPhoneShared + ')' : ''}`
     : 'Fixfly Engineer';
+  const engPhone = booking.assignedEngineerPhoneShared || adminContact;
   const statusNow = booking.status || 'Confirmed';
   const paymentAmountStr = invoice
     ? formatInr(invoice.amountPaid > 0 ? invoice.amountPaid : invoice.grandTotal)
@@ -954,70 +1060,91 @@ async function notifyBookingEvent(eventKey, {
   const variableContext = {
     customerName: custName,
     bookingId: code,
+    originalBookingId: originalCode,
+    bookingType: bookingTypeLabel,
+    warrantyClaimCode,
+    coveredItemName,
     deviceModel: deviceLabel,
     issue: issueText,
     bookingDate: dateLabel,
     bookingTime: timeLabel,
-    paymentAmount: paymentAmountStr,
-    invoiceLink: resolvedInvoiceUrl,
-    taskLink: trackingUrl,
-    adminContact,
-    status: statusNow,
     engineerName: engLabel,
+    engineerPhone: engPhone,
+    status: statusNow,
     reason: reasonStr,
+    paymentAmount: paymentAmountStr,
     invoiceNumber: invoiceNumStr,
-    customerPhone: custPhoneDisplay
+    adminContact,
+    customerPhone: custPhoneDisplay,
+    bookingTrackCode,
+    bookingTrackPath,
+    bookingAccessToken,
+    taskLink: trackingUrl
   };
 
   const copyMap = {
+    newbooking: {
+      heading: `Booking Registered (${code})`,
+      subject: `Fixfly Booking ${code} — ${deviceLabel}`,
+      bodyText: `Your Fixfly doorstep service task has been registered. You can track live status and view full booking details anytime using the button below.`,
+      text: `Hello ${custName}, your Fixfly booking ${code} is registered.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView My Booking: ${trackingUrl}\nHelpline: ${adminContact}`,
+      ctaLabel: 'View My Booking →'
+    },
     booking_confirmed: {
       heading: `Booking Registered (${code})`,
       subject: `Fixfly Booking ${code} — ${deviceLabel}`,
       bodyText: `Your Fixfly doorstep service task has been registered. You can track live status and view full booking details anytime using the button below.`,
-      text: `Hello ${custName}, your Fixfly booking ${code} is registered.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView Booking Details & Live Status: ${trackingUrl}\nHelpline: ${adminContact}`,
-      ctaLabel: 'View Booking Details & Status →'
+      text: `Hello ${custName}, your Fixfly booking ${code} is registered.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView My Booking: ${trackingUrl}\nHelpline: ${adminContact}`,
+      ctaLabel: 'View My Booking →'
     },
     admin_created_task: {
       heading: `Service Task Created (${code})`,
       subject: `Fixfly Service Task ${code} — ${deviceLabel}`,
       bodyText: `Fixfly team has created a doorstep repair task for your device. You can track live status and view full booking details anytime using the button below.`,
-      text: `Hello ${custName}, your Fixfly service task ${code} has been created.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView Task Details: ${trackingUrl}\nHelpline: ${adminContact}`,
-      ctaLabel: 'View Task Details & Status →'
+      text: `Hello ${custName}, your Fixfly service task ${code} has been created.\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSchedule: ${slot}\nView My Booking: ${trackingUrl}\nHelpline: ${adminContact}`,
+      ctaLabel: 'View My Booking →'
+    },
+    warranty_support_booking: {
+      heading: `Warranty Support Booking Confirmed (${code})`,
+      subject: `Fixfly Warranty Support Booking ${code} (Ref: ${originalCode})`,
+      bodyText: `Your warranty claim (${warrantyClaimCode}) has been logged and a dedicated Warranty Support Booking ${code} has been created (Original Booking: ${originalCode} • Covered Item: ${coveredItemName}). Track live status anytime below.`,
+      text: `Hello ${custName}, your Fixfly Warranty Support Booking ${code} has been booked (Ref Original Booking: ${originalCode}, Item: ${coveredItemName}).\nDevice: ${deviceLabel}\nIssue: ${issueText}\nView My Booking: ${trackingUrl}\nHelpline: ${adminContact}`,
+      ctaLabel: 'View My Booking →'
     },
     service_started: {
       heading: `Repair Service Started (${code})`,
       subject: `Repair In Progress: ${code} — Fixfly Innovations`,
       bodyText: `Your Fixfly repair booking ${code} is now In Progress.${booking.assignedEngineerName ? ' Assigned Engineer: ' + engLabel + '.' : ''}${extraNote ? ' ' + extraNote : ''} Track live progress anytime below.`,
-      text: `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) has started (In Progress). Engineer: ${engLabel}. Track live status: ${trackingUrl}`,
-      ctaLabel: 'Track Live Repair Status →'
+      text: `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) has started (In Progress). Engineer: ${engLabel}. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     booking_status_updated: {
       heading: `Booking Status Updated: ${statusNow} (${code})`,
       subject: `Booking ${code} Status: ${statusNow} — Fixfly Innovations`,
       bodyText: `Your Fixfly service booking ${code} status is now "${statusNow}".${booking.assignedEngineerName ? ' Assigned Engineer: ' + engLabel + '.' : ''}${extraNote ? ' ' + extraNote : ''} You can track live updates anytime below.`,
-      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) status is now ${statusNow}.${booking.assignedEngineerName ? ' Engineer: ' + engLabel + '.' : ''} View live status: ${trackingUrl}`,
-      ctaLabel: 'View Live Booking Status →'
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) status is now ${statusNow}.${booking.assignedEngineerName ? ' Engineer: ' + engLabel + '.' : ''} View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     engineer_assigned: {
       heading: `Engineer Assigned (${code})`,
       subject: `Engineer Assigned for Booking ${code} — Fixfly Innovations`,
       bodyText: `${booking.assignedEngineerName ? `Fixfly engineer ${engLabel} has been assigned to your doorstep booking ${code}.` : `Your Fixfly booking ${code} has been updated.`}${extraNote ? ' ' + extraNote : ''} View live booking details below.`,
-      text: `Hello ${custName}, engineer ${engLabel} has been assigned to your Fixfly booking ${code} (${deviceLabel}). Status: ${statusNow}. View details: ${trackingUrl}`,
-      ctaLabel: 'View Engineer & Booking Details →'
+      text: `Hello ${custName}, engineer ${engLabel} has been assigned to your Fixfly booking ${code} (${deviceLabel}). Status: ${statusNow}. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     booking_rescheduled: {
       heading: `Booking Rescheduled (${code})`,
       subject: `Booking Rescheduled: ${code} — Fixfly Innovations`,
       bodyText: `Your Fixfly booking ${code} has been rescheduled to ${slot}. Reason: ${extraNote || 'Schedule updated'}.`,
-      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been rescheduled to ${slot}. Reason: ${extraNote || '-'}. View details: ${trackingUrl}`,
-      ctaLabel: 'View Updated Schedule →'
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been rescheduled to ${slot}. Reason: ${extraNote || '-'}. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     booking_cancelled: {
       heading: `Booking Cancelled (${code})`,
       subject: `Booking Cancelled: ${code} — Fixfly Innovations`,
       bodyText: `Your Fixfly booking ${code} has been cancelled. Reason: ${extraNote || 'Cancelled'}.`,
-      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been cancelled. Reason: ${extraNote || '-'}. View details: ${trackingUrl} | Helpline: ${adminContact}.`,
-      ctaLabel: 'View Booking History →'
+      text: `Hello ${custName}, your Fixfly booking ${code} (${deviceLabel}) has been cancelled. Reason: ${extraNote || '-'}. View My Booking: ${trackingUrl} | Helpline: ${adminContact}.`,
+      ctaLabel: 'View My Booking →'
     },
     booking_completed: {
       heading: `Service Completed & Invoice Ready (${code})`,
@@ -1026,30 +1153,23 @@ async function notifyBookingEvent(eventKey, {
         ? `Your Fixfly repair ${code} is completed. Total: ${formatInr(invoice.grandTotal)}, Paid: ${formatInr(invoice.amountPaid)}, Balance: ${formatInr(invoice.balanceDue)}.`
         : `Your Fixfly repair ${code} has been marked Completed. View details and warranty anytime using the button below.`,
       text: invoice
-        ? `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. Total: ${formatInr(invoice.grandTotal)}. Paid: ${formatInr(invoice.amountPaid)}. Balance: ${formatInr(invoice.balanceDue)}. View invoice & warranty: ${trackingUrl}`
-        : `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. View details: ${trackingUrl}`,
-      ctaLabel: 'View Invoice & Warranty →'
-    },
-    invoice_generated: {
-      heading: `Standard Invoice Ready (${invoiceNumStr})`,
-      subject: `Fixfly Invoice ${invoiceNumStr} (${code})`,
-      bodyText: `Your Standard Service Invoice ${invoiceNumStr} for booking ${code} (${paymentAmountStr}) is ready to view and download.`,
-      text: `Hello ${custName}, your Fixfly invoice ${invoiceNumStr} for booking ${code} (${paymentAmountStr}) is ready: ${resolvedInvoiceUrl}`,
-      ctaLabel: 'View & Download Invoice →'
+        ? `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. Total: ${formatInr(invoice.grandTotal)}. Paid: ${formatInr(invoice.amountPaid)}. Balance: ${formatInr(invoice.balanceDue)}. View My Booking: ${trackingUrl}`
+        : `Hello ${custName}, your Fixfly repair ${code} (${deviceLabel}) is completed. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     payment_completed: {
       heading: `Payment Confirmed (${code})`,
       subject: `Payment Update for Invoice ${invoice ? invoice.invoiceNumber : code} — Fixfly Innovations`,
       bodyText: `Payment update recorded for booking ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}.`,
-      text: `Hello ${custName}, payment recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}. View details: ${trackingUrl}`,
-      ctaLabel: 'View Invoice & Receipt →'
+      text: `Hello ${custName}, payment recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     },
     payment_update: {
       heading: `Payment Update (${code})`,
       subject: `Payment Update for Invoice ${invoice ? invoice.invoiceNumber : code} — Fixfly Innovations`,
       bodyText: `Payment update recorded for booking ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}.`,
-      text: `Hello ${custName}, payment update recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}. View details: ${trackingUrl}`,
-      ctaLabel: 'View Invoice & Receipt →'
+      text: `Hello ${custName}, payment update recorded for ${code}. Paid: ${invoice ? formatInr(invoice.amountPaid) : paymentAmountStr}, Balance Due: ${invoice ? formatInr(invoice.balanceDue) : 'Rs. 0'}. View My Booking: ${trackingUrl}`,
+      ctaLabel: 'View My Booking →'
     }
   };
 
@@ -1057,8 +1177,8 @@ async function notifyBookingEvent(eventKey, {
     heading: `Fixfly Service Update (${code})`,
     subject: `Fixfly Service Update: ${code}`,
     bodyText: `There is an update on your booking ${code}. ${extraNote || ''}`.trim(),
-    text: `Hello ${custName}, there is an update on booking ${code}. ${extraNote || ''} View status: ${trackingUrl}`,
-    ctaLabel: 'View Booking Status →'
+    text: `Hello ${custName}, there is an update on booking ${code}. ${extraNote || ''} View My Booking: ${trackingUrl}`,
+    ctaLabel: 'View My Booking →'
   };
 
   const attachments = (eventKey === 'booking_completed' && pdfBuffer && invoice)
@@ -1099,123 +1219,59 @@ async function notifyBookingEvent(eventKey, {
     });
   }
 
-  const canonicalCustomerEvent = resolveCanonicalTemplateKey(eventKey);
-  const stateSig = eventKey === 'booking_rescheduled'
+  // STRICT 6-TEMPLATE WHATSAPP DISPATCH: Only send WhatsApp if event maps to one of the 6 approved templates.
+  const approvedWhatsappTemplate = resolveCanonicalTemplateKey(eventKey);
+  const stateSig = approvedWhatsappTemplate === 'booking_rescheduled'
     ? `${booking.preferredDate || ''}_${booking.preferredTime || ''}`
-    : (eventKey === 'payment_completed' || eventKey === 'payment_update')
-      ? `${invoiceNumStr}_${invoice ? invoice.amountPaid : ''}`
-      : (eventKey === 'booking_status_updated' || eventKey === 'service_started' || eventKey === 'engineer_assigned')
-        ? `${statusNow}_${booking.assignedEngineerName || ''}`
+    : approvedWhatsappTemplate === 'engineer_assigned'
+      ? `${booking.assignedEngineerId || ''}_${booking.assignedEngineerName || ''}`
+      : approvedWhatsappTemplate === 'warranty_support_booking'
+        ? `${booking.warrantyClaimId || booking.id}`
         : `${statusNow}`;
 
   if (recipientPhoneE164 && booking.whatsappOptIn !== false) {
-    results.whatsapp = await dispatchWhatsApp({
-      bookingId: booking.id,
-      customerId: (customer && customer.id) || booking.customerId || null,
-      templateKey: canonicalCustomerEvent,
-      toPhoneE164: recipientPhoneE164,
-      variableContext,
-      fallbackText: cfg.text,
-      ctaUrl: trackingUrl,
-      ctaLabel: cfg.ctaLabel || 'View Booking Status',
-      dedupeKey: `${booking.id}:${canonicalCustomerEvent}:${recipientDigits10}:${stateSig}`
-    });
-
-    // When a booking is completed with an invoice, also trigger Invoice Generated if configured & enabled
-    if (eventKey === 'booking_completed' && invoice) {
-      const resolvedNow = await getResolvedNotificationConfig();
-      const invTpl = resolvedNow.whatsappTemplatesMap.invoice_generated;
-      if (invTpl && invTpl.enabled !== false && invTpl.messageId) {
-        results.invoiceWhatsApp = await dispatchWhatsApp({
-          bookingId: booking.id,
-          customerId: (customer && customer.id) || booking.customerId || null,
-          templateKey: 'invoice_generated',
-          toPhoneE164: recipientPhoneE164,
-          variableContext,
-          fallbackText: copyMap.invoice_generated.text,
-          ctaUrl: resolvedInvoiceUrl,
-          ctaLabel: 'View Invoice',
-          dedupeKey: `${booking.id}:invoice_generated:${recipientDigits10}:${invoiceNumStr}`
-        });
-      }
+    if (approvedWhatsappTemplate && ALLOWED_WHATSAPP_TEMPLATE_KEYS.has(approvedWhatsappTemplate)) {
+      results.whatsapp = await dispatchWhatsApp({
+        bookingId: booking.id,
+        customerId: (customer && customer.id) || booking.customerId || null,
+        templateKey: approvedWhatsappTemplate,
+        toPhoneE164: recipientPhoneE164,
+        variableContext,
+        fallbackText: cfg.text,
+        ctaUrl: trackingUrl,
+        ctaLabel: 'View My Booking',
+        dedupeKey: `${booking.id}:${approvedWhatsappTemplate}:${recipientDigits10}:${stateSig}`
+      });
+    } else {
+      results.whatsapp = {
+        channel: 'whatsapp',
+        provider: 'fast2sms',
+        templateKey: eventKey,
+        status: 'skipped',
+        reason: 'WhatsApp notifications are strictly limited to the 6 approved templates.'
+      };
     }
   }
 
   const resolvedNotifCfg = await getResolvedNotificationConfig();
   const adminAlertTo = resolvedNotifCfg.adminAlertEmails;
-  if ((eventKey === 'booking_confirmed' || eventKey === 'admin_created_task') && adminAlertTo) {
+  if ((eventKey === 'booking_confirmed' || eventKey === 'admin_created_task' || eventKey === 'newbooking' || eventKey === 'warranty_support_booking') && adminAlertTo) {
+    const alertLabel = eventKey === 'warranty_support_booking' ? 'New Warranty Support Booking' : 'New Booking';
     results.adminEmail = await dispatchEmail({
       bookingId: booking.id,
       customerId: (customer && customer.id) || booking.customerId || null,
       templateKey: 'admin_new_booking',
       to: adminAlertTo,
-      subject: `[Admin Alert] New Booking ${code} — ${custName}`,
-      text: `New booking ${code} from ${custName} (${custPhoneDisplay}) for ${deviceLabel}. Slot: ${slot}. Issue: ${issueText}`,
-      html: `<p>New booking <strong>${escapeHtml(code)}</strong> from ${escapeHtml(custName)} (${escapeHtml(custPhoneDisplay)}) for ${escapeHtml(deviceLabel)}. Slot: ${escapeHtml(slot)}.</p>`
-    });
-  }
-
-  // Admin WhatsApp Alerts on: New booking, Admin created task, Cancellation, and Important updates (Reschedule / Completed)
-  const adminAlertEvents = new Set(['booking_confirmed', 'admin_created_task', 'booking_cancelled', 'booking_rescheduled', 'booking_completed']);
-  if (adminAlertEvents.has(eventKey)) {
-    const adminEventTag = eventKey === 'booking_confirmed'
-      ? 'New Booking'
-      : (eventKey === 'admin_created_task'
-        ? 'Admin Task'
-        : (eventKey === 'booking_cancelled'
-          ? 'Booking Cancelled'
-          : (eventKey === 'booking_rescheduled' ? 'Booking Rescheduled' : 'Service Completed')));
-
-    results.adminWhatsApp = await dispatchAdminWhatsAppAlerts({
-      bookingId: booking.id,
-      customerId: (customer && customer.id) || booking.customerId || null,
-      eventTag: eventKey,
-      stateSig,
-      variableContext,
-      fallbackText: `[Fixfly Admin Alert - ${adminEventTag}] ${code}: ${custName} (${custPhoneDisplay}) • ${deviceLabel} • ${slot} • Status: ${statusNow}`
+      subject: `[Admin Alert] ${alertLabel} ${code} — ${custName}`,
+      text: `${alertLabel} ${code}${booking.originalBookingCode ? ` (Ref: ${booking.originalBookingCode})` : ''} from ${custName} (${custPhoneDisplay}) for ${deviceLabel}. Slot: ${slot}. Issue: ${issueText}`,
+      html: `<p>${escapeHtml(alertLabel)} <strong>${escapeHtml(code)}</strong>${booking.originalBookingCode ? ` (Original Booking: <strong>${escapeHtml(booking.originalBookingCode)}</strong>)` : ''} from ${escapeHtml(custName)} (${escapeHtml(custPhoneDisplay)}) for ${escapeHtml(deviceLabel)}. Slot: ${escapeHtml(slot)}.</p>`
     });
   }
 
   return results;
 }
 
-async function dispatchAdminWhatsAppAlerts({
-  bookingId = null,
-  customerId = null,
-  eventTag = 'new_booking',
-  stateSig = '',
-  variableContext = {},
-  bodyParams = [],
-  fallbackText = ''
-}) {
-  const cfg = await getResolvedNotificationConfig();
-  const rawList = String(cfg.whatsappAdminRecipients || '').trim();
-  if (!rawList) return [];
-  const recipients = rawList
-    .split(/[\s,;]+/)
-    .map(p => normalizePhone(p).e164)
-    .filter(Boolean);
-  const unique = Array.from(new Set(recipients));
-  const out = [];
-  for (const phoneE164 of unique) {
-    const digits10 = normalizePhone(phoneE164).digits10 || '';
-    const dedupeKey = bookingId ? `${bookingId}:admin_new_booking:${eventTag}:${digits10}:${stateSig}` : '';
-    const rec = await dispatchWhatsApp({
-      bookingId,
-      customerId,
-      templateKey: 'admin_new_booking',
-      toPhoneE164: phoneE164,
-      variableContext,
-      bodyParams,
-      fallbackText,
-      dedupeKey
-    });
-    out.push(rec);
-  }
-  return out;
-}
-
-async function sendTestNotification({ channel, to, templateKey = 'booking_confirmed', sampleVariables = {} }) {
+async function sendTestNotification({ channel, to, templateKey = 'newbooking', sampleVariables = {}, req = null }) {
   if (channel === 'email') {
     return dispatchEmail({
       templateKey: 'admin_test',
@@ -1241,26 +1297,63 @@ async function sendTestNotification({ channel, to, templateKey = 'booking_confir
     if (!phone.e164 || !phone.digits10) {
       throw new Error('Enter a valid 10-digit WhatsApp mobile number to send test message.');
     }
-    const canonicalKey = resolveCanonicalTemplateKey(templateKey || 'booking_confirmed');
+    const canonicalKey = resolveCanonicalTemplateKey(templateKey || 'newbooking');
+    if (!canonicalKey || !ALLOWED_WHATSAPP_TEMPLATE_KEYS.has(canonicalKey)) {
+      throw new Error(`Template "${templateKey}" is not permitted. Allowed templates: newbooking, engineer_assigned, booking_cancelled, booking_rescheduled, booking_completed, warranty_support_booking.`);
+    }
     const publicSettings = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
     const adminContact = String((publicSettings && publicSettings.helplinePhone) || '+91 9931354354').trim();
 
-    const defaultSamples = {
+    // Reuse an existing real booking if present so the test View My Booking link is live & clickable;
+    // otherwise generate a proper Direct Booking Access link using auth.createDirectBookingTrackLink (never generic /my-bookings).
+    const existingBookings = await db.listCollection('bookings').catch(() => []);
+    existingBookings.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    const sampleBooking = existingBookings[0] || {
+      id: 'bkg_test_sample',
+      bookingCode: 'FF-2026-0001',
+      customerId: 'cust_test_sample',
       customerName: 'Fixfly Test User',
-      bookingId: 'FF-2026-TEST',
-      deviceModel: 'Laptop — HP Pavilion 15',
-      issue: 'Screen & Service Check',
-      bookingDate: formatDisplayDate(new Date().toISOString().slice(0, 10)),
-      bookingTime: '12:00 PM - 3:00 PM',
-      paymentAmount: 'Rs. 1,499',
-      invoiceLink: 'https://fixfly.in/my-bookings',
-      taskLink: 'https://fixfly.in/my-bookings',
-      adminContact,
-      status: 'In Progress',
-      engineerName: 'Fixfly Engineer',
+      customerPhone: phone.display || phone.e164,
+      customerPhoneE164: phone.e164,
+      customerEmail: 'info@fixfly.in',
+      deviceCategory: 'Laptop',
+      deviceModel: 'HP Pavilion 15',
+      issueSummary: 'Screen & Service Check',
+      status: 'Confirmed'
+    };
+    const sampleCustomer = {
+      id: sampleBooking.customerId || 'cust_test_sample',
+      name: sampleBooking.customerName || 'Fixfly Test User',
+      phoneE164: sampleBooking.customerPhoneE164 || phone.e164,
+      phoneDisplay: sampleBooking.customerPhone || phone.display || phone.e164,
+      email: sampleBooking.customerEmail || 'info@fixfly.in'
+    };
+    const sampleDirectLink = auth.createDirectBookingTrackLink(sampleCustomer, sampleBooking, req);
+    const sampleCode = sampleBooking.bookingCode || 'FF-2026-0001';
+
+    const defaultSamples = {
+      customerName: sampleCustomer.name || 'Fixfly Test User',
+      bookingId: sampleCode,
+      originalBookingId: sampleBooking.originalBookingCode || sampleCode,
+      bookingType: canonicalKey === 'warranty_support_booking' ? 'Warranty Support' : 'Standard Service',
+      warrantyClaimCode: sampleBooking.warrantyClaimCode || 'FF-WC-2026-0001',
+      coveredItemName: sampleBooking.coveredItemName || 'Laptop Battery',
+      deviceModel: sampleBooking.deviceModel ? `${sampleBooking.deviceCategory || 'Laptop'} — ${sampleBooking.deviceModel}` : (sampleBooking.deviceCategory || 'Laptop — HP Pavilion 15'),
+      issue: sampleBooking.issueSummary || 'Screen & Service Check',
+      bookingDate: formatDisplayDate(sampleBooking.preferredDate || new Date().toISOString().slice(0, 10)),
+      bookingTime: sampleBooking.preferredTime || '12:00 PM - 3:00 PM',
+      engineerName: sampleBooking.assignedEngineerName || 'Fixfly Engineer',
+      engineerPhone: sampleBooking.assignedEngineerPhoneShared || adminContact,
+      status: sampleBooking.status || 'Confirmed',
       reason: 'Scheduled test verification',
-      invoiceNumber: 'FF-INV-2026-TEST',
-      customerPhone: phone.display || phone.e164
+      paymentAmount: sampleBooking.grandTotal ? formatInr(sampleBooking.grandTotal) : 'Rs. 1,499',
+      invoiceNumber: sampleBooking.invoiceNumber || 'FF-INV-2026-0001',
+      adminContact,
+      customerPhone: phone.display || phone.e164,
+      bookingTrackCode: sampleDirectLink.shortCode || sampleCode,
+      bookingTrackPath: `t/${sampleDirectLink.shortCode || sampleCode}`,
+      bookingAccessToken: sampleDirectLink.rawToken || '',
+      taskLink: sampleDirectLink.url
     };
     const mergedContext = Object.assign({}, defaultSamples, sampleVariables && typeof sampleVariables === 'object' ? sampleVariables : {});
 
@@ -1268,7 +1361,9 @@ async function sendTestNotification({ channel, to, templateKey = 'booking_confir
       templateKey: canonicalKey,
       toPhoneE164: phone.e164,
       variableContext: mergedContext,
-      fallbackText: `Fixfly Fast2SMS WhatsApp Test (${canonicalKey}) — Booking FF-2026-TEST: https://fixfly.in/my-bookings`,
+      ctaUrl: mergedContext.taskLink,
+      ctaLabel: 'View My Booking',
+      fallbackText: `Fixfly Fast2SMS WhatsApp Test (${canonicalKey}) — Booking ${mergedContext.bookingId}: ${mergedContext.taskLink}`,
       skipDedupe: true
     });
   }
@@ -1305,7 +1400,6 @@ module.exports = {
   getResolvedNotificationConfig,
   dispatchEmail,
   dispatchWhatsApp,
-  dispatchAdminWhatsAppAlerts,
   retryNotificationLog,
   notifyBookingEvent,
   sendTestNotification,
