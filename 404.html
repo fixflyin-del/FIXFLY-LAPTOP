@@ -2525,107 +2525,108 @@
 
   </main>
 
-  <!-- FAST ZERO-DROPDOWN BOOK NOW POPUP (MOBILE-FIRST BOTTOM SHEET / DESKTOP MODAL) -->
-  <div id="custom-booking-modal" onclick="if(event.target === this) closeCustomBookingModal()" class="fixed inset-0 bg-brandNavy/65 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4 hidden overflow-y-auto">
-    <div class="fixfly-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-7 shadow-2xl border border-slate-200 relative">
-      <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-3 sm:hidden"></div>
-      <button type="button" onclick="closeCustomBookingModal()" aria-label="Close booking popup" class="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
+  <!-- FAST EASY BOOK NOW POPUP (MOBILE-FIRST BOTTOM SHEET / DESKTOP MODAL) -->
+  <div id="custom-booking-modal" onclick="if(event.target === this) closeCustomBookingModal()" class="fixed inset-0 bg-brandNavy/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center sm:p-4 hidden overflow-y-auto">
+    <div class="fixfly-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200/80 relative overflow-hidden">
+      <!-- Attractive Premium Gradient Header -->
+      <div class="bg-gradient-to-br from-[#071C36] via-[#0B2D58] to-[#0879D1] px-5 pt-4 pb-4 sm:px-6 sm:pt-5 sm:pb-5 text-white relative">
+        <div class="w-10 h-1 bg-white/30 rounded-full mx-auto mb-3 sm:hidden"></div>
+        <button type="button" onclick="closeCustomBookingModal()" aria-label="Close booking popup" class="absolute top-3.5 right-3.5 p-2 text-white/75 hover:text-white hover:bg-white/15 rounded-full transition cursor-pointer">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
 
-      <div class="mb-4 pr-8">
-        <span id="modal-service-badge" class="text-[11px] font-bold text-brandBlue bg-blue-50 px-2.5 py-1 rounded-full border border-blue-100">Fast Doorstep Booking</span>
-        <h3 id="modal-service-title" class="text-lg sm:text-xl font-extrabold text-brandNavy font-heading mt-1.5">Book a Fixfly Engineer</h3>
-        <p class="text-[11px] text-slate-500 mt-0.5">Quick 30-sec booking • Unique Booking ID generated instantly</p>
+        <div class="pr-8">
+          <span id="modal-service-badge" class="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-emerald-200 bg-emerald-400/20 px-2.5 py-1 rounded-full border border-emerald-300/35">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse"></span>
+            <span>Free Doorstep Visit</span>
+          </span>
+          <h3 id="modal-service-title" class="text-lg sm:text-xl font-extrabold text-white font-heading mt-2 leading-snug">Doorstep Laptop &amp; Computer Repair</h3>
+          <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold text-sky-100 bg-white/10 border border-white/15 rounded-xl px-3 py-1.5">
+            <span class="text-emerald-300">✓</span>
+            <span>Same Day Visit &amp; Solution</span>
+            <span class="text-sky-300/70">|</span>
+            <span class="text-amber-300 font-extrabold">No Fix No Fees</span>
+          </div>
+        </div>
       </div>
 
-      <div id="modal-booking-error" class="hidden mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
-      <div id="modal-booking-result" class="hidden"></div>
+      <div class="p-5 sm:p-6">
+        <div id="modal-booking-error" class="hidden mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
+        <div id="modal-booking-result" class="hidden"></div>
 
-      <form id="modal-booking-form" onsubmit="if(window.FixflyPlatform){window.FixflyPlatform.submitBookingForm(event);}else{handleCustomBookingSubmit(event);}" class="space-y-4">
-        <input type="hidden" id="modal-service-id">
-        <input type="hidden" id="modal-service-name">
-        <input type="hidden" id="modal-service-price">
-        <input type="hidden" id="modal-device-category" value="Laptop">
-        <input type="hidden" id="modal-date-mode" value="">
+        <form id="modal-booking-form" onsubmit="if(window.FixflyPlatform){window.FixflyPlatform.submitBookingForm(event, 'modal');}else{handleCustomBookingSubmit(event);}" class="space-y-3.5">
+          <input type="hidden" id="modal-service-id">
+          <input type="hidden" id="modal-service-name">
+          <input type="hidden" id="modal-service-price">
+          <input type="hidden" id="modal-device-category" value="Laptop">
+          <input type="hidden" id="modal-date-mode" value="">
 
-        <!-- Device Selection (NO dropdown — 4 tappable cards) -->
-        <div>
-          <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">1. Select Device</label>
-          <div id="modal-device-chips" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <button type="button" data-device="Laptop" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Laptop')" class="ff-device-chip flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl border-2 border-brandBlue bg-blue-50/70 text-brandNavy font-bold text-xs transition active:scale-95">
-              <span class="text-lg leading-none">💻</span>
+          <!-- Clean 4-Tile Device Selector (Pre-selected Laptop) -->
+          <div id="modal-device-chips" class="grid grid-cols-4 gap-1.5">
+            <button type="button" data-device="Laptop" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Laptop', 'modal')" class="ff-device-chip flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl border-2 border-brandBlue bg-blue-50/80 text-brandNavy font-bold text-[11px] shadow-2xs transition active:scale-95 cursor-pointer">
+              <span class="text-base leading-none">💻</span>
               <span>Laptop</span>
             </button>
-            <button type="button" data-device="Desktop PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Desktop PC')" class="ff-device-chip flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl border border-slate-200 bg-slate-50 hover:border-slate-300 text-slate-700 font-bold text-xs transition active:scale-95">
-              <span class="text-lg leading-none">🖥️</span>
+            <button type="button" data-device="Desktop PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Desktop PC', 'modal')" class="ff-device-chip flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 hover:border-brandBlue/50 text-slate-700 font-bold text-[11px] transition active:scale-95 cursor-pointer">
+              <span class="text-base leading-none">🖥️</span>
               <span>Desktop</span>
             </button>
-            <button type="button" data-device="All-in-One PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('All-in-One PC')" class="ff-device-chip flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl border border-slate-200 bg-slate-50 hover:border-slate-300 text-slate-700 font-bold text-xs transition active:scale-95">
-              <span class="text-lg leading-none">🖵</span>
+            <button type="button" data-device="All-in-One PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('All-in-One PC', 'modal')" class="ff-device-chip flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 hover:border-brandBlue/50 text-slate-700 font-bold text-[11px] transition active:scale-95 cursor-pointer">
+              <span class="text-base leading-none">🖵</span>
               <span>All-in-One</span>
             </button>
-            <button type="button" data-device="Gaming PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Gaming PC')" class="ff-device-chip flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl border border-slate-200 bg-slate-50 hover:border-slate-300 text-slate-700 font-bold text-xs transition active:scale-95">
-              <span class="text-lg leading-none">🎮</span>
+            <button type="button" data-device="Gaming PC" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDevice('Gaming PC', 'modal')" class="ff-device-chip flex flex-col items-center justify-center gap-0.5 py-2.5 px-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 hover:border-brandBlue/50 text-slate-700 font-bold text-[11px] transition active:scale-95 cursor-pointer">
+              <span class="text-base leading-none">🎮</span>
               <span>Gaming PC</span>
             </button>
           </div>
-        </div>
 
-        <!-- Issue Selection (NO dropdown — quick tappable pills + optional note) -->
-        <div>
-          <label class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mb-2">2. Select Issue</label>
-          <div id="modal-issue-chips" class="flex flex-wrap gap-1.5 mb-2">
-            <button type="button" data-issue="Not Turning On" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Not Turning On')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Not Turning On</button>
-            <button type="button" data-issue="Screen / Display" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Screen / Display')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Screen / Display</button>
-            <button type="button" data-issue="Battery / Charging" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Battery / Charging')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Battery / Charging</button>
-            <button type="button" data-issue="Slow / Overheating" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Slow / Overheating')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Slow / Overheating</button>
-            <button type="button" data-issue="Keyboard / Hinge" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Keyboard / Hinge')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Keyboard / Hinge</button>
-            <button type="button" data-issue="SSD / RAM Upgrade" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('SSD / RAM Upgrade')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">SSD / RAM Upgrade</button>
-            <button type="button" data-issue="Software / OS Setup" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Software / OS Setup')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Software / OS</button>
-            <button type="button" data-issue="Other Issue" onclick="window.FixflyPlatform && FixflyPlatform.toggleBookingIssue('Other Issue')" class="ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Other</button>
+          <!-- Easy Contact Details (Name Optional; WhatsApp, Email & Address Mandatory) -->
+          <div class="space-y-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="tel" id="modal-cust-phone" placeholder="10-Digit WhatsApp Number *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+              <input type="email" id="modal-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+            </div>
+            <div id="modal-identity-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+              <input type="text" id="modal-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
+            </div>
           </div>
-          <input type="text" id="modal-fault-desc" placeholder="Optional: add model or extra details (e.g. HP Pavilion, hinge loose)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none transition">
-        </div>
 
-        <!-- Optional Date Selection (NO dropdown — 3 compact pills: Today, Tomorrow, Custom Date) -->
-        <div>
-          <div class="flex items-center justify-between mb-2">
-            <label class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">3. Preferred Date <span class="text-slate-400 font-semibold normal-case">(Optional)</span></label>
-            <span id="modal-selected-date-label" class="text-[11px] font-semibold text-slate-400">Flexible / Earliest</span>
-          </div>
-          <div id="modal-date-chips" class="grid grid-cols-3 gap-2">
-            <button type="button" data-date-mode="today" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('today')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Today</button>
-            <button type="button" data-date-mode="tomorrow" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('tomorrow')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Tomorrow</button>
-            <button type="button" data-date-mode="custom" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('custom')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95">Custom Date</button>
-          </div>
-          <div id="modal-custom-date-wrap" class="hidden mt-2">
-            <input type="date" id="modal-preferred-date" class="w-full text-xs bg-slate-50 border border-brandBlue/50 rounded-xl px-3.5 py-2 text-slate-800 focus:outline-none">
-          </div>
-        </div>
+          <!-- Single Optional Issue Field (All Issue Pill Options Removed for Effortless Booking) -->
+          <input type="text" id="modal-fault-desc" placeholder="Describe Issue or Model (Optional — e.g. Screen, Battery, Slow)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
 
-        <!-- Contact Details (Name Optional; Email, WhatsApp Number & Address Mandatory — No Login/Signup) -->
-        <div class="space-y-2.5 pt-1 border-t border-slate-100">
-          <div id="modal-identity-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="text" id="modal-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
-            <input type="email" id="modal-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+          <!-- Compact Optional Visit Date Pills -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <label class="text-[11px] font-bold text-slate-500">Preferred Visit Date <span class="text-slate-400 font-normal">(Optional)</span></label>
+              <span id="modal-selected-date-label" class="text-[11px] font-semibold text-slate-400">Same Day / Earliest</span>
+            </div>
+            <div id="modal-date-chips" class="grid grid-cols-3 gap-2">
+              <button type="button" data-date-mode="today" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('today', 'modal')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95 cursor-pointer">Today</button>
+              <button type="button" data-date-mode="tomorrow" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('tomorrow', 'modal')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95 cursor-pointer">Tomorrow</button>
+              <button type="button" data-date-mode="custom" onclick="window.FixflyPlatform && FixflyPlatform.selectBookingDateMode('custom', 'modal')" class="ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue transition active:scale-95 cursor-pointer">Custom Date</button>
+            </div>
+            <div id="modal-custom-date-wrap" class="hidden mt-1.5">
+              <input type="date" id="modal-preferred-date" class="w-full text-xs bg-slate-50 border border-brandBlue/50 rounded-xl px-3.5 py-2 text-slate-800 focus:outline-none">
+            </div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="tel" id="modal-cust-phone" placeholder="10-Digit WhatsApp Number *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
-            <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+
+          <label class="flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer">
+            <input type="checkbox" id="modal-wa-optin" checked class="rounded border-slate-300 text-brandBlue">
+            <span>Receive Booking ID &amp; live updates on WhatsApp</span>
+          </label>
+
+          <button type="submit" id="modal-booking-submit-btn" class="w-full bg-gradient-to-r from-[#0879D1] via-[#0672C6] to-[#0EA5E9] hover:brightness-105 text-white font-extrabold text-sm py-3.5 px-5 rounded-2xl shadow-lg shadow-brandBlue/25 hover:shadow-xl active:scale-[0.99] transition flex items-center justify-center gap-2 cursor-pointer">
+            <span>Confirm Booking</span>
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+          </button>
+
+          <div class="text-center text-[10px] font-semibold text-slate-500">
+            🛡️ Free Doorstep Visit • Same Day Visit &amp; Solution • No Fix No Fees
           </div>
-        </div>
-
-        <label class="flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer">
-          <input type="checkbox" id="modal-wa-optin" checked class="rounded border-slate-300 text-brandBlue">
-          <span>Receive Booking ID &amp; live updates on WhatsApp</span>
-        </label>
-
-        <button type="submit" id="modal-booking-submit-btn" class="w-full bg-gradient-to-r from-brandBlue to-[#0665af] hover:brightness-105 text-white font-extrabold text-sm py-3.5 px-5 rounded-2xl shadow-lg hover:shadow-xl active:scale-[0.99] transition flex items-center justify-center gap-2">
-          <span>Confirm Booking</span>
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-        </button>
-      </form>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -6470,6 +6471,6 @@
       } catch (e) {}
     })();
   </script>
-  <script src="/fixfly-app.js?v=20261206c"></script>
+  <script src="/fixfly-app.js?v=20261206e"></script>
 </body>
 </html>

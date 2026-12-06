@@ -2518,3 +2518,60 @@ test('30. Warranty Claim creates brand-new Warranty Support Booking (preserving 
     await new Promise(resolve => mockFast2SmsServer.close(resolve));
   }
 });
+
+test('31. Simplified Book Now modal (no issue chips, optional single issue input), Desktop Hero real booking form, trust copy & synced assets', async () => {
+  // 1) Backend accepts customer_web booking with empty/omitted issueSummary and defaults cleanly
+  const noIssueRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerPhone: '9820776655',
+      customerEmail: 'easybook@example.com',
+      serviceAddress: 'Hiranandani Gardens, Powai, Mumbai',
+      deviceCategory: 'Laptop',
+      issueSummary: ''
+    }
+  });
+  assert.equal(noIssueRes.status, 201, JSON.stringify(noIssueRes.data));
+  assert.equal(noIssueRes.data.booking.issueSummary, 'Doorstep Inspection & Repair');
+  assert.ok(noIssueRes.data.booking.bookingCode.startsWith('FF-'));
+
+  // 2) Verify index.html, public/index.html, and Android WebView assets/index.html
+  const rootHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const pubHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const apkHtml = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8');
+  assert.equal(pubHtml, rootHtml, 'public/index.html must match root index.html');
+  assert.equal(apkHtml, rootHtml, 'app/src/main/assets/index.html must match root index.html');
+
+  const rootAppJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const pubAppJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8');
+  const apkAppJs = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8');
+  assert.equal(pubAppJs, rootAppJs, 'public/fixfly-app.js must match root fixfly-app.js');
+  assert.equal(apkAppJs, rootAppJs, 'app/src/main/assets/fixfly-app.js must match root fixfly-app.js');
+
+  // 3) Book Now modal: NO issue chips, single optional issue input, required trust copy
+  const modalStart = rootHtml.indexOf('id="custom-booking-modal"');
+  assert.ok(modalStart > -1, 'Book Now modal must exist');
+  const modalSlice = rootHtml.slice(modalStart, modalStart + 12000);
+  assert.equal(modalSlice.includes('id="modal-issue-chips"'), false, 'Book Now modal must NOT contain Select Issue chip buttons');
+  assert.ok(modalSlice.includes('id="modal-fault-desc"'), 'Book Now modal must keep single optional issue input');
+  assert.equal(modalSlice.includes('id="modal-fault-desc" required'), false, 'Optional issue input must not be required');
+  assert.ok(modalSlice.includes('Free Doorstep Visit'), 'Book Now modal must show Free Doorstep Visit');
+  assert.ok(modalSlice.includes('Same Day Visit &amp; Solution') && modalSlice.includes('No Fix No Fees'), 'Book Now modal must show Same Day Visit & Solution | No Fix No Fees');
+
+  // 4) Desktop Hero: WhatsApp quick-dispatch form replaced with real booking form + trust copy
+  assert.equal(rootHtml.includes('id="quick-dispatch-form"'), false, 'Legacy WhatsApp #quick-dispatch-form must be replaced');
+  assert.equal(rootHtml.includes('Instant Repair Dispatch'), false, 'Legacy Instant Repair Dispatch card must be replaced');
+  const heroStart = rootHtml.indexOf('id="hero-booking-card"');
+  assert.ok(heroStart > -1, 'Desktop Hero must render #hero-booking-card');
+  const heroSlice = rootHtml.slice(heroStart, heroStart + 12000);
+  assert.ok(heroSlice.includes('id="hero-booking-form"'), 'Desktop Hero must render #hero-booking-form');
+  assert.ok(heroSlice.includes("FixflyPlatform.submitBookingForm(event, 'hero')"), 'Desktop Hero form must submit directly to real booking backend');
+  assert.ok(heroSlice.includes('id="hero-fault-desc"'), 'Desktop Hero form must include single optional issue field');
+  assert.equal(heroSlice.includes('id="hero-issue-chips"'), false, 'Desktop Hero form must NOT include issue chip pills');
+  assert.ok(heroSlice.includes('Free Doorstep Visit'), 'Desktop Hero booking card must show Free Doorstep Visit');
+  assert.ok(heroSlice.includes('Same Day Visit &amp; Solution') && heroSlice.includes('No Fix No Fees'), 'Desktop Hero booking card must show Same Day Visit & Solution | No Fix No Fees');
+  assert.ok(rootAppJs.includes('resetHeroBookingForm'), 'fixfly-app.js must export resetHeroBookingForm for hero confirmation card');
+});
+

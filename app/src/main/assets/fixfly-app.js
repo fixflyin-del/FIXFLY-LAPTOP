@@ -15,8 +15,10 @@
     claimPhotos: [],
     publicSettings: null,
     selectedDevice: 'Laptop',
+    heroSelectedDevice: 'Laptop',
     selectedIssues: [],
     dateMode: '',
+    heroDateMode: '',
     customDate: ''
   };
 
@@ -231,86 +233,86 @@
 
   function prefillBookingFormFromCustomer() {
     if (!STATE.customer) return;
-    const cn = document.getElementById('modal-cust-name');
-    const cp = document.getElementById('modal-cust-phone');
-    const ce = document.getElementById('modal-cust-email');
-    const ca = document.getElementById('modal-cust-area');
-    if (cn && !cn.value && STATE.customer.name && STATE.customer.name !== 'Fixfly Customer') cn.value = STATE.customer.name;
-    if (cp && !cp.value && STATE.customer.phoneDisplay) cp.value = String(STATE.customer.phoneDisplay).replace(/^\+91\s*/, '');
-    if (ce && !ce.value && STATE.customer.email) ce.value = STATE.customer.email;
-    if (ca && !ca.value && STATE.customer.address) ca.value = STATE.customer.address;
+    for (const prefix of ['modal', 'hero']) {
+      const cn = document.getElementById(prefix + '-cust-name');
+      const cp = document.getElementById(prefix + '-cust-phone');
+      const ce = document.getElementById(prefix + '-cust-email');
+      const ca = document.getElementById(prefix + '-cust-area');
+      if (cn && !cn.value && STATE.customer.name && STATE.customer.name !== 'Fixfly Customer') cn.value = STATE.customer.name;
+      if (cp && !cp.value && STATE.customer.phoneDisplay) cp.value = String(STATE.customer.phoneDisplay).replace(/^\+91\s*/, '');
+      if (ce && !ce.value && STATE.customer.email) ce.value = STATE.customer.email;
+      if (ca && !ca.value && STATE.customer.address) ca.value = STATE.customer.address;
+    }
   }
 
-  // ==================== BOOK NOW POPUP (ZERO DROPDOWNS) ====================
-  function selectBookingDevice(device) {
+  // ==================== EASY REAL BOOKING FORM (MODAL + DESKTOP HERO) ====================
+  function selectBookingDevice(device, scope) {
+    const p = scope === 'hero' ? 'hero' : 'modal';
     const norm = device === 'Desktop' ? 'Desktop PC' : (device === 'All-in-One' ? 'All-in-One PC' : (device || 'Laptop'));
-    STATE.selectedDevice = norm;
-    const input = document.getElementById('modal-device-category');
+    if (p === 'hero') STATE.heroSelectedDevice = norm;
+    else STATE.selectedDevice = norm;
+
+    const input = document.getElementById(p + '-device-category');
     if (input) input.value = norm;
 
-    document.querySelectorAll('#modal-device-chips .ff-device-chip').forEach(btn => {
+    const padCls = p === 'hero' ? 'py-2 px-1.5' : 'py-2.5 px-1.5';
+    document.querySelectorAll('#' + p + '-device-chips .ff-device-chip').forEach(btn => {
       const active = btn.getAttribute('data-device') === norm;
-      btn.className = 'ff-device-chip flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl text-xs font-bold transition active:scale-95 ' +
+      btn.className = 'ff-device-chip flex flex-col items-center justify-center gap-0.5 ' + padCls + ' rounded-2xl text-[11px] font-bold transition active:scale-95 cursor-pointer ' +
         (active
-          ? 'border-2 border-brandBlue bg-blue-50/80 text-brandNavy shadow-xs'
-          : 'border border-slate-200 bg-slate-50 hover:border-slate-300 text-slate-700');
+          ? 'border-2 border-brandBlue bg-blue-50/80 text-brandNavy shadow-2xs'
+          : 'border border-slate-200 bg-slate-50/80 hover:border-brandBlue/50 text-slate-700');
     });
   }
 
   function syncIssueChipStyles() {
-    document.querySelectorAll('#modal-issue-chips .ff-issue-chip').forEach(btn => {
-      const val = btn.getAttribute('data-issue');
-      const active = STATE.selectedIssues.includes(val);
-      btn.className = 'ff-issue-chip px-3 py-1.5 rounded-full text-xs font-semibold transition active:scale-95 ' +
-        (active
-          ? 'border-2 border-brandBlue bg-brandBlue text-white shadow-xs'
-          : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue');
-    });
+    // Issue chips removed for streamlined optional issue field; kept for backwards safety.
   }
 
-  function toggleBookingIssue(issue) {
-    const idx = STATE.selectedIssues.indexOf(issue);
-    if (idx >= 0) STATE.selectedIssues.splice(idx, 1);
-    else STATE.selectedIssues.push(issue);
-    syncIssueChipStyles();
+  function toggleBookingIssue() {
+    // No-op: single optional issue text field is used instead of chips.
   }
 
-  function selectBookingDateMode(mode) {
-    // Clicking the already-active pill clears it back to optional Flexible
-    if (STATE.dateMode === mode && mode !== 'custom') {
-      STATE.dateMode = '';
-    } else if (STATE.dateMode === 'custom' && mode === 'custom') {
-      STATE.dateMode = '';
+  function selectBookingDateMode(mode, scope) {
+    const p = scope === 'hero' ? 'hero' : 'modal';
+    const currentMode = p === 'hero' ? STATE.heroDateMode : STATE.dateMode;
+    let nextMode;
+    if (currentMode === mode && mode !== 'custom') {
+      nextMode = '';
+    } else if (currentMode === 'custom' && mode === 'custom') {
+      nextMode = '';
     } else {
-      STATE.dateMode = mode;
+      nextMode = mode || '';
     }
+    if (p === 'hero') STATE.heroDateMode = nextMode;
+    else STATE.dateMode = nextMode;
 
-    const modeIn = document.getElementById('modal-date-mode');
-    const customWrap = document.getElementById('modal-custom-date-wrap');
-    const dateIn = document.getElementById('modal-preferred-date');
-    const labelEl = document.getElementById('modal-selected-date-label');
+    const modeIn = document.getElementById(p + '-date-mode');
+    const customWrap = document.getElementById(p + '-custom-date-wrap');
+    const dateIn = document.getElementById(p + '-preferred-date');
+    const labelEl = document.getElementById(p + '-selected-date-label');
 
-    if (modeIn) modeIn.value = STATE.dateMode;
+    if (modeIn) modeIn.value = nextMode;
 
     const today = getTodayYmd();
     const tomorrow = getTomorrowYmd();
     if (dateIn) dateIn.min = today;
 
-    if (STATE.dateMode === 'today') {
+    if (nextMode === 'today') {
       if (dateIn) dateIn.value = today;
       if (customWrap) customWrap.classList.add('hidden');
       if (labelEl) { labelEl.textContent = 'Today (' + formatDate(today) + ')'; labelEl.className = 'text-[11px] font-bold text-brandBlue'; }
-    } else if (STATE.dateMode === 'tomorrow') {
+    } else if (nextMode === 'tomorrow') {
       if (dateIn) dateIn.value = tomorrow;
       if (customWrap) customWrap.classList.add('hidden');
       if (labelEl) { labelEl.textContent = 'Tomorrow (' + formatDate(tomorrow) + ')'; labelEl.className = 'text-[11px] font-bold text-brandBlue'; }
-    } else if (STATE.dateMode === 'custom') {
+    } else if (nextMode === 'custom') {
       if (customWrap) customWrap.classList.remove('hidden');
       if (dateIn) {
         if (!dateIn.value || dateIn.value < today) dateIn.value = today;
         dateIn.onchange = function () {
           if (labelEl) {
-            labelEl.textContent = dateIn.value ? formatDate(dateIn.value) : 'Flexible / Earliest';
+            labelEl.textContent = dateIn.value ? formatDate(dateIn.value) : 'Same Day / Earliest';
             labelEl.className = dateIn.value ? 'text-[11px] font-bold text-brandBlue' : 'text-[11px] font-semibold text-slate-400';
           }
         };
@@ -320,16 +322,33 @@
     } else {
       if (dateIn) dateIn.value = '';
       if (customWrap) customWrap.classList.add('hidden');
-      if (labelEl) { labelEl.textContent = 'Flexible / Earliest'; labelEl.className = 'text-[11px] font-semibold text-slate-400'; }
+      if (labelEl) { labelEl.textContent = 'Same Day / Earliest'; labelEl.className = 'text-[11px] font-semibold text-slate-400'; }
     }
 
-    document.querySelectorAll('#modal-date-chips .ff-date-chip').forEach(btn => {
-      const active = btn.getAttribute('data-date-mode') === STATE.dateMode;
-      btn.className = 'ff-date-chip py-2 px-2.5 rounded-xl text-xs font-bold transition active:scale-95 ' +
+    const chipSize = p === 'hero' ? 'py-1.5 px-2 text-[11px]' : 'py-2 px-2.5 text-xs';
+    document.querySelectorAll('#' + p + '-date-chips .ff-date-chip').forEach(btn => {
+      const active = btn.getAttribute('data-date-mode') === nextMode;
+      btn.className = 'ff-date-chip ' + chipSize + ' rounded-xl font-bold transition active:scale-95 cursor-pointer ' +
         (active
-          ? 'border-2 border-brandBlue bg-blue-50 text-brandBlue shadow-xs'
+          ? 'border-2 border-brandBlue bg-blue-50 text-brandBlue shadow-2xs'
           : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-brandBlue');
     });
+  }
+
+  function resetHeroBookingForm() {
+    const form = document.getElementById('hero-booking-form');
+    const resultEl = document.getElementById('hero-booking-result');
+    const errEl = document.getElementById('hero-booking-error');
+    if (resultEl) { resultEl.classList.add('hidden'); resultEl.innerHTML = ''; }
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    if (form) {
+      form.classList.remove('hidden');
+      form.reset();
+    }
+    selectBookingDevice('Laptop', 'hero');
+    STATE.heroDateMode = '';
+    selectBookingDateMode('', 'hero');
+    prefillBookingFormFromCustomer();
   }
 
   function openBookingModal(serviceName, servicePrice, serviceId, deviceCategory) {
@@ -350,7 +369,10 @@
 
     const svcTitle = serviceName || 'Doorstep Laptop & Computer Repair';
     if (titleEl) titleEl.textContent = svcTitle;
-    if (badgeEl) badgeEl.textContent = servicePrice ? ('Starting ' + servicePrice + ' • Fast Booking') : 'Fast Doorstep Booking';
+    if (badgeEl) {
+      badgeEl.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse"></span><span>' +
+        esc(servicePrice ? ('Free Doorstep Visit • ' + servicePrice) : 'Free Doorstep Visit') + '</span>';
+    }
     if (nameIn) nameIn.value = svcTitle;
     if (priceIn) priceIn.value = servicePrice || '';
     if (idIn) idIn.value = serviceId || '';
@@ -363,13 +385,11 @@
       else if (lower.includes('desktop') || lower.includes('workstation')) inferred = 'Desktop PC';
       else inferred = 'Laptop';
     }
-    selectBookingDevice(inferred);
+    selectBookingDevice(inferred, 'modal');
 
     STATE.selectedIssues = [];
-    syncIssueChipStyles();
-
     STATE.dateMode = '';
-    selectBookingDateMode('');
+    selectBookingDateMode('', 'modal');
 
     prefillBookingFormFromCustomer();
 
@@ -377,56 +397,48 @@
   }
 
   let bookingInFlight = false;
-  async function submitBookingForm(event) {
+  async function submitBookingForm(event, scope) {
     event.preventDefault();
     if (bookingInFlight) return;
 
-    const btn = document.getElementById('modal-booking-submit-btn');
-    const errEl = document.getElementById('modal-booking-error');
-    const resultEl = document.getElementById('modal-booking-result');
-    const form = document.getElementById('modal-booking-form');
+    const p = scope === 'hero' ? 'hero' : 'modal';
+    const btn = document.getElementById(p + '-booking-submit-btn');
+    const errEl = document.getElementById(p + '-booking-error');
+    const resultEl = document.getElementById(p + '-booking-result');
+    const form = document.getElementById(p + '-booking-form');
 
     if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
 
-    const extraNote = ((document.getElementById('modal-fault-desc') || {}).value || '').trim();
-    const issueParts = STATE.selectedIssues.slice();
-    if (extraNote) issueParts.push(extraNote);
-    const combinedIssue = issueParts.join(' — ');
+    const extraNote = ((document.getElementById(p + '-fault-desc') || {}).value || '').trim();
+    const combinedIssue = extraNote || 'Doorstep Inspection & Repair';
 
-    if (!combinedIssue) {
-      if (errEl) {
-        errEl.textContent = 'Please tap at least one issue or type a brief note about the problem.';
-        errEl.classList.remove('hidden');
-      }
-      return;
-    }
-
+    const activeDateMode = p === 'hero' ? STATE.heroDateMode : STATE.dateMode;
     let preferredDate = '';
-    if (STATE.dateMode === 'today') preferredDate = getTodayYmd();
-    else if (STATE.dateMode === 'tomorrow') preferredDate = getTomorrowYmd();
-    else if (STATE.dateMode === 'custom') preferredDate = ((document.getElementById('modal-preferred-date') || {}).value || '').trim();
+    if (activeDateMode === 'today') preferredDate = getTodayYmd();
+    else if (activeDateMode === 'tomorrow') preferredDate = getTomorrowYmd();
+    else if (activeDateMode === 'custom') preferredDate = ((document.getElementById(p + '-preferred-date') || {}).value || '').trim();
 
     const payload = {
       action: 'create',
       source: 'customer_web',
-      serviceId: (document.getElementById('modal-service-id') || {}).value || '',
-      serviceTitle: (document.getElementById('modal-service-name') || {}).value || 'Doorstep Repair',
-      customerName: ((document.getElementById('modal-cust-name') || {}).value || '').trim(),
-      customerPhone: ((document.getElementById('modal-cust-phone') || {}).value || '').trim(),
-      customerEmail: ((document.getElementById('modal-cust-email') || {}).value || '').trim(),
-      deviceCategory: (document.getElementById('modal-device-category') || {}).value || STATE.selectedDevice || 'Laptop',
+      serviceId: (document.getElementById(p + '-service-id') || {}).value || '',
+      serviceTitle: (document.getElementById(p + '-service-name') || {}).value || 'Doorstep Laptop & Computer Repair',
+      customerName: ((document.getElementById(p + '-cust-name') || {}).value || '').trim(),
+      customerPhone: ((document.getElementById(p + '-cust-phone') || {}).value || '').trim(),
+      customerEmail: ((document.getElementById(p + '-cust-email') || {}).value || '').trim(),
+      deviceCategory: (document.getElementById(p + '-device-category') || {}).value || (p === 'hero' ? STATE.heroSelectedDevice : STATE.selectedDevice) || 'Laptop',
       preferredDate: preferredDate,
       preferredTime: preferredDate ? 'Flexible Slot' : 'Earliest Available',
-      serviceAddress: ((document.getElementById('modal-cust-area') || {}).value || '').trim(),
+      serviceAddress: ((document.getElementById(p + '-cust-area') || {}).value || '').trim(),
       issueSummary: combinedIssue,
-      whatsappOptIn: Boolean((document.getElementById('modal-wa-optin') || { checked: true }).checked)
+      whatsappOptIn: Boolean((document.getElementById(p + '-wa-optin') || { checked: true }).checked)
     };
 
     bookingInFlight = true;
     const origLabel = btn ? btn.innerHTML : '';
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = '<span>Saving Booking...</span>';
+      btn.innerHTML = '<span>Confirming Booking...</span>';
     }
 
     try {
@@ -475,33 +487,36 @@
         form.classList.add('hidden');
       }
       if (resultEl) {
+        const viewBtnAction = p === 'hero'
+          ? `navigate('my-bookings');`
+          : `closeCustomBookingModal(); navigate('my-bookings');`;
         resultEl.classList.remove('hidden');
         resultEl.innerHTML = `
-          <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-5 space-y-3.5 text-left">
-            <div class="flex items-center gap-2 text-emerald-800 font-extrabold text-sm">
-              <span class="w-6 h-6 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-xs">✓</span>
-              <span>Booking Confirmed!</span>
+          <div class="rounded-2xl bg-emerald-50/90 border border-emerald-200 p-4 sm:p-5 space-y-3 text-left">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-emerald-800 font-extrabold text-sm">
+                <span class="w-6 h-6 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-xs shadow-xs">✓</span>
+                <span>Booking Confirmed!</span>
+              </div>
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-white text-emerald-700 border border-emerald-200">Free Doorstep Visit</span>
             </div>
-            <div class="bg-white rounded-2xl p-4 border border-emerald-200/80 text-center space-y-1">
-              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Unique Booking ID</div>
+            <div class="bg-white rounded-2xl p-3.5 border border-emerald-200/80 text-center space-y-0.5 shadow-2xs">
+              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Your Booking ID</div>
               <div class="text-xl font-mono font-extrabold text-brandNavy tracking-wide">${esc(b.bookingCode)}</div>
+              <div class="text-[11px] font-semibold text-emerald-700">Same Day Visit &amp; Solution • No Fix No Fees</div>
             </div>
-            <div class="bg-white rounded-xl p-3.5 border border-emerald-200/70 text-xs space-y-1.5 text-slate-700">
+            <div class="bg-white rounded-xl p-3 border border-emerald-200/70 text-xs space-y-1 text-slate-700">
               <div><span class="text-slate-500">Device:</span> <strong>${esc(b.deviceCategory)}</strong></div>
               <div><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary)}</div>
-              <div><span class="text-slate-500">Preferred Date:</span> <strong>${esc(b.preferredDate ? formatDate(b.preferredDate) : (b.preferredDateLabel || 'Flexible / Earliest Available'))}</strong></div>
-              <div><span class="text-slate-500">Status:</span> <span class="px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span></div>
-            </div>
-            <div class="text-[11px] text-slate-600 space-y-0.5">
-              <div>Admin Console alert: <strong class="text-emerald-700">Dispatched</strong></div>
-              <div>WhatsApp alert: <strong>${esc(waSt === 'pending_config' ? 'API setup pending (direct chat below)' : waSt)}</strong></div>
-              ${emailSt !== 'skipped' ? `<div>Email confirmation: <strong>${esc(emailSt === 'pending_config' ? 'Queued (SMTP/Resend pending)' : emailSt)}</strong></div>` : ''}
+              <div><span class="text-slate-500">Visit Date:</span> <strong>${esc(b.preferredDate ? formatDate(b.preferredDate) : (b.preferredDateLabel || 'Same Day / Earliest Available'))}</strong></div>
             </div>
             <div class="flex flex-wrap gap-2 pt-1">
-              <button type="button" onclick="closeCustomBookingModal(); navigate('my-bookings');" class="flex-1 bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold py-3 px-4 rounded-xl shadow transition">
-                View My Booking
+              <button type="button" onclick="${viewBtnAction}" class="flex-1 bg-brandBlue hover:bg-[#0665af] text-white text-xs font-extrabold py-2.5 px-4 rounded-xl shadow transition cursor-pointer">
+                View My Booking →
               </button>
-              ${waFallback ? `<a href="${esc(waFallback)}" target="_blank" rel="noopener" class="flex-1 text-center bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold py-3 px-4 rounded-xl transition">WhatsApp Support</a>` : ''}
+              ${p === 'hero'
+                ? `<button type="button" onclick="FixflyPlatform.resetHeroBookingForm()" class="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-brandNavy border border-slate-200 text-xs font-bold transition cursor-pointer">Book Another</button>`
+                : (waFallback ? `<a href="${esc(waFallback)}" target="_blank" rel="noopener" class="flex-1 text-center bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold py-2.5 px-4 rounded-xl transition">WhatsApp Chat</a>` : '')}
             </div>
           </div>`;
       }
@@ -1274,6 +1289,7 @@
     } else if (readCustomerToken()) {
       await loadMyBookingsData({ silent: true });
     }
+    prefillBookingFormFromCustomer();
     startLiveBookingSync();
   }
 
@@ -1308,6 +1324,7 @@
     selectBookingDevice,
     toggleBookingIssue,
     selectBookingDateMode,
+    resetHeroBookingForm,
     submitBookingForm,
     loadMyBookingsData,
     loadMyBookingsView: loadMyBookingsData,

@@ -354,7 +354,7 @@ module.exports = async function handler(req, res) {
         const serviceId = String(body.serviceId || '').trim();
         const serviceTitle = String(body.serviceTitle || (deviceModel ? `${deviceModel} Repair` : `${deviceCategory} Repair`)).trim();
         const rawIssue = String(body.issueSummary || '').trim();
-        const issueSummary = rawIssue || (isAdminManual ? 'General service / inspection' : '');
+        const issueSummary = rawIssue || (isAdminManual ? 'General service / inspection' : 'Doorstep Inspection & Repair');
         const serviceAddress = String(body.serviceAddress || '').trim();
         const rawDate = body.preferredDate == null ? '' : String(body.preferredDate).trim();
         const preferredDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
@@ -364,7 +364,6 @@ module.exports = async function handler(req, res) {
         if (!isAdminManual) {
           if (!phone.e164) return sendError(res, 400, 'Please enter a valid 10-digit WhatsApp number.');
           if (!email) return sendError(res, 400, 'Please enter a valid email address.');
-          if (!issueSummary) return sendError(res, 400, 'Please select or describe the device issue.');
           if (!serviceAddress) return sendError(res, 400, 'Full doorstep service address is required.');
         } else if (rawPhoneStr && !phone.e164) {
           return sendError(res, 400, 'WhatsApp number format looks invalid. Enter a valid 10-digit mobile number or leave it blank.');
