@@ -1550,12 +1550,15 @@
               <button type="button" onclick="FixflyAdmin.openCancelModal('${esc(b.id)}')" class="py-2.5 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold active:scale-95 transition">✕ Cancel</button>
             </div>
 
-            <div class="flex gap-1.5 pt-0.5">
-              <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
-                <option value="">Assign Engineer (Optional)</option>
-                ${engOpts}
-              </select>
-              <button type="button" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3 py-2 rounded-xl bg-brandNavy text-white font-bold text-xs">Save</button>
+            <div class="space-y-1.5 pt-0.5">
+              <div class="flex gap-1.5">
+                <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
+                  <option value="">Assign Engineer (Optional)</option>
+                  ${engOpts}
+                </select>
+                <button type="button" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3 py-2 rounded-xl bg-brandNavy text-white font-bold text-xs">Save</button>
+              </div>
+              <input type="text" id="td-assign-note" value="${esc(b.adminAssignmentNote || '')}" placeholder="Admin assignment note for engineer (optional)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
             </div>
           </div>` : ''}
 
@@ -1567,18 +1570,27 @@
               <span>Paid: <strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></span>
               <span>Balance: <strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></span>
             </div>
-            ${items.length > 0 ? `<div class="pt-1 border-t border-emerald-200/70 space-y-0.5">${items.map(it => `<div>• ${esc(it.partName)} × ${esc(it.quantity)} (${esc(formatInr(it.lineTotal))}) — <strong>${esc(it.warrantyLabel)}</strong></div>`).join('')}</div>` : ''}
-            ${b.invoice ? `
-              <div class="flex gap-2 pt-1">
-                <a href="${esc(resolveApiUrl(b.invoice.pdfUrl))}" target="_blank" rel="noopener" class="flex-1 text-center py-2 rounded-xl bg-brandNavy text-white font-bold">📄 Invoice PDF</a>
-                <button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(b.invoice.id)}', '${esc(b.invoice.invoiceNumber)}', ${Number(b.invoice.balanceDue || 0)})" class="flex-1 py-2 rounded-xl bg-brandBlue text-white font-bold">💳 Payment</button>
+            ${b.assignedEngineerId ? `
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-emerald-200/70 text-[11px]">
+                <span>Engineer 50% Share (${esc(b.assignedEngineerName || 'Engineer')}): <strong class="text-brandNavy">${esc(formatInr(Number(b.engineerEarningAmount != null ? b.engineerEarningAmount : ((Number(b.grandTotal || 0)) * 0.5))))}</strong></span>
+                <span class="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800">${esc(b.engineerCollectionMode || b.paymentMethod || 'Recorded')}</span>
               </div>` : ''}
+            ${items.length > 0 ? `<div class="pt-1 border-t border-emerald-200/70 space-y-0.5">${items.map(it => `<div>• ${esc(it.partName)} × ${esc(it.quantity)} (${esc(formatInr(it.lineTotal))}) — <strong>${esc(it.warrantyLabel)}</strong></div>`).join('')}</div>` : ''}
+            <div class="flex flex-wrap gap-2 pt-1">
+              ${b.invoice ? `<a href="${esc(resolveApiUrl(b.invoice.pdfUrl))}" target="_blank" rel="noopener" class="flex-1 text-center py-2 px-2 rounded-xl bg-brandNavy text-white font-bold">📄 Invoice PDF</a>` : ''}
+              ${b.invoice ? `<button type="button" onclick="FixflyAdmin.openPaymentModal('${esc(b.invoice.id)}', '${esc(b.invoice.invoiceNumber)}', ${Number(b.invoice.balanceDue || 0)})" class="flex-1 py-2 px-2 rounded-xl bg-brandBlue text-white font-bold">💳 Payment</button>` : ''}
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-0.5">
+              <button type="button" onclick="FixflyAdmin.openEditBillingModal('${esc(b.id)}')" class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 text-brandNavy border border-slate-300 font-bold">✏️ Edit Billing</button>
+              <button type="button" onclick="FixflyAdmin.openReopenModal('${esc(b.id)}')" class="py-2 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold">🔄 Reopen Task</button>
+            </div>
           </div>` : ''}
 
         ${b.status === 'Cancelled' ? `
-          <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
+          <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
             <div><strong>Reason:</strong> ${esc(b.cancellationReason || 'Cancelled')}</div>
             ${b.cancellationCustomerNote ? `<div><strong>Note:</strong> ${esc(b.cancellationCustomerNote)}</div>` : ''}
+            <button type="button" onclick="FixflyAdmin.openReopenModal('${esc(b.id)}')" class="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold">🔄 Reopen Cancelled Task</button>
           </div>` : ''}
 
         ${reschedEvents.length > 0 ? `
@@ -1624,18 +1636,177 @@
 
   async function quickAssignEngineer(bookingId) {
     const sel = document.getElementById('td-eng-id');
+    const noteEl = document.getElementById('td-assign-note');
     const engId = sel ? sel.value : '';
+    const adminAssignmentNote = noteEl ? noteEl.value.trim() : undefined;
     try {
       const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
-        body: JSON.stringify({ action: 'update_status', bookingId, assignedEngineerId: engId })
+        body: JSON.stringify({ action: 'update_status', bookingId, assignedEngineerId: engId, adminAssignmentNote })
       });
       const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
       const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
-      showToast('Engineer updated' + mailNote);
+      showToast('Engineer & note saved' + mailNote);
       delete STATE.hydratedBookingsById[bookingId];
       closeModal();
       await switchOpsTab('tasks');
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  function openReopenModal(bookingId) {
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
+    if (!b) return;
+    const engOpts = STATE.engineers.map(e =>
+      `<option value="${esc(e.id)}" ${b.assignedEngineerId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.city || 'Active')})</option>`
+    ).join('');
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading">🔄 Reopen Task</h3>
+            <p class="text-xs text-slate-500 mt-0.5">${esc(b.bookingCode)} • ${esc(b.customerName)}</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 font-bold">✕</button>
+        </div>
+        ${b.status === 'Completed' ? `
+          <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+            <strong>Earning Reversal Notice:</strong> Reopening this completed task will move it back to <strong>New Tasks</strong> and automatically reverse the engineer's previous 50% earning entry until completed again. Prior history & payment records stay preserved.
+          </div>` : ''}
+        <form onsubmit="FixflyAdmin.submitReopenTask(event, '${esc(b.id)}')" class="space-y-3 text-xs">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Assign / Reassign Engineer</label>
+            <select id="reopen-eng-id" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">
+              <option value="">Unassigned</option>
+              ${engOpts}
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Admin Assignment Note (Visible to Engineer)</label>
+            <input type="text" id="reopen-assign-note" value="${esc(b.adminAssignmentNote || '')}" placeholder="Instructions for engineer..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Reopen Reason</label>
+            <textarea id="reopen-reason" rows="2" placeholder="e.g., Customer requested re-visit / billing correction" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea>
+          </div>
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+            <button type="submit" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold">Confirm Reopen</button>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  async function submitReopenTask(event, bookingId) {
+    event.preventDefault();
+    const assignedEngineerId = document.getElementById('reopen-eng-id').value;
+    const adminAssignmentNote = document.getElementById('reopen-assign-note').value.trim();
+    const reopenNote = document.getElementById('reopen-reason').value.trim();
+    try {
+      const res = await apiFetch('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          action: 'reopen',
+          bookingId,
+          assignedEngineerId,
+          adminAssignmentNote,
+          reopenNote
+        })
+      });
+      delete STATE.hydratedBookingsById[bookingId];
+      closeModal();
+      showToast(res.earningReversed
+        ? 'Task reopened to New & prior engineer earning reversed.'
+        : 'Task reopened and moved to New Tasks.');
+      await switchOpsTab(STATE.currentTab === 'payments' ? 'payments' : 'tasks');
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  function openEditBillingModal(bookingId) {
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
+    if (!b) return;
+    const svc = Number(b.serviceCharge != null ? b.serviceCharge : (b.grandTotal || 0));
+    const spares = Number(b.sparePartsCharge != null ? b.sparePartsCharge : 0);
+    const total = Number(b.grandTotal || (svc + spares));
+    const share = Math.round(total * 50) / 100;
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading">✏️ Edit Completed Billing</h3>
+            <p class="text-xs text-slate-500 mt-0.5">${esc(b.bookingCode)} • ${esc(b.customerName)}</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 font-bold">✕</button>
+        </div>
+        <form onsubmit="FixflyAdmin.submitEditBilling(event, '${esc(b.id)}')" class="space-y-3 text-xs">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Service Charge (₹)</label>
+              <input type="number" id="eb-service" min="0" step="1" value="${esc(svc)}" oninput="FixflyAdmin.updateEditBillingPreview()" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold">
+            </div>
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Spare Parts (₹)</label>
+              <input type="number" id="eb-spares" min="0" step="1" value="${esc(spares)}" oninput="FixflyAdmin.updateEditBillingPreview()" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-bold">
+            </div>
+          </div>
+          <div id="eb-preview" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+            <div>
+              <div class="text-[10px] font-bold uppercase text-slate-500">Final Billing Amount</div>
+              <div class="text-base font-extrabold text-brandNavy">${esc(formatInr(total))}</div>
+            </div>
+            <div class="text-right">
+              <div class="text-[10px] font-bold uppercase text-emerald-700">Engineer 50% Share</div>
+              <div class="text-base font-extrabold text-emerald-700">${esc(formatInr(share))}</div>
+            </div>
+          </div>
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold">Cancel</button>
+            <button type="submit" class="flex-1 py-2.5 rounded-xl bg-brandBlue text-white font-extrabold">Save Billing</button>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  function updateEditBillingPreview() {
+    const svc = Math.max(0, Number(document.getElementById('eb-service')?.value || 0));
+    const spares = Math.max(0, Number(document.getElementById('eb-spares')?.value || 0));
+    const total = Math.round((svc + spares) * 100) / 100;
+    const share = Math.round((total * 0.5) * 100) / 100;
+    const box = document.getElementById('eb-preview');
+    if (box) {
+      box.innerHTML = `
+        <div>
+          <div class="text-[10px] font-bold uppercase text-slate-500">Final Billing Amount</div>
+          <div class="text-base font-extrabold text-brandNavy">${esc(formatInr(total))}</div>
+        </div>
+        <div class="text-right">
+          <div class="text-[10px] font-bold uppercase text-emerald-700">Engineer 50% Share</div>
+          <div class="text-base font-extrabold text-emerald-700">${esc(formatInr(share))}</div>
+        </div>`;
+    }
+  }
+
+  async function submitEditBilling(event, bookingId) {
+    event.preventDefault();
+    const serviceCharge = Math.max(0, Number(document.getElementById('eb-service').value || 0));
+    const sparePartsCharge = Math.max(0, Number(document.getElementById('eb-spares').value || 0));
+    try {
+      await apiFetch('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          action: 'update_billing',
+          bookingId,
+          serviceCharge,
+          sparePartsCharge
+        })
+      });
+      delete STATE.hydratedBookingsById[bookingId];
+      closeModal();
+      showToast('Billing updated & engineer 50% earning recalculated.');
+      await switchOpsTab(STATE.currentTab === 'payments' ? 'payments' : 'tasks');
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -2191,16 +2362,21 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
             <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Engineer</h2>
+            <p class="text-[11px] text-slate-500">Engineer logs into <strong>Fixfly Vendor App</strong> using their Mobile Number (Login ID) & Password.</p>
             <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="space-y-3 text-xs">
               <input type="hidden" id="eng-id">
               <div><label class="block font-bold text-slate-700 mb-1">Full Name *</label><input type="text" id="eng-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Phone Number</label><input type="tel" id="eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Mobile Number (Vendor Login ID) *</label><input type="tel" id="eng-phone" required placeholder="e.g. 9876543210" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Vendor App Password <span id="eng-pwd-hint" class="text-slate-400 font-normal">(Required for new account)</span></label>
+                <input type="password" id="eng-password" autocomplete="new-password" placeholder="Min 4 characters" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
+              </div>
               <div><label class="block font-bold text-slate-700 mb-1">City</label><input type="text" id="eng-city" placeholder="Mumbai" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
               <div><label class="block font-bold text-slate-700 mb-1">Specialty</label><input type="text" id="eng-spec" placeholder="Laptop, MacBook & Gaming PC" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician</label>
+              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician (can login to Fixfly Vendor)</label>
               <div class="flex gap-2">
                 <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Engineer</button>
-                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
+                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value=''; const h=document.getElementById('eng-pwd-hint'); if(h) h.textContent='(Required for new account)';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
               </div>
             </form>
           </div>
@@ -2211,12 +2387,21 @@
               ? '<div class="text-xs text-slate-500 py-4">No engineers added yet.</div>'
               : `<div class="space-y-2.5">${STATE.engineers.map(e => `
                   <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div>
-                      <div class="font-bold text-brandNavy">${esc(e.name)} <span class="text-slate-500 font-normal">(${esc(e.city)})</span></div>
-                      <div class="text-slate-600">${esc(e.specialty)} ${e.phone ? '• ' + esc(e.phone) : ''}</div>
+                    <div class="space-y-0.5">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-bold text-brandNavy">${esc(e.name)}</span>
+                        <span class="text-slate-500 font-normal">(${esc(e.city || 'Mumbai')})</span>
+                        ${e.active !== false
+                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Active</span>'
+                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">Inactive</span>'}
+                        ${e.hasCredentials
+                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-brandBlue border border-blue-200">Vendor Login Ready</span>'
+                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Set Password</span>'}
+                      </div>
+                      <div class="text-slate-600">${esc(e.specialty || 'Laptop Repair')} • Login ID: <strong class="font-mono text-brandNavy">${esc(e.loginId || e.phone || 'Not set')}</strong></div>
                     </div>
                     <div class="flex gap-1.5">
-                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
+                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit / Password</button>
                       <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
                     </div>
                   </div>`).join('')}</div>`}
@@ -2230,7 +2415,10 @@
     if (!e) return;
     document.getElementById('eng-id').value = e.id;
     document.getElementById('eng-name').value = e.name || '';
-    document.getElementById('eng-phone').value = e.phone || '';
+    document.getElementById('eng-phone').value = e.phone || e.loginId || '';
+    document.getElementById('eng-password').value = '';
+    const hint = document.getElementById('eng-pwd-hint');
+    if (hint) hint.textContent = e.hasCredentials ? '(Leave blank to keep existing password)' : '(Set password to enable Vendor App login)';
     document.getElementById('eng-city').value = e.city || '';
     document.getElementById('eng-spec').value = e.specialty || '';
     document.getElementById('eng-active').checked = e.active !== false;
@@ -2238,20 +2426,23 @@
 
   async function saveEngineer(event) {
     event.preventDefault();
+    const id = document.getElementById('eng-id').value.trim() || undefined;
+    const password = (document.getElementById('eng-password')?.value || '').trim();
     try {
       await apiFetch('/api/admin', {
         method: 'POST',
         body: JSON.stringify({
           action: 'save_engineer',
-          id: document.getElementById('eng-id').value.trim() || undefined,
+          id,
           name: document.getElementById('eng-name').value.trim(),
           phone: document.getElementById('eng-phone').value.trim(),
+          password: password || undefined,
           city: document.getElementById('eng-city').value.trim(),
           specialty: document.getElementById('eng-spec').value.trim(),
           active: document.getElementById('eng-active').checked
         })
       });
-      showToast('Engineer saved.');
+      showToast(password ? 'Engineer saved & Vendor login password updated.' : 'Engineer saved.');
       await switchOpsTab('engineers');
     } catch (e) { showToast(e.message, true); }
   }
@@ -3639,6 +3830,11 @@
     submitReschedule,
     openCancelModal,
     submitCancel,
+    openReopenModal,
+    submitReopenTask,
+    openEditBillingModal,
+    updateEditBillingPreview,
+    submitEditBilling,
     openPaymentModal,
     submitPayment,
     openClaimReviewModal,

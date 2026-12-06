@@ -17,6 +17,11 @@ const {
   getIntegrationReadiness
 } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
+const {
+  normalizeEngineerLoginId,
+  sanitizeEngineerForAdmin,
+  deleteEngineerEarningLedger
+} = require('./_lib/vendorEarnings');
 
 module.exports = async function handler(req, res) {
   try {
@@ -45,6 +50,7 @@ module.exports = async function handler(req, res) {
 
         const engineers = engineersRaw
           .slice()
+          .map(sanitizeEngineerForAdmin)
           .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 
         const invByBooking = new Map();
@@ -342,7 +348,7 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'engineers') {
-        const engineers = await db.listCollection('engineers');
+        const engineers = (await db.listCollection('engineers')).map(sanitizeEngineerForAdmin);
         engineers.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
         return sendJson(res, 200, { ok: true, engineers });
       }
@@ -576,16 +582,49 @@ module.exports = async function handler(req, res) {
       if (action === 'save_engineer') {
         const name = String(body.name || '').trim();
         if (!name) return sendError(res, 400, 'Engineer name is required.');
+        const phone = String(body.phone || '').trim();
+        const loginId = normalizeEngineerLoginId(body.loginId || phone);
+        const password = String(body.password || '');
         const id = String(body.id || db.newId('eng'));
-        const engineer = await db.setDoc('engineers', id, {
+        const existing = await db.getDoc('engineers', id);
+
+        if (!phone) {
+          return sendError(res, 400, 'Engineer mobile number (Login ID) is required.');
+        }
+        if (loginId.length < 10) {
+          return sendError(res, 400, 'Please enter a valid 10-digit mobile number for Engineer Login ID.');
+        }
+        if (password && password.length < 4) {
+          return sendError(res, 400, 'Engineer password must be at least 4 characters long.');
+        }
+
+        // Enforce unique phone/Login ID across engineers
+        const allEngineers = await db.listCollection('engineers');
+        const duplicate = loginId
+          ? allEngineers.find(e =>
+              e && e.id !== id && normalizeEngineerLoginId(e.loginId || e.phone || '') === loginId
+            )
+          : null;
+        if (duplicate) {
+          return sendError(res, 409, `Another engineer (${duplicate.name}) already uses this mobile number as Login ID.`);
+        }
+
+        const patch = {
           name,
-          phone: String(body.phone || '').trim(),
+          phone,
+          loginId,
           city: String(body.city || 'Mumbai').trim(),
           specialty: String(body.specialty || 'Laptop & Desktop Repair').trim(),
           active: body.active !== false,
+          hasCredentials: Boolean(password || (existing && (existing.passwordHash || existing.hasCredentials))),
           updatedAt: now
-        }, true);
-        return sendJson(res, 200, { ok: true, engineer });
+        };
+        if (password) {
+          patch.passwordHash = auth.hashPassword(password);
+          patch.passwordUpdatedAt = now;
+        }
+        const saved = await db.setDoc('engineers', id, patch, true);
+        return sendJson(res, 200, { ok: true, engineer: sanitizeEngineerForAdmin(saved) });
       }
 
       if (action === 'delete_engineer') {
@@ -611,8 +650,9 @@ module.exports = async function handler(req, res) {
         await Promise.all([
           db.deleteSubCollection('bookings', bookingId, 'items'),
           db.deleteSubCollection('bookings', bookingId, 'events'),
+          deleteEngineerEarningLedger(bookingId),
           ...invoices.map(inv => db.deleteDoc('invoices', inv.id)),
-          ...payments.map(p => db.deleteDoc('payments', p.id)),
+          ...payments.map(p => p.id ? db.deleteDoc('payments', p.id) : Promise.resolve()),
           ...claims.map(c => db.deleteDoc('warrantyClaims', c.id)),
           ...alerts.map(n => db.deleteDoc('adminNotifications', n.id)),
           ...shortLinks.map(s => db.deleteDoc('shortLinks', s.id))

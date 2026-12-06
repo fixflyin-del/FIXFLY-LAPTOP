@@ -2670,4 +2670,268 @@ test('32. Superfast Admin tasks_bundle, zero auto-refresh polling, Firestore quo
   }
 });
 
+test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earnings ledger, Admin billing edit, Admin reopen reversal & standalone :vendor-app', async () => {
+  // 1) Admin creates two engineers using Phone Number as Login ID + Password
+  const eng1Res = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'save_engineer',
+      name: 'Arjun Verma',
+      phone: '+91 98112 23344',
+      password: 'vendorPass123',
+      city: 'Mumbai',
+      specialty: 'MacBook & Motherboard Repair',
+      active: true
+    }
+  });
+  assert.equal(eng1Res.status, 200, JSON.stringify(eng1Res.data));
+  assert.equal(eng1Res.data.engineer.loginId, '9811223344');
+  assert.equal(eng1Res.data.engineer.hasCredentials, true);
+  assert.equal('passwordHash' in eng1Res.data.engineer, false, 'Admin response must never expose passwordHash');
+  const eng1 = eng1Res.data.engineer;
+
+  const eng2Res = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'save_engineer',
+      name: 'Karan Mehta',
+      phone: '9822334455',
+      password: 'karanPass456',
+      city: 'Pune',
+      specialty: 'Laptop Hardware',
+      active: true
+    }
+  });
+  assert.equal(eng2Res.status, 200, JSON.stringify(eng2Res.data));
+  const eng2 = eng2Res.data.engineer;
+
+  // Duplicate phone Login ID must be rejected with 409
+  const dupEngRes = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'save_engineer',
+      name: 'Duplicate Phone',
+      phone: '9811223344',
+      password: 'somePassword',
+      city: 'Mumbai'
+    }
+  });
+  assert.equal(dupEngRes.status, 409);
+
+  // 2) Engineer 1 login with normalized phone + password; wrong password fails; vendor token rejected on /api/admin
+  const badLogin = await reqJson('/api/vendor', {
+    method: 'POST',
+    body: { action: 'login', loginId: '9811223344', password: 'wrongPassword' }
+  });
+  assert.equal(badLogin.status, 401);
+
+  const login1 = await reqJson('/api/vendor', {
+    method: 'POST',
+    body: { action: 'login', loginId: '9811223344', password: 'vendorPass123' }
+  });
+  assert.equal(login1.status, 200, JSON.stringify(login1.data));
+  assert.ok(login1.data.token);
+  const vendor1Token = login1.data.token;
+
+  const login2 = await reqJson('/api/vendor', {
+    method: 'POST',
+    body: { action: 'login', loginId: '+91 98223 34455', password: 'karanPass456' }
+  });
+  assert.equal(login2.status, 200, JSON.stringify(login2.data));
+  const vendor2Token = login2.data.token;
+
+  // Vendor token must NEVER grant Admin access
+  const escalatedAdmin = await reqJson('/api/admin?view=engineers', { token: vendor1Token });
+  assert.equal(escalatedAdmin.status, 401, 'Vendor token must be rejected by Admin API');
+
+  // 3) Create two tasks & assign Task A to Engineer 1 with Admin Assignment Note, Task B to Engineer 2
+  const taskACreate = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Rohan Deshmukh',
+      customerPhone: '9870011223',
+      customerEmail: 'rohan.secret@example.com',
+      serviceAddress: 'Flat 402, Bandra West, Mumbai',
+      deviceCategory: 'Laptop',
+      deviceModel: 'MacBook Pro M2',
+      issueSummary: 'Screen flickering and battery drain',
+      preferredDate: '2026-12-22',
+      preferredTime: '12:00 PM - 02:00 PM'
+    }
+  });
+  assert.equal(taskACreate.status, 201);
+  const taskA = taskACreate.data.booking;
+
+  const assignA = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'update_status',
+      bookingId: taskA.id,
+      assignedEngineerId: eng1.id,
+      adminAssignmentNote: 'Carry M2 thermal paste and original charger tester'
+    }
+  });
+  assert.equal(assignA.status, 200, JSON.stringify(assignA.data));
+
+  // 4) Strict Data Isolation: Engineer 1 sees Task A with zero PII; Engineer 2 cannot see or access Task A
+  const eng1NewTasks = await reqJson('/api/vendor?view=tasks&bucket=new', { token: vendor1Token });
+  assert.equal(eng1NewTasks.status, 200);
+  const projA = eng1NewTasks.data.tasks.find(t => t.id === taskA.id);
+  assert.ok(projA, 'Engineer 1 must see assigned Task A in New Tasks');
+  assert.equal(projA.customerName, 'Rohan Deshmukh');
+  assert.equal(projA.adminAssignmentNote, 'Carry M2 thermal paste and original charger tester');
+  assert.equal('customerEmail' in projA, false, 'Vendor task must NEVER expose customerEmail');
+  assert.equal('customerPhone' in projA, false, 'Vendor task must NEVER expose customerPhone');
+  assert.equal('customerPhoneE164' in projA, false, 'Vendor task must NEVER expose customerPhoneE164');
+  assert.equal('whatsappFallbackUrl' in projA, false, 'Vendor task must NEVER expose WhatsApp link');
+  assert.equal('privateAdmin' in projA, false, 'Vendor task must NEVER expose privateAdmin');
+
+  const eng2SneakDetail = await reqJson(`/api/vendor?view=task&bookingId=${encodeURIComponent(taskA.id)}`, { token: vendor2Token });
+  assert.equal(eng2SneakDetail.status, 404, 'Engineer 2 must NOT be able to view Engineer 1 task');
+
+  const eng2SneakComplete = await reqJson('/api/vendor', {
+    method: 'POST',
+    token: vendor2Token,
+    body: { action: 'complete', bookingId: taskA.id, serviceCharge: 500, sparePartsCharge: 0, collectionMode: 'Cash' }
+  });
+  assert.equal(eng2SneakComplete.status, 403, 'Engineer 2 must receive 403 trying to complete Engineer 1 task');
+
+  // 5) Engineer 1 completes Task A: Service ₹1000 + Spare Parts ₹600 = ₹1600 -> Server 50% Earning = ₹800
+  const completeRes = await reqJson('/api/vendor', {
+    method: 'POST',
+    token: vendor1Token,
+    body: {
+      action: 'complete',
+      bookingId: taskA.id,
+      serviceCharge: 1000,
+      sparePartsCharge: 600,
+      workNote: 'Display cable + battery calibrated',
+      collectionMode: 'UPI'
+    }
+  });
+  assert.equal(completeRes.status, 200, JSON.stringify(completeRes.data));
+  assert.equal(completeRes.data.task.status, 'Completed');
+  assert.equal(completeRes.data.task.finalBillingAmount, 1600);
+  assert.equal(completeRes.data.task.engineerEarning, 800);
+  assert.equal(completeRes.data.task.collectionMode, 'UPI');
+  assert.equal(completeRes.data.task.paymentStatus, 'Collected');
+  assert.equal(completeRes.data.earningsSummary.totalBillingAmount, 1600);
+  assert.equal(completeRes.data.earningsSummary.totalEngineerEarning, 800);
+  assert.equal(completeRes.data.earningsSummary.completedTasksCount, 1);
+
+  // Engineer cannot re-complete or modify a completed task (duplicate prevention & immutability)
+  const dupComplete = await reqJson('/api/vendor', {
+    method: 'POST',
+    token: vendor1Token,
+    body: { action: 'complete', bookingId: taskA.id, serviceCharge: 9999, sparePartsCharge: 0, collectionMode: 'Cash' }
+  });
+  assert.equal(dupComplete.status, 400, 'Engineer must NOT be allowed to edit or duplicate-complete a completed task');
+
+  // 6) Admin edits Completed Task A Billing Amount (₹1000 + ₹1000 = ₹2000) -> 50% share recalculates to ₹1000 automatically
+  const editBillRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'update_billing',
+      bookingId: taskA.id,
+      serviceCharge: 1000,
+      sparePartsCharge: 1000
+    }
+  });
+  assert.equal(editBillRes.status, 200, JSON.stringify(editBillRes.data));
+  const earnAfterEdit = await reqJson('/api/vendor?view=earnings', { token: vendor1Token });
+  assert.equal(earnAfterEdit.status, 200);
+  assert.equal(earnAfterEdit.data.totalBillingAmount, 2000);
+  assert.equal(earnAfterEdit.data.totalEngineerEarning, 1000);
+  assert.equal(earnAfterEdit.data.completedTasksCount, 1, 'Editing billing must NOT duplicate earning entry');
+
+  // 7) Admin Reopens Completed Task A and reassigns to Engineer 2 -> reverses Engineer 1 earning to ₹0
+  const reopenRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'reopen',
+      bookingId: taskA.id,
+      assignedEngineerId: eng2.id,
+      reopenNote: 'Customer requested follow-up check'
+    }
+  });
+  assert.equal(reopenRes.status, 200, JSON.stringify(reopenRes.data));
+  assert.equal(reopenRes.data.earningReversed, true);
+  assert.equal(reopenRes.data.booking.status, 'New');
+
+  const eng1DashAfterReopen = await reqJson('/api/vendor?view=dashboard', { token: vendor1Token });
+  assert.equal(eng1DashAfterReopen.status, 200);
+  assert.equal(eng1DashAfterReopen.data.earningsSummary.totalEngineerEarning, 0, 'Reopened task must reverse Engineer 1 earning immediately');
+  assert.equal(eng1DashAfterReopen.data.earningsSummary.completedTasksCount, 0);
+
+  // Engineer 2 now sees the reopened task in New Tasks, reschedules it, and completes it for ₹1200 -> ₹600 earning
+  const eng2New = await reqJson('/api/vendor?view=tasks&bucket=new', { token: vendor2Token });
+  assert.ok(eng2New.data.tasks.some(t => t.id === taskA.id), 'Reassigned Engineer 2 must see reopened task in New Tasks');
+
+  const reschedRes = await reqJson('/api/vendor', {
+    method: 'PATCH',
+    token: vendor2Token,
+    body: { action: 'reschedule', bookingId: taskA.id, newDate: '2026-12-24', newTime: '04:00 PM - 06:00 PM', note: 'Evening slot requested' }
+  });
+  assert.equal(reschedRes.status, 200);
+  assert.equal(reschedRes.data.task.status, 'Rescheduled');
+
+  const eng2Complete = await reqJson('/api/vendor', {
+    method: 'POST',
+    token: vendor2Token,
+    body: { action: 'complete', bookingId: taskA.id, serviceCharge: 800, sparePartsCharge: 400, collectionMode: 'Payment Pending' }
+  });
+  assert.equal(eng2Complete.status, 200);
+  assert.equal(eng2Complete.data.task.finalBillingAmount, 1200);
+  assert.equal(eng2Complete.data.task.engineerEarning, 600);
+  assert.equal(eng2Complete.data.task.collectionMode, 'Payment Pending');
+  assert.equal(eng2Complete.data.task.paymentStatus, 'Pending');
+
+  // 8) Engineer Cancel Task requires mandatory reason
+  const taskBCreate = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'create', source: 'admin_manual', customerName: 'Cancel Test', deviceModel: 'Lenovo ThinkPad' }
+  });
+  const taskB = taskBCreate.data.booking;
+  await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'update_status', bookingId: taskB.id, assignedEngineerId: eng2.id }
+  });
+
+  const cancelNoReason = await reqJson('/api/vendor', {
+    method: 'PATCH',
+    token: vendor2Token,
+    body: { action: 'cancel', bookingId: taskB.id, reason: '' }
+  });
+  assert.equal(cancelNoReason.status, 400, 'Cancel without reason must be rejected');
+
+  const cancelOk = await reqJson('/api/vendor', {
+    method: 'PATCH',
+    token: vendor2Token,
+    body: { action: 'cancel', bookingId: taskB.id, reason: 'Customer unavailable at doorstep' }
+  });
+  assert.equal(cancelOk.status, 200);
+  assert.equal(cancelOk.data.task.status, 'Cancelled');
+
+  // 9) Standalone :vendor-app architecture & firestore.rules verification
+  const settingsGradle = fs.readFileSync(path.join(ROOT, 'settings.gradle.kts'), 'utf8');
+  assert.ok(settingsGradle.includes('include(":vendor-app")'), 'settings.gradle.kts must include :vendor-app');
+  const vendorGradle = fs.readFileSync(path.join(ROOT, 'vendor-app', 'build.gradle.kts'), 'utf8');
+  assert.ok(vendorGradle.includes('applicationId = "com.flixfy.vendor"'), 'Fixfly Vendor must have separate applicationId com.flixfy.vendor');
+  const rulesText = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
+  assert.ok(rulesText.includes('function isEngineer()') && rulesText.includes('match /engineerEarnings/{bookingId}'), 'firestore.rules must enforce engineer RBAC and engineerEarnings read isolation');
+  const vendorWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-vendor-apk.yml'), 'utf8');
+  assert.ok(vendorWorkflow.includes(':vendor-app:assembleDebug'), 'Vendor APK workflow must build :vendor-app:assembleDebug');
+});
+
+
 

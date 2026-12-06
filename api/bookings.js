@@ -18,6 +18,12 @@ const {
   getAppBaseUrl
 } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody, getIdempotencyKey } = require('./_lib/http');
+const {
+  ENGINEER_SHARE_PERCENT,
+  computeEngineerEarning,
+  upsertEngineerEarningLedger,
+  reverseEngineerEarningLedger
+} = require('./_lib/vendorEarnings');
 
 async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBookingId = null, invoicesById = null } = {}) {
   const [eventsRaw, itemsRaw, invoice, claimsRaw, privateNotesRaw] = await Promise.all([
@@ -678,12 +684,14 @@ module.exports = async function handler(req, res) {
         const updatedBooking = await db.setDoc('bookings', booking.id, {
           status: 'Completed',
           completedAt: now,
+          completedByActor: 'admin',
           resolutionNote,
           assignedEngineerName: engineerName,
           assignedEngineerPhoneShared,
           invoiceId,
           invoiceNumber,
           serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
           otherCharges: calc.otherCharges,
           subtotal: calc.subtotal,
           discount: calc.discount,
@@ -693,12 +701,24 @@ module.exports = async function handler(req, res) {
           paymentStatus: calc.paymentStatus,
           paymentMethod,
           paymentReference,
+          engineerCollectionMode: calc.paymentStatus === 'Paid' ? (paymentMethod === 'UPI' ? 'UPI' : 'Cash') : 'Payment Pending',
+          engineerPaymentStatus: calc.paymentStatus === 'Paid' ? 'Collected' : 'Pending',
+          engineerSharePercent: ENGINEER_SHARE_PERCENT,
+          engineerEarningAmount: computeEngineerEarning(calc.grandTotal),
           serviceWarrantyCode: calc.serviceWarrantyCode,
           serviceWarrantyLabel: calc.serviceWarrantyLabel,
           serviceWarrantyStart: calc.serviceWarrantyStart,
           serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
           updatedAt: now
         }, true);
+
+        await upsertEngineerEarningLedger(updatedBooking, {
+          serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
+          finalBillingAmount: calc.grandTotal,
+          resolutionNote,
+          completedAt: now
+        });
 
         const invoiceDraft = {
           id: invoiceId,
@@ -1010,6 +1030,8 @@ module.exports = async function handler(req, res) {
           updatedAt: now
         }, true);
 
+        await reverseEngineerEarningLedger(booking.id, `Task cancelled by Admin: ${cancellationReason}`);
+
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'cancelled',
           reason: cancellationReason,
@@ -1078,8 +1100,14 @@ module.exports = async function handler(req, res) {
             patch.assignedEngineerName = eng.name || body.assignedEngineerName || '';
             engPhone = eng.phone || '';
           }
+        } else if (body.assignedEngineerId === '') {
+          patch.assignedEngineerId = '';
+          patch.assignedEngineerName = '';
         } else if (body.assignedEngineerName !== undefined) {
           patch.assignedEngineerName = String(body.assignedEngineerName || '').trim();
+        }
+        if (body.adminAssignmentNote !== undefined) {
+          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').trim().slice(0, 600);
         }
         if (body.shareEngineerPhone !== undefined) {
           patch.assignedEngineerPhoneShared = body.shareEngineerPhone ? (engPhone || body.engineerPhone || '') : '';
@@ -1088,6 +1116,11 @@ module.exports = async function handler(req, res) {
         }
 
         const updated = await db.setDoc('bookings', booking.id, patch, true);
+        if (updated.status === 'Completed') {
+          await upsertEngineerEarningLedger(updated);
+        } else if (prevStatus === 'Completed' && updated.status !== 'Completed') {
+          await reverseEngineerEarningLedger(booking.id, `Status changed from Completed to ${updated.status} by Admin.`);
+        }
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'status_updated',
           visibility: 'customer',
@@ -1150,6 +1183,134 @@ module.exports = async function handler(req, res) {
 
         const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
         return sendJson(res, 200, { ok: true, booking: hydrated, notifications });
+      }
+
+      if (action === 'reopen') {
+        if (!['Completed', 'Cancelled'].includes(booking.status)) {
+          return sendError(res, 400, 'Only Completed or Cancelled tasks can be reopened.');
+        }
+        const prevStatus = booking.status;
+        const reopenNote = String(body.reopenNote || body.reason || '').trim();
+        const nextReopenCount = Number(booking.reopenCount || 0) + 1;
+
+        const patch = {
+          status: 'New',
+          reopenCount: nextReopenCount,
+          lastReopenedAt: now,
+          lastReopenReason: reopenNote || `Reopened from ${prevStatus} by Admin`,
+          updatedAt: now
+        };
+
+        if (body.assignedEngineerId) {
+          const eng = await db.getDoc('engineers', String(body.assignedEngineerId).trim());
+          if (!eng) return sendError(res, 404, 'Selected engineer not found.');
+          patch.assignedEngineerId = eng.id;
+          patch.assignedEngineerName = eng.name || '';
+          if (eng.phone) patch.assignedEngineerPhoneShared = eng.phone;
+        } else if (body.assignedEngineerId === '') {
+          patch.assignedEngineerId = '';
+          patch.assignedEngineerName = '';
+        }
+
+        if (body.adminAssignmentNote !== undefined) {
+          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').trim().slice(0, 600);
+        }
+
+        // Reverse any prior completed engineer earning contribution immediately
+        const reversedLedger = await reverseEngineerEarningLedger(
+          booking.id,
+          reopenNote || `Task reopened from ${prevStatus} by Admin`
+        );
+
+        const updated = await db.setDoc('bookings', booking.id, patch, true);
+        await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
+          type: 'reopened',
+          visibility: 'customer',
+          actorLabel: adminSession.email || 'Admin',
+          note: `Task reopened from ${prevStatus} to New${updated.assignedEngineerName ? ' | Assigned to: ' + updated.assignedEngineerName : ''}${reopenNote ? ' | Note: ' + reopenNote : ''}. Prior earning reversed until re-completed.`,
+          createdAt: now
+        });
+
+        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
+        return sendJson(res, 200, {
+          ok: true,
+          booking: hydrated,
+          earningReversed: Boolean(reversedLedger)
+        });
+      }
+
+      if (action === 'update_billing') {
+        if (booking.status !== 'Completed') {
+          return sendError(res, 400, 'Only Completed tasks can have their final billing amount updated.');
+        }
+        const hasSplit = body.serviceCharge !== undefined || body.sparePartsCharge !== undefined;
+        let serviceCharge = roundMoney(hasSplit && body.serviceCharge !== undefined ? body.serviceCharge : (booking.serviceCharge || 0));
+        let sparePartsCharge = roundMoney(hasSplit && body.sparePartsCharge !== undefined ? body.sparePartsCharge : (booking.sparePartsCharge || 0));
+        let finalBillingAmount = body.grandTotal !== undefined
+          ? roundMoney(body.grandTotal)
+          : roundMoney(serviceCharge + sparePartsCharge);
+
+        if (!Number.isFinite(finalBillingAmount) || finalBillingAmount < 0 || finalBillingAmount > 1000000) {
+          return sendError(res, 400, 'Please enter a valid non-negative final billing amount.');
+        }
+        if (!hasSplit && body.grandTotal !== undefined) {
+          serviceCharge = roundMoney(Math.max(0, finalBillingAmount - sparePartsCharge));
+        }
+
+        const amountPaid = roundMoney(booking.amountPaid || 0);
+        const balanceDue = roundMoney(Math.max(0, finalBillingAmount - amountPaid));
+        const paymentStatus = finalBillingAmount <= 0
+          ? 'Paid'
+          : (amountPaid >= finalBillingAmount ? 'Paid' : (amountPaid > 0 ? 'Partial' : 'Unpaid'));
+        const engineerEarning = computeEngineerEarning(finalBillingAmount);
+
+        const updated = await db.setDoc('bookings', booking.id, {
+          serviceCharge,
+          sparePartsCharge,
+          subtotal: finalBillingAmount,
+          grandTotal: finalBillingAmount,
+          balanceDue,
+          paymentStatus,
+          engineerSharePercent: ENGINEER_SHARE_PERCENT,
+          engineerEarningAmount: engineerEarning,
+          updatedAt: now
+        }, true);
+
+        if (booking.invoiceId) {
+          const existingInv = await db.getDoc('invoices', booking.invoiceId);
+          if (existingInv) {
+            await db.setDoc('invoices', existingInv.id, {
+              serviceCharge,
+              sparesTotal: sparePartsCharge,
+              subtotal: finalBillingAmount,
+              grandTotal: finalBillingAmount,
+              balanceDue,
+              paymentStatus,
+              updatedAt: now
+            }, true);
+          }
+        }
+
+        const earningEntry = await upsertEngineerEarningLedger(updated, {
+          serviceCharge,
+          sparePartsCharge,
+          finalBillingAmount
+        });
+
+        await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
+          type: 'billing_updated',
+          visibility: 'customer',
+          actorLabel: adminSession.email || 'Admin',
+          note: `Billing amount updated by Admin to Rs. ${finalBillingAmount} (Engineer 50% share recalculated to Rs. ${engineerEarning}).`,
+          createdAt: now
+        });
+
+        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
+        return sendJson(res, 200, {
+          ok: true,
+          booking: hydrated,
+          earningEntry
+        });
       }
 
       return sendError(res, 400, 'Unsupported booking PATCH action.');

@@ -1,0 +1,60 @@
+name: Build Fixfly Vendor APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-vendor-apk.yml'
+      - 'vendor-app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradle.properties'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+
+permissions:
+  contents: read
+
+jobs:
+  build-vendor-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          test -d "${ANDROID_HOME}/platform-tools"
+          ls "${ANDROID_HOME}/platforms"
+
+      - name: Generate temporary Android debug keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname \
+            "CN=Android Debug,O=Android,C=US"
+
+      - name: Build standalone Fixfly Vendor APK
+        run: chmod +x ./gradlew && ./gradlew --no-daemon --stacktrace :vendor-app:assembleDebug
+
+      - name: Publish Vendor APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixfly-vendor-debug-apk
+          path: vendor-app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

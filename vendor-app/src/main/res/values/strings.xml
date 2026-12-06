@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fixfly Vendor</string>
+    <string name="splash_company_pill">Fixfly Innovations Pvt. Ltd.</string>
+    <string name="splash_headline">Trusted Laptop Repair Service</string>
+    <string name="splash_subtitle">Doorstep Laptop, MacBook &amp; Desktop Experts • We Fix – You Fly</string>
+    <string name="splash_iso_title">ISO 9001 : 2015 Certified</string>
+    <string name="splash_iso_subtitle">Quality Certified Standards</string>
+    <string name="splash_reviews_title">4.7 Google Reviews</string>
+    <string name="splash_reviews_subtitle">★★★★★ Customer Rated</string>
+    <string name="splash_sameday_title">Same Day Service &amp; Solutions</string>
+    <string name="splash_sameday_subtitle">Fast Doorstep Technicians</string>
+    <string name="login_title">Engineer Sign In</string>
+    <string name="login_subtitle">Sign in with your Fixfly registered mobile number and password</string>
+    <string name="login_id_label">Registered Mobile Number (Login ID)</string>
+    <string name="login_password_label">Password</string>
+    <string name="login_button">Sign In to Fixfly Vendor</string>
+    <string name="login_admin_notice">Engineer accounts are issued exclusively by Fixfly Admin.</string>
+    <string name="total_earning_title">TOTAL EARNING</string>
+    <string name="total_earning_hint">50% Engineer Share • Tap for Details</string>
+    <string name="new_tasks">New Tasks</string>
+    <string name="completed_tasks">Completed Tasks</string>
+    <string name="rescheduled_tasks">Rescheduled Tasks</string>
+    <string name="cancelled_tasks">Cancelled Tasks</string>
+    <string name="earning_details_title">Total Earning Details</string>
+    <string name="action_complete_task">Complete Task</string>
+    <string name="action_reschedule_task">Reschedule</string>
+    <string name="action_cancel_task">Cancel Task</string>
+</resources>

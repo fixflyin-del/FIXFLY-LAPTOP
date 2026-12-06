@@ -15,6 +15,7 @@
     { "source": "/api/invoices", "destination": "/api/router?__route=invoices" },
     { "source": "/api/warranty", "destination": "/api/router?__route=warranty" },
     { "source": "/api/admin", "destination": "/api/router?__route=admin" },
+    { "source": "/api/vendor", "destination": "/api/router?__route=vendor" },
     { "source": "/api/public", "destination": "/api/router?__route=public" },
     { "source": "/api/cloudinary-config", "destination": "/api/router?__route=cloudinary-config" },
     { "source": "/api/cloudinary-sign", "destination": "/api/router?__route=cloudinary-sign" },

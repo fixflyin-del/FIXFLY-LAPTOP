@@ -6,7 +6,9 @@ const { getAppBaseUrl } = require('./config');
 
 const ADMIN_COOKIE_NAME = 'fixfly_admin_session';
 const CUSTOMER_COOKIE_NAME = 'fixfly_customer_session';
+const VENDOR_COOKIE_NAME = 'fixfly_vendor_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const VENDOR_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const ACCESS_LINK_TTL_MS = 1000 * 60 * 15; // 15 minutes
 
 let ephemeralSecret = null;
@@ -164,6 +166,58 @@ function getCustomerSession(req) {
   const data = verifySessionToken(token);
   if (!data || data.scope !== 'customer' || !data.customerId) return null;
   return data;
+}
+
+function signVendorSessionToken(engineer, ttlMs = VENDOR_SESSION_TTL_MS) {
+  const eng = engineer || {};
+  return signSessionToken({
+    scope: 'vendor',
+    role: 'engineer',
+    engineerId: String(eng.id || '').trim(),
+    engineerName: String(eng.name || 'Fixfly Engineer').trim().slice(0, 80),
+    loginId: String(eng.loginId || '').trim().slice(0, 32)
+  }, ttlMs);
+}
+
+function getVendorSession(req) {
+  const token = extractTokenFromReq(req, VENDOR_COOKIE_NAME);
+  const data = verifySessionToken(token);
+  if (!data || data.scope !== 'vendor' || data.role !== 'engineer' || !data.engineerId) return null;
+  return data;
+}
+
+function normalizeVendorLoginKey(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const digits = str.replace(/\D+/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  if (digits.length >= 10 && digits.length <= 15 && /^[\d+\-\s()]+$/.test(str)) return digits;
+  return str.toLowerCase();
+}
+
+async function authenticateEngineer(loginIdRaw, passwordRaw) {
+  const normLogin = normalizeVendorLoginKey(loginIdRaw);
+  const pwd = String(passwordRaw || '');
+  if (!normLogin || !pwd) return null;
+
+  const engineers = await db.listCollection('engineers', e => e && e.active !== false);
+  for (const eng of engineers) {
+    const storedLogin = normalizeVendorLoginKey(eng.loginId || eng.phone || '');
+    if (!storedLogin || storedLogin !== normLogin) continue;
+    if (eng.passwordHash && verifyPassword(pwd, eng.passwordHash)) {
+      return {
+        id: eng.id,
+        name: String(eng.name || 'Fixfly Engineer').trim(),
+        phone: String(eng.phone || '').trim(),
+        loginId: storedLogin,
+        city: String(eng.city || '').trim(),
+        specialty: String(eng.specialty || 'Laptop & Desktop Repair').trim(),
+        active: eng.active !== false
+      };
+    }
+  }
+  return null;
 }
 
 async function getAdminSetupStatus() {
@@ -459,8 +513,10 @@ async function verifyFirebaseIdToken(idToken) {
 module.exports = {
   ADMIN_COOKIE_NAME,
   CUSTOMER_COOKIE_NAME,
+  VENDOR_COOKIE_NAME,
   signSessionToken,
   signCustomerSessionToken,
+  signVendorSessionToken,
   verifySessionToken,
   signDownloadToken,
   verifyDownloadToken,
@@ -473,6 +529,8 @@ module.exports = {
   isPasswordlessAdminEnabled,
   getDirectAdminIdentity,
   getCustomerSession,
+  getVendorSession,
+  authenticateEngineer,
   getAdminSetupStatus,
   authenticateAdmin,
   claimFirstAdmin,
