@@ -5,7 +5,7 @@ const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
 const { generateStandardInvoicePdfBuffer } = require('./_lib/pdf');
 const { notifyBookingEvent } = require('./_lib/notifications');
-const { PAYMENT_METHODS, PAYMENT_RECORD_STATUSES, roundMoney } = require('./_lib/config');
+const { PAYMENT_METHODS, PAYMENT_RECORD_STATUSES, roundMoney, getAppBaseUrl } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
 
 function buildSignedPdfUrl(invoice, actor) {
@@ -198,16 +198,26 @@ module.exports = async function handler(req, res) {
           updatedAt: now
         }, true);
 
-        const customer = (await db.getDoc('customers', booking.customerId)) || {
+        const dbCustPay = await db.getDoc('customers', booking.customerId);
+        const customer = Object.assign({
           id: booking.customerId,
           name: booking.customerName,
           phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
           email: booking.customerEmail
-        };
-        await notifyBookingEvent('payment_update', {
+        }, dbCustPay || {}, {
+          email: (dbCustPay && dbCustPay.email) || booking.customerEmail || '',
+          phoneE164: (dbCustPay && dbCustPay.phoneE164) || booking.customerPhoneE164 || '',
+          phoneDisplay: (dbCustPay && dbCustPay.phoneDisplay) || booking.customerPhone || ''
+        });
+        const payAccessLink = auth.createDirectBookingTrackLink(customer, booking, req);
+        const signedInvoiceLink = `${getAppBaseUrl(req)}${buildSignedPdfUrl(updatedInvoice, 'customer')}`;
+        await notifyBookingEvent('payment_completed', {
           booking,
           customer,
-          invoice: updatedInvoice
+          invoice: updatedInvoice,
+          accessUrl: payAccessLink.url,
+          invoiceLink: signedInvoiceLink
         });
       }
 

@@ -726,6 +726,7 @@
         STATE.settings = res.settings || {};
         STATE.readiness = res.readiness || {};
         STATE.integrationConfig = res.integrationConfig || {};
+        STATE.waTemplatesDraft = null;
         renderSettingsTab();
       }
     } catch (err) {
@@ -1739,18 +1740,23 @@
         </div>
 
         <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 overflow-x-auto">
-          <h2 class="text-base font-extrabold text-brandNavy font-heading">WhatsApp &amp; Email Notification Logs (${STATE.notificationLogs.length})</h2>
+          <h2 class="text-base font-extrabold text-brandNavy font-heading">WhatsApp (Fast2SMS) &amp; Email Notification Logs (${STATE.notificationLogs.length})</h2>
           ${STATE.notificationLogs.length === 0
             ? '<div class="text-xs text-slate-500 py-2">No notifications triggered yet.</div>'
             : `<div class="space-y-2">${STATE.notificationLogs.slice(0, 40).map(l => `
                 <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div class="min-w-0">
-                    <div class="font-bold text-brandNavy"><span class="uppercase">${esc(l.channel)}</span> → ${esc(l.recipient)}</div>
-                    <div class="text-[11px] text-slate-500 truncate max-w-md">${esc(l.error || l.providerMessageId || l.templateKey)}</div>
+                    <div class="font-bold text-brandNavy flex flex-wrap items-center gap-1.5">
+                      <span class="uppercase">${esc(l.channel)}</span>
+                      ${l.provider ? `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-extrabold">${esc(l.provider)}</span>` : ''}
+                      <span>→ ${esc(l.recipient)}</span>
+                      ${l.messageId ? `<span class="text-[10px] font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">ID: ${esc(l.messageId)}</span>` : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-500 truncate max-w-md mt-0.5">${esc(l.error || (l.providerMessageId ? ('Request ID: ' + l.providerMessageId) : '') || l.templateName || l.templateKey)}</div>
                   </div>
                   <div class="flex items-center gap-1.5">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(l.status)}">${esc(l.status)}</span>
-                    ${l.status !== 'sent' ? `<button type="button" onclick="FixflyAdmin.retryNotification('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-brandBlue text-white font-bold">Retry</button>` : ''}
+                    ${l.status !== 'sent' ? `<button type="button" onclick="FixflyAdmin.retryNotification('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-brandBlue text-white font-bold cursor-pointer">Retry</button>` : ''}
                     ${l.fallbackUrl ? `<a href="${esc(l.fallbackUrl)}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-lg bg-[#25D366] text-white font-bold">wa.me</a>` : ''}
                   </div>
                 </div>`).join('')}</div>`}
@@ -1772,10 +1778,121 @@
     } catch (e) { showToast(e.message, true); }
   }
 
+  function ensureWaTemplatesDraft() {
+    const ic = STATE.integrationConfig || {};
+    const list = Array.isArray(ic.whatsappTemplates) ? ic.whatsappTemplates : [];
+    if (!STATE.waTemplatesDraft || typeof STATE.waTemplatesDraft !== 'object') {
+      STATE.waTemplatesDraft = {};
+    }
+    for (const tpl of list) {
+      if (!STATE.waTemplatesDraft[tpl.key]) {
+        STATE.waTemplatesDraft[tpl.key] = {
+          enabled: tpl.enabled !== false,
+          messageId: tpl.messageId || '',
+          variables: Array.isArray(tpl.variables) ? tpl.variables.slice() : (Array.isArray(tpl.defaultVariables) ? tpl.defaultVariables.slice() : [])
+        };
+      }
+    }
+    return list;
+  }
+
+  function syncWaTemplatesDraftFromDom() {
+    const ic = STATE.integrationConfig || {};
+    const list = Array.isArray(ic.whatsappTemplates) ? ic.whatsappTemplates : [];
+    ensureWaTemplatesDraft();
+    for (const tpl of list) {
+      const msgEl = document.getElementById('wa-tpl-msgid-' + tpl.key);
+      const enEl = document.getElementById('wa-tpl-enabled-' + tpl.key);
+      if (msgEl) STATE.waTemplatesDraft[tpl.key].messageId = String(msgEl.value || '').trim();
+      if (enEl) STATE.waTemplatesDraft[tpl.key].enabled = Boolean(enEl.checked);
+    }
+  }
+
+  function toggleWaTemplate(key, enabled) {
+    syncWaTemplatesDraftFromDom();
+    if (!STATE.waTemplatesDraft[key]) return;
+    STATE.waTemplatesDraft[key].enabled = Boolean(enabled);
+  }
+
+  function addWaTemplateVar(key) {
+    syncWaTemplatesDraftFromDom();
+    const sel = document.getElementById('wa-tpl-var-select-' + key);
+    const varKey = sel ? String(sel.value || '').trim() : '';
+    if (!varKey || !STATE.waTemplatesDraft[key]) return;
+    STATE.waTemplatesDraft[key].variables.push(varKey);
+    renderSettingsTab();
+  }
+
+  function removeWaTemplateVar(key, idx) {
+    syncWaTemplatesDraftFromDom();
+    if (!STATE.waTemplatesDraft[key]) return;
+    STATE.waTemplatesDraft[key].variables.splice(Number(idx), 1);
+    renderSettingsTab();
+  }
+
+  function moveWaTemplateVar(key, idx, dir) {
+    syncWaTemplatesDraftFromDom();
+    const arr = STATE.waTemplatesDraft[key] && STATE.waTemplatesDraft[key].variables;
+    if (!arr) return;
+    const i = Number(idx);
+    const next = i + Number(dir);
+    if (next < 0 || next >= arr.length) return;
+    const tmp = arr[i];
+    arr[i] = arr[next];
+    arr[next] = tmp;
+    renderSettingsTab();
+  }
+
+  function resetWaTemplateVars(key) {
+    syncWaTemplatesDraftFromDom();
+    const ic = STATE.integrationConfig || {};
+    const list = Array.isArray(ic.whatsappTemplates) ? ic.whatsappTemplates : [];
+    const spec = list.find(t => t.key === key);
+    if (!spec || !STATE.waTemplatesDraft[key]) return;
+    STATE.waTemplatesDraft[key].variables = Array.isArray(spec.defaultVariables) ? spec.defaultVariables.slice() : [];
+    renderSettingsTab();
+  }
+
+  function renderTestWaResponseHtml() {
+    const res = STATE.lastTestWaResult;
+    if (!res) {
+      return '<div class="text-[11px] text-slate-400">Select a template, enter a 10-digit WhatsApp number, and click <strong>Send Test WA</strong> to inspect the live Fast2SMS API response.</div>';
+    }
+    const isSent = res.status === 'sent';
+    const badgeCls = isSent
+      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+      : 'bg-rose-100 text-rose-800 border-rose-300';
+    const badgeLabel = isSent ? 'DELIVERED TO FAST2SMS ✓' : (res.status === 'pending_config' ? 'PENDING CONFIG' : 'FAILED ✕');
+    const jsonPreview = res.apiResponse
+      ? JSON.stringify(res.apiResponse, null, 2)
+      : JSON.stringify({ status: res.status, messageId: res.messageId || '', error: res.error || '' }, null, 2);
+
+    return `
+      <div class="p-3 rounded-2xl border ${isSent ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'} space-y-2 text-[11px]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${badgeCls}">${badgeLabel}</span>
+          <span class="font-mono text-[10px] text-slate-600">
+            ${res.httpStatus ? ('HTTP ' + esc(res.httpStatus)) : ''}${res.providerMessageId ? (' • Req ID: ' + esc(res.providerMessageId)) : ''}${res.messageId ? (' • Msg ID: ' + esc(res.messageId)) : ''}
+          </span>
+        </div>
+        ${res.error ? `<div class="font-bold text-rose-800">${esc(res.error)}</div>` : `<div class="font-bold text-emerald-800">Fast2SMS accepted template "${esc(res.templateKey || '')}" for ${esc(res.recipient || '')}.</div>`}
+        ${Array.isArray(res.variablesSent) && res.variablesSent.length ? `<div class="text-[10px] text-slate-600"><span class="font-bold">Variables Sent:</span> <span class="font-mono">${esc(res.variablesSent.join(' | '))}</span></div>` : ''}
+        <pre class="bg-brandNavy text-emerald-200 rounded-xl p-2.5 text-[10px] overflow-x-auto max-h-40 font-mono leading-relaxed">${esc(jsonPreview)}</pre>
+      </div>`;
+  }
+
   function renderSettingsTab() {
     const el = document.getElementById('ops-admin-content');
     const s = STATE.settings || {};
     const r = STATE.readiness || {};
+    const ic = STATE.integrationConfig || {};
+    const templates = ensureWaTemplatesDraft();
+    const availVars = Array.isArray(ic.availableTemplateVariables) ? ic.availableTemplateVariables : [];
+    const varLabelByKey = Object.fromEntries(availVars.map(v => [v.key, v.label]));
+    const configuredTplCount = templates.filter(t => {
+      const d = STATE.waTemplatesDraft[t.key] || t;
+      return d.enabled !== false && String(d.messageId || '').trim();
+    }).length;
 
     el.innerHTML = `
       <div class="space-y-4">
@@ -1800,7 +1917,7 @@
               <div><label class="block font-bold text-slate-700 mb-1">Office Address</label><textarea id="set-registeredAddress" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.registeredAddress || '')}</textarea></div>
               <div><label class="block font-bold text-slate-700 mb-1">Invoice Footer Terms</label><textarea id="set-invoiceFooterTerms" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.invoiceFooterTerms || '')}</textarea></div>
               <div><label class="block font-bold text-slate-700 mb-1">AMC Intro</label><textarea id="set-amcIntro" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.amcIntro || '')}</textarea></div>
-              <button type="submit" class="px-6 py-3 rounded-xl bg-brandBlue text-white font-bold shadow">Save Settings</button>
+              <button type="submit" class="px-6 py-3 rounded-xl bg-brandBlue text-white font-bold shadow cursor-pointer">Save Settings</button>
             </form>
           </div>
 
@@ -1808,38 +1925,66 @@
             <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
               <div>
                 <h3 class="text-base font-extrabold text-brandNavy font-heading">Auto WhatsApp &amp; Email Setup</h3>
-                <p class="text-[11px] text-slate-500 mt-0.5">Save your SMTP / Resend &amp; Meta WhatsApp Cloud API keys here to send direct View Task links automatically.</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Configure Resend / SMTP Email &amp; official <strong>Fast2SMS WhatsApp API</strong> credentials (stored securely server-side in Firestore).</p>
               </div>
               <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-2.5">
                 <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
                   <div class="font-extrabold text-brandNavy">Email Delivery (Resend or SMTP)</div>
-                  <input type="password" id="int-resend-key" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasResendApiKey) ? 'Resend API Key saved (enter to update)' : 'Resend API Key (re_...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="password" id="int-resend-key" placeholder="${ic.hasResendApiKey ? 'Resend API Key saved (enter to update)' : 'Resend API Key (re_...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
                   <div class="grid grid-cols-3 gap-2">
-                    <input type="text" id="int-smtp-host" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpHost) || '')}" placeholder="SMTP Host (smtp.gmail.com)" class="col-span-2 bg-white border border-slate-300 rounded-xl px-3 py-2">
-                    <input type="number" id="int-smtp-port" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpPort) || 465)}" placeholder="465" class="bg-white border border-slate-300 rounded-xl px-3 py-2">
+                    <input type="text" id="int-smtp-host" value="${esc(ic.smtpHost || '')}" placeholder="SMTP Host (smtp.gmail.com)" class="col-span-2 bg-white border border-slate-300 rounded-xl px-3 py-2">
+                    <input type="number" id="int-smtp-port" value="${esc(ic.smtpPort || 465)}" placeholder="465" class="bg-white border border-slate-300 rounded-xl px-3 py-2">
                   </div>
-                  <input type="email" id="int-smtp-user" value="${esc((STATE.integrationConfig && STATE.integrationConfig.smtpUser) || '')}" placeholder="SMTP Email / Username" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="password" id="int-smtp-pass" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasSmtpPass) ? 'SMTP Password saved (enter to update)' : 'SMTP App Password'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="text" id="int-email-from" value="${esc((STATE.integrationConfig && STATE.integrationConfig.emailFrom) || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="From Email" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="email" id="int-smtp-user" value="${esc(ic.smtpUser || '')}" placeholder="SMTP Email / Username" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="password" id="int-smtp-pass" placeholder="${ic.hasSmtpPass ? 'SMTP Password saved (enter to update)' : 'SMTP App Password'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <input type="text" id="int-email-from" value="${esc(ic.emailFrom || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="From Email" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
                 </div>
 
-                <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-2">
-                  <div class="font-extrabold text-emerald-900">WhatsApp Cloud API (Meta)</div>
-                  <input type="text" id="int-wa-phone-id" value="${esc((STATE.integrationConfig && STATE.integrationConfig.whatsappPhoneNumberId) || '')}" placeholder="WhatsApp Phone Number ID" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="password" id="int-wa-token" placeholder="${(STATE.integrationConfig && STATE.integrationConfig.hasWhatsappAccessToken) ? 'Access Token saved (enter to update)' : 'Permanent Access Token (EAAG...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="text" id="int-wa-admin" value="${esc((STATE.integrationConfig && STATE.integrationConfig.whatsappAdminRecipients) || '')}" placeholder="Admin Alert WhatsApp (e.g. +919931354354)" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                <div class="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="font-extrabold text-emerald-900">Fast2SMS WhatsApp API</div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${ic.hasFast2smsApiKey ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800 border border-amber-300'}">${ic.hasFast2smsApiKey ? 'API Key Saved ✓' : 'Key Required'}</span>
+                  </div>
+                  <div class="text-[10px] font-mono text-emerald-800 bg-white/80 border border-emerald-200 rounded-lg px-2 py-1 truncate">${esc(ic.fast2smsEndpoint || 'https://www.fast2sms.com/dev/whatsapp')}</div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Fast2SMS API Key</label>
+                    <input type="password" id="int-fast2sms-key" autocomplete="new-password" placeholder="${ic.hasFast2smsApiKey ? 'Fast2SMS API Key saved (enter new key to replace)' : 'Enter Fast2SMS API Key'}" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">WhatsApp Business Sender Number</label>
+                    <input type="text" id="int-fast2sms-sender" value="${esc(ic.fast2smsSenderNumber || '')}" placeholder="e.g. +91 9931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Admin Alert WhatsApp Number</label>
+                    <input type="text" id="int-wa-admin" value="${esc(ic.whatsappAdminRecipients || '')}" placeholder="e.g. +919931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
+                  </div>
                 </div>
 
                 <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow transition cursor-pointer">Save Auto-Notification Setup</button>
               </form>
 
-              <div class="pt-2 border-t border-slate-100 space-y-2">
-                <div class="font-bold text-slate-700">Test Live Delivery</div>
+              <div class="pt-2 border-t border-slate-100 space-y-2.5">
+                <div class="font-bold text-slate-700">Test Live Email Delivery</div>
                 <div class="flex gap-1.5">
-                  <input type="text" id="int-test-target" placeholder="Test Email or 10-digit WhatsApp" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
-                  <button type="button" onclick="FixflyAdmin.sendTestNotif('email')" class="px-2.5 py-2 rounded-xl bg-brandBlue text-white font-bold">Test Mail</button>
-                  <button type="button" onclick="FixflyAdmin.sendTestNotif('whatsapp')" class="px-2.5 py-2 rounded-xl bg-[#25D366] text-white font-bold">Test WA</button>
+                  <input type="email" id="int-test-email-target" placeholder="Test Email Address" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('email')" class="px-3 py-2 rounded-xl bg-brandBlue text-white font-bold cursor-pointer">Test Mail</button>
                 </div>
+              </div>
+
+              <div class="pt-2 border-t border-slate-100 space-y-2">
+                <div class="font-bold text-emerald-900">Test Fast2SMS WhatsApp Delivery</div>
+                <input type="text" id="int-test-wa-phone" placeholder="Test 10-digit WhatsApp Number (e.g. 9876543210)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
+                <div class="flex gap-1.5">
+                  <select id="int-test-wa-template" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold text-brandNavy">
+                    ${templates.map(t => {
+                      const d = STATE.waTemplatesDraft[t.key] || t;
+                      const idLabel = d.messageId ? ('ID: ' + d.messageId) : 'No Message ID';
+                      return `<option value="${esc(t.key)}">${esc(t.label)} (${esc(idLabel)})</option>`;
+                    }).join('')}
+                  </select>
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('whatsapp')" class="px-3 py-2 rounded-xl bg-[#25D366] hover:bg-emerald-600 text-white font-extrabold cursor-pointer whitespace-nowrap">Send Test WA</button>
+                </div>
+                <div id="wa-test-response-box">${renderTestWaResponseHtml()}</div>
               </div>
             </div>
 
@@ -1855,17 +2000,17 @@
                   <div class="font-mono text-[10px] bg-white/80 rounded-lg p-2 border border-rose-200 space-y-0.5 select-all">
                     <div>FIREBASE_SERVICE_ACCOUNT_JSON = &lt;Firebase Service Account JSON&gt;</div>
                     <div>FIREBASE_DATABASE_ID = ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21</div>
+                    <div>FAST2SMS_API_KEY = &lt;Your Fast2SMS API Key&gt;</div>
                     <div>RESEND_API_KEY = re_...</div>
                   </div>
                 </div>` : `
                 <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-bold">
-                  ✓ Cloud Firestore Active — All tasks, bookings &amp; API keys save permanently across refresh &amp; all devices.
+                  ✓ Cloud Firestore Active — All tasks, bookings, Fast2SMS keys &amp; template mappings save permanently.
                 </div>`}
               ${Object.entries({
                 'Firebase Firestore DB': r.firebaseAdmin,
-                'Email Auto-Send': r.email,
-                'WhatsApp Auto-Send': r.whatsapp,
-                'WhatsApp Webhook': r.whatsappWebhook,
+                'Email Auto-Send (Resend/SMTP)': r.email,
+                'WhatsApp Auto-Send (Fast2SMS)': r.whatsapp,
                 'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
                 'Session Security': r.sessionSecurity
               }).map(([label, obj]) => `
@@ -1874,6 +2019,74 @@
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
                 </div>`).join('')}
             </div>
+          </div>
+        </div>
+
+        <!-- Fast2SMS WhatsApp Template Mapping (All 10 Events) -->
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-extrabold text-brandNavy font-heading">Fast2SMS WhatsApp Template Mapping (${configuredTplCount}/${templates.length} Configured)</h2>
+              <p class="text-[11px] text-slate-500 mt-0.5">Enter your approved Fast2SMS <strong>Message ID</strong> and exact variable order (<code class="font-mono">variables_values</code> pipe-separated) for each event. Include <code class="font-mono">taskLink</code> for the passwordless Direct Booking Access CTA button.</p>
+            </div>
+            <button type="button" onclick="FixflyAdmin.saveIntegrations(event)" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow cursor-pointer">Save Template Mapping</button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            ${templates.map(tpl => {
+              const d = STATE.waTemplatesDraft[tpl.key] || tpl;
+              const vars = Array.isArray(d.variables) ? d.variables : [];
+              const audienceCls = tpl.audience === 'admin'
+                ? 'bg-purple-100 text-purple-800 border-purple-200'
+                : 'bg-sky-100 text-sky-800 border-sky-200';
+              return `
+                <div class="p-4 rounded-2xl border ${d.enabled !== false ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-100/80 border-slate-200 opacity-75'} space-y-2.5">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-extrabold text-brandNavy text-sm">${esc(tpl.label)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase ${audienceCls}">${esc(tpl.audience || 'customer')}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-500 mt-0.5">${esc(tpl.description || '')}</div>
+                    </div>
+                    <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer flex-shrink-0">
+                      <input type="checkbox" id="wa-tpl-enabled-${esc(tpl.key)}" ${d.enabled !== false ? 'checked' : ''} onchange="FixflyAdmin.toggleWaTemplate('${esc(tpl.key)}', this.checked)" class="w-4 h-4 accent-emerald-600 rounded">
+                      <span>On</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Fast2SMS Approved Message ID</label>
+                    <input type="text" id="wa-tpl-msgid-${esc(tpl.key)}" value="${esc(d.messageId || '')}" placeholder="e.g. 174291 (from Fast2SMS WhatsApp Manager)" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs">
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-bold text-slate-700">Ordered Variables (${vars.length})</span>
+                      <button type="button" onclick="FixflyAdmin.resetWaTemplateVars('${esc(tpl.key)}')" class="text-[10px] font-bold text-brandBlue hover:underline cursor-pointer">Reset Default</button>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      ${vars.length === 0
+                        ? '<span class="text-[11px] text-slate-400 italic">No variables (static template)</span>'
+                        : vars.map((vKey, idx) => `
+                            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-brandNavy">
+                              <span class="text-[10px] font-mono font-extrabold text-brandBlue">{{${idx + 1}}}</span>
+                              <span>${esc(vKey)}</span>
+                              ${idx > 0 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, -1)" title="Move Left" class="text-slate-400 hover:text-brandNavy font-bold px-0.5 cursor-pointer">←</button>` : ''}
+                              ${idx < vars.length - 1 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, 1)" title="Move Right" class="text-slate-400 hover:text-brandNavy font-bold px-0.5 cursor-pointer">→</button>` : ''}
+                              <button type="button" onclick="FixflyAdmin.removeWaTemplateVar('${esc(tpl.key)}', ${idx})" title="Remove Variable" class="text-rose-500 hover:text-rose-700 font-bold px-0.5 cursor-pointer">×</button>
+                            </span>`).join('')}
+                    </div>
+                    <div class="flex gap-1.5 pt-0.5">
+                      <select id="wa-tpl-var-select-${esc(tpl.key)}" class="flex-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-700">
+                        ${availVars.map(v => `<option value="${esc(v.key)}">${esc(v.key)} — ${esc(varLabelByKey[v.key] || v.label)}</option>`).join('')}
+                      </select>
+                      <button type="button" onclick="FixflyAdmin.addWaTemplateVar('${esc(tpl.key)}')" class="px-2.5 py-1.5 rounded-xl bg-brandNavy text-white text-[11px] font-bold cursor-pointer">+ Add Var</button>
+                    </div>
+                    ${vars.length > 0 ? `<div class="text-[10px] font-mono text-slate-500 truncate">variables_values: ${esc(vars.map(v => '{' + v + '}').join(' | '))}</div>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
           </div>
         </div>
       </div>`;
@@ -1896,7 +2109,8 @@
   }
 
   async function saveIntegrations(event) {
-    event.preventDefault();
+    if (event && event.preventDefault) event.preventDefault();
+    syncWaTemplatesDraftFromDom();
     try {
       const res = await apiFetch('/api/admin', {
         method: 'POST',
@@ -1909,33 +2123,61 @@
             smtpUser: ((document.getElementById('int-smtp-user') || {}).value || '').trim(),
             smtpPass: ((document.getElementById('int-smtp-pass') || {}).value || '').trim(),
             emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
-            whatsappPhoneNumberId: ((document.getElementById('int-wa-phone-id') || {}).value || '').trim(),
-            whatsappAccessToken: ((document.getElementById('int-wa-token') || {}).value || '').trim(),
-            whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim()
+            fast2smsApiKey: ((document.getElementById('int-fast2sms-key') || {}).value || '').trim(),
+            fast2smsSenderNumber: ((document.getElementById('int-fast2sms-sender') || {}).value || '').trim(),
+            whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim(),
+            whatsappTemplates: STATE.waTemplatesDraft || {}
           }
         })
       });
+      STATE.waTemplatesDraft = null;
       if (res.persistedToCloud) {
-        showToast('Saved permanently in Cloud Firestore! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ', WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending'));
+        showToast('Saved permanently in Cloud Firestore! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ' | Fast2SMS WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending') + ' (' + (res.configuredTemplatesCount || 0) + ' templates ready)');
       } else {
-        showToast('Saved in temporary memory only! Add FIREBASE_SERVICE_ACCOUNT_JSON in Vercel Env Vars so keys never reset on refresh.', true);
+        showToast('Warning: Firestore is unavailable — saved in temporary memory only! Configure FIREBASE_SERVICE_ACCOUNT_JSON so credentials persist permanently.', true);
       }
       await switchOpsTab('settings');
     } catch (e) { showToast(e.message, true); }
   }
 
   async function sendTestNotif(channel) {
-    const to = ((document.getElementById('int-test-target') || {}).value || '').trim();
-    if (!to) return showToast('Enter a test email or WhatsApp number first.', true);
-    try {
-      const res = await apiFetch('/api/admin', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'test_notification', channel, to })
-      });
-      const st = res.result && res.result.status;
-      if (st === 'sent') showToast('Test ' + channel + ' sent successfully!');
-      else showToast((res.result && res.result.error) || ('Status: ' + st), true);
-    } catch (e) { showToast(e.message, true); }
+    if (channel === 'email') {
+      const to = ((document.getElementById('int-test-email-target') || {}).value || '').trim();
+      if (!to) return showToast('Enter a test email address first.', true);
+      try {
+        const res = await apiFetch('/api/admin', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'test_notification', channel: 'email', to })
+        });
+        const st = res.result && res.result.status;
+        if (st === 'sent') showToast('Test email sent successfully!');
+        else showToast((res.result && res.result.error) || ('Status: ' + st), true);
+      } catch (e) { showToast(e.message, true); }
+      return;
+    }
+
+    if (channel === 'whatsapp') {
+      const to = ((document.getElementById('int-test-wa-phone') || {}).value || '').trim();
+      const templateKey = ((document.getElementById('int-test-wa-template') || {}).value || 'booking_confirmed').trim();
+      if (!to) return showToast('Enter a 10-digit WhatsApp mobile number first.', true);
+      try {
+        const res = await apiFetch('/api/admin', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'test_notification', channel: 'whatsapp', to, templateKey })
+        });
+        STATE.lastTestWaResult = res.result || { status: 'failed', error: 'Empty response from server.' };
+        const box = document.getElementById('wa-test-response-box');
+        if (box) box.innerHTML = renderTestWaResponseHtml();
+        const st = STATE.lastTestWaResult.status;
+        if (st === 'sent') showToast('Fast2SMS Test WhatsApp sent successfully!');
+        else showToast(STATE.lastTestWaResult.error || ('Status: ' + st), true);
+      } catch (e) {
+        STATE.lastTestWaResult = { status: 'failed', error: e.message || 'Request failed.' };
+        const box = document.getElementById('wa-test-response-box');
+        if (box) box.innerHTML = renderTestWaResponseHtml();
+        showToast(e.message, true);
+      }
+    }
   }
 
   async function saveSettings(event) {
@@ -2768,6 +3010,11 @@
     retryNotification,
     saveSettings,
     saveIntegrations,
+    toggleWaTemplate,
+    addWaTemplateVar,
+    removeWaTemplateVar,
+    moveWaTemplateVar,
+    resetWaTemplateVars,
     testFirestore,
     sendTestNotif,
     toggleAlertsDropdown,

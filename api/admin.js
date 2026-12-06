@@ -2,12 +2,14 @@
 
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
-const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification } = require('./_lib/notifications');
+const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification, sanitizeTemplateMappingInput } = require('./_lib/notifications');
 const {
   OPEN_STATUSES,
   AMC_STATUSES,
   ALLOWED_PUBLIC_SETTING_KEYS,
   FORBIDDEN_SETTING_PATTERN,
+  FAST2SMS_WHATSAPP_ENDPOINT,
+  WHATSAPP_SUPPORTED_VARIABLES,
   WHATSAPP_TEMPLATE_SPECS,
   getTodayIstYmd,
   roundMoney,
@@ -399,10 +401,14 @@ module.exports = async function handler(req, res) {
             from: cfg.emailFrom
           };
         }
-        if (cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken) {
-          readiness.whatsapp = { status: 'configured', apiVersion: cfg.whatsappApiVersion };
+        if (cfg.fast2smsApiKey) {
+          readiness.whatsapp = {
+            status: 'configured',
+            provider: 'fast2sms',
+            endpoint: FAST2SMS_WHATSAPP_ENDPOINT
+          };
           if (cfg.whatsappAdminRecipients) {
-            readiness.whatsappAdminAlerts = { status: 'configured' };
+            readiness.whatsappAdminAlerts = { status: 'configured', provider: 'fast2sms' };
           }
         }
         const firestoreDiag = db.getFirestoreDiagnostics();
@@ -423,9 +429,13 @@ module.exports = async function handler(req, res) {
             hasSmtpPass: Boolean(cfg.smtpPass),
             emailFrom: cfg.emailFrom,
             emailReplyTo: cfg.emailReplyTo,
-            whatsappPhoneNumberId: cfg.whatsappPhoneNumberId,
-            hasWhatsappAccessToken: Boolean(cfg.whatsappAccessToken),
+            whatsappProvider: 'fast2sms',
+            fast2smsEndpoint: FAST2SMS_WHATSAPP_ENDPOINT,
+            hasFast2smsApiKey: Boolean(cfg.fast2smsApiKey),
+            fast2smsSenderNumber: cfg.fast2smsSenderNumber,
             whatsappAdminRecipients: cfg.whatsappAdminRecipients,
+            whatsappTemplates: cfg.whatsappTemplatesList,
+            availableTemplateVariables: WHATSAPP_SUPPORTED_VARIABLES,
             adminAlertEmails: cfg.adminAlertEmails
           }
         });
@@ -740,20 +750,32 @@ module.exports = async function handler(req, res) {
         setSecret('smtpPass');
         setStr('emailFrom');
         setStr('emailReplyTo');
-        setStr('whatsappPhoneNumberId');
-        setSecret('whatsappAccessToken');
+        setSecret('fast2smsApiKey');
+        setStr('fast2smsSenderNumber');
         setStr('whatsappAdminRecipients');
         setStr('adminAlertEmails');
+
+        if (incoming.whatsappTemplates && typeof incoming.whatsappTemplates === 'object' && !Array.isArray(incoming.whatsappTemplates)) {
+          const existingSecrets = await db.getIntegrationSecrets();
+          const prevMap = existingSecrets && existingSecrets.whatsappTemplates && typeof existingSecrets.whatsappTemplates === 'object'
+            ? existingSecrets.whatsappTemplates
+            : {};
+          const cleanedTemplates = sanitizeTemplateMappingInput(incoming.whatsappTemplates);
+          patch.whatsappTemplates = Object.assign({}, prevMap, cleanedTemplates);
+        }
 
         await db.saveIntegrationSecrets(patch);
         const cfg = await getResolvedNotificationConfig();
         const persistedToCloud = db.isFirestoreActive();
+        const configuredTemplatesCount = cfg.whatsappTemplatesList.filter(t => t.enabled && t.messageId).length;
         return sendJson(res, 200, {
           ok: true,
           persistedToCloud,
           firestore: db.getFirestoreDiagnostics(),
           emailConfigured: Boolean(cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)),
-          whatsappConfigured: Boolean(cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken)
+          whatsappConfigured: Boolean(cfg.fast2smsApiKey),
+          whatsappProvider: 'fast2sms',
+          configuredTemplatesCount
         });
       }
 
@@ -765,9 +787,11 @@ module.exports = async function handler(req, res) {
       if (action === 'test_notification') {
         const channel = String(body.channel || '').trim().toLowerCase();
         const to = String(body.to || '').trim();
+        const templateKey = String(body.templateKey || 'booking_confirmed').trim();
+        const sampleVariables = body.sampleVariables && typeof body.sampleVariables === 'object' ? body.sampleVariables : {};
         if (!to) return sendError(res, 400, 'Recipient email or WhatsApp number is required.');
         try {
-          const result = await sendTestNotification({ channel, to });
+          const result = await sendTestNotification({ channel, to, templateKey, sampleVariables });
           return sendJson(res, 200, { ok: true, result });
         } catch (err) {
           return sendError(res, 400, err.message || 'Test notification failed.');

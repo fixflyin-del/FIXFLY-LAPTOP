@@ -3,7 +3,7 @@
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
-const { WARRANTY_CLAIM_STATUSES, getTodayIstYmd, isWarrantyActive } = require('./_lib/config');
+const { WARRANTY_CLAIM_STATUSES, DEFAULT_PUBLIC_SETTINGS, getTodayIstYmd, isWarrantyActive, formatDisplayDate, normalizePhone } = require('./_lib/config');
 const { dispatchEmail, dispatchWhatsApp } = require('./_lib/notifications');
 const { sendJson, sendError, readJsonBody } = require('./_lib/http');
 
@@ -164,12 +164,39 @@ module.exports = async function handler(req, res) {
         });
       }
       if (booking.customerPhoneE164) {
+        const dbCustClaim = await db.getDoc('customers', booking.customerId);
+        const claimCustomer = Object.assign({
+          id: booking.customerId,
+          name: booking.customerName,
+          phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
+          email: booking.customerEmail
+        }, dbCustClaim || {});
+        const claimAccessLink = auth.createDirectBookingTrackLink(claimCustomer, booking, req);
+        const claimDigits10 = normalizePhone(booking.customerPhoneE164).digits10 || '';
+        const pubSet = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
         await dispatchWhatsApp({
           bookingId: booking.id,
           customerId: booking.customerId,
-          templateKey: 'warranty_claim_received',
+          templateKey: 'warranty_update',
           toPhoneE164: booking.customerPhoneE164,
-          bodyParams: [booking.customerName, claimCode, coveredItemName],
+          variableContext: {
+            customerName: booking.customerName || 'Customer',
+            bookingId: booking.bookingCode || claimCode,
+            deviceModel: booking.deviceModel ? `${booking.deviceCategory || 'Device'} — ${booking.deviceModel}` : (booking.deviceCategory || 'Device'),
+            issue: coveredItemName,
+            bookingDate: booking.preferredDate ? formatDisplayDate(booking.preferredDate) : formatDisplayDate(now),
+            bookingTime: booking.preferredTime || 'Flexible Slot',
+            taskLink: claimAccessLink.url,
+            invoiceLink: claimAccessLink.url,
+            adminContact: (pubSet && pubSet.helplinePhone) || '+91 9931354354',
+            status: 'Submitted',
+            reason: claimReason,
+            engineerName: booking.assignedEngineerName || 'Fixfly Engineer',
+            invoiceNumber: booking.invoiceNumber || claimCode,
+            customerPhone: booking.customerPhone || booking.customerPhoneE164
+          },
+          dedupeKey: `${booking.id}:warranty_update:${claim.id}:Submitted:${claimDigits10}`,
           fallbackText: msg
         });
       }
@@ -213,12 +240,39 @@ module.exports = async function handler(req, res) {
         });
       }
       if (booking && booking.customerPhoneE164) {
+        const dbCustClaimUpd = await db.getDoc('customers', existing.customerId);
+        const claimCustomerUpd = Object.assign({
+          id: existing.customerId,
+          name: existing.customerName,
+          phoneE164: booking.customerPhoneE164,
+          phoneDisplay: booking.customerPhone,
+          email: existing.customerEmail
+        }, dbCustClaimUpd || {});
+        const claimUpdLink = auth.createDirectBookingTrackLink(claimCustomerUpd, booking, req);
+        const claimUpdDigits10 = normalizePhone(booking.customerPhoneE164).digits10 || '';
+        const pubSetUpd = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
         await dispatchWhatsApp({
           bookingId: existing.bookingId,
           customerId: existing.customerId,
-          templateKey: 'warranty_claim_status',
+          templateKey: 'warranty_update',
           toPhoneE164: booking.customerPhoneE164,
-          bodyParams: [existing.customerName, existing.claimCode, status],
+          variableContext: {
+            customerName: existing.customerName || 'Customer',
+            bookingId: existing.bookingCode || existing.claimCode,
+            deviceModel: booking.deviceModel ? `${booking.deviceCategory || 'Device'} — ${booking.deviceModel}` : (booking.deviceCategory || 'Device'),
+            issue: existing.coveredItemName || 'Warranty Coverage',
+            bookingDate: booking.preferredDate ? formatDisplayDate(booking.preferredDate) : formatDisplayDate(now),
+            bookingTime: booking.preferredTime || 'Flexible Slot',
+            taskLink: claimUpdLink.url,
+            invoiceLink: claimUpdLink.url,
+            adminContact: (pubSetUpd && pubSetUpd.helplinePhone) || '+91 9931354354',
+            status,
+            reason: updated.adminDecisionNote || existing.claimReason || status,
+            engineerName: booking.assignedEngineerName || 'Fixfly Engineer',
+            invoiceNumber: booking.invoiceNumber || existing.claimCode,
+            customerPhone: booking.customerPhone || booking.customerPhoneE164
+          },
+          dedupeKey: `${existing.bookingId}:warranty_update:${existing.id}:${status}:${claimUpdDigits10}`,
           fallbackText: msg
         });
       }

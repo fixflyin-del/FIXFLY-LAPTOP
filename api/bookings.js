@@ -14,7 +14,8 @@ const {
   getTodayIstYmd,
   computeWarrantyDates,
   isWarrantyActive,
-  roundMoney
+  roundMoney,
+  getAppBaseUrl
 } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody, getIdempotencyKey } = require('./_lib/http');
 
@@ -477,7 +478,8 @@ module.exports = async function handler(req, res) {
         }
 
         const accessLink = auth.createDirectBookingTrackLink(customer, booking, req);
-        const notifications = await notifyBookingEvent('booking_confirmed', {
+        const createEventKey = source === 'admin_manual' ? 'admin_created_task' : 'booking_confirmed';
+        const notifications = await notifyBookingEvent(createEventKey, {
           booking,
           customer,
           accessUrl: accessLink.url
@@ -750,11 +752,15 @@ module.exports = async function handler(req, res) {
           phoneDisplay: (dbCustComplete && dbCustComplete.phoneDisplay) || booking.customerPhone || ''
         });
         const accessLink = auth.createDirectBookingTrackLink(customer, updatedBooking, req);
+        const absoluteInvoiceLink = invoice && invoice.pdfUrl
+          ? `${getAppBaseUrl(req)}${invoice.pdfUrl}`
+          : accessLink.url;
         const notifications = await notifyBookingEvent('booking_completed', {
           booking: updatedBooking,
           customer,
           invoice,
           accessUrl: accessLink.url,
+          invoiceLink: absoluteInvoiceLink,
           pdfBuffer
         });
 
@@ -1055,7 +1061,9 @@ module.exports = async function handler(req, res) {
         const statusChanged = Boolean(patch.status && patch.status !== prevStatus);
         const engineerAssignedNow = Boolean(updated.assignedEngineerName && updated.assignedEngineerName !== prevEngName);
         let eventKey = 'booking_status_updated';
-        if (engineerAssignedNow && !statusChanged) {
+        if (statusChanged && updated.status === 'In Progress') {
+          eventKey = 'service_started';
+        } else if (engineerAssignedNow && !statusChanged) {
           eventKey = 'engineer_assigned';
         } else if (statusChanged && updated.status === 'Cancelled') {
           eventKey = 'booking_cancelled';

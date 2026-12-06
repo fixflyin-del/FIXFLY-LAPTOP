@@ -1,7 +1,7 @@
 'use strict';
 
 const db = require('./_lib/db');
-const { getIntegrationReadiness } = require('./_lib/config');
+const { getIntegrationReadiness, FAST2SMS_WHATSAPP_ENDPOINT } = require('./_lib/config');
 const { getResolvedNotificationConfig } = require('./_lib/notifications');
 const { sendJson, sendError, parseQuery } = require('./_lib/http');
 
@@ -19,10 +19,10 @@ module.exports = async function handler(req, res) {
       from: cfg.emailFrom
     };
   }
-  if (cfg.whatsappPhoneNumberId && cfg.whatsappAccessToken) {
-    readiness.whatsapp = { status: 'configured', apiVersion: cfg.whatsappApiVersion };
+  if (cfg.fast2smsApiKey) {
+    readiness.whatsapp = { status: 'configured', provider: 'fast2sms', endpoint: FAST2SMS_WHATSAPP_ENDPOINT };
     if (cfg.whatsappAdminRecipients) {
-      readiness.whatsappAdminAlerts = { status: 'configured' };
+      readiness.whatsappAdminAlerts = { status: 'configured', provider: 'fast2sms' };
     }
   }
   const firestoreDiag = q.deep === '1'
