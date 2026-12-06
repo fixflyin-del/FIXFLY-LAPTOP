@@ -307,21 +307,33 @@
         </a>
       </div>
 
-      <!-- Desktop Navigation Menu: Single-Word, Straight Line, Generous Spacing -->
-      <nav class="hidden lg:flex items-center gap-4 xl:gap-7 2xl:gap-9 text-xs xl:text-sm font-bold text-slate-700 whitespace-nowrap">
-        <a href="#home" onclick="navigate('home'); return false;" class="hover:text-brandBlue transition py-1">Home</a>
-        <a href="#services" onclick="navigate('services'); return false;" class="hover:text-brandBlue transition py-1">Services</a>
-        <a href="#service-cleaning" onclick="openServiceDetail('laptop-cleaning'); return false;" class="hover:text-brandBlue transition py-1">Cleaning</a>
-        <a href="#software" onclick="navigate('software'); return false;" class="text-brandBlue font-extrabold hover:text-[#0665af] transition py-1 flex items-center gap-1.5 bg-blue-50 px-2.5 xl:px-3 py-1 rounded-full border border-blue-200">
-          <span>Software</span>
-          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-        </a>
-        <a href="#experts" onclick="scrollToExperts(); return false;" class="hover:text-brandBlue transition py-1">Experts</a>
-        <a href="#products" onclick="navigate('products'); return false;" class="hover:text-brandBlue transition py-1">Products</a>
-        <a href="#amc" onclick="navigate('amc'); return false;" class="hover:text-brandBlue transition py-1">AMC</a>
-        <a href="#my-bookings" onclick="navigate('my-bookings'); return false;" class="text-emerald-700 font-extrabold hover:text-emerald-800 transition py-1 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">My Bookings</a>
-        <a href="#blog" onclick="navigate('blog'); return false;" class="hover:text-brandBlue transition py-1">Blog</a>
-        <a href="#contact" onclick="navigate('contact'); return false;" class="hover:text-brandBlue transition py-1">Contact</a>
+      <!-- Desktop Navigation Menu: Cleanly Aligned 6 Tabs (Home, Services, My Booking, AMC, Blog, More) -->
+      <nav id="desktop-header-nav" class="hidden lg:flex items-center justify-center gap-6 xl:gap-8 text-sm font-bold text-slate-700 whitespace-nowrap">
+        <a href="#home" onclick="navigate('home'); return false;" class="hover:text-brandBlue transition py-2">Home</a>
+        <a href="#services" onclick="navigate('services'); return false;" class="hover:text-brandBlue transition py-2">Services</a>
+        <a href="#my-bookings" onclick="navigate('my-bookings'); return false;" class="text-brandBlue font-extrabold hover:text-[#0665af] transition bg-blue-50/90 hover:bg-blue-100/80 px-3.5 py-1.5 rounded-full border border-blue-200">My Booking</a>
+        <a href="#amc" onclick="navigate('amc'); return false;" class="hover:text-brandBlue transition py-2">AMC</a>
+        <a href="#blog" onclick="navigate('blog'); return false;" class="hover:text-brandBlue transition py-2">Blog</a>
+        <div class="relative group">
+          <button type="button" onclick="this.nextElementSibling.classList.toggle('hidden')" class="inline-flex items-center gap-1 hover:text-brandBlue transition py-2 cursor-pointer focus:outline-none">
+            <span>More</span>
+            <svg class="w-4 h-4 text-slate-500 group-hover:text-brandBlue transition-transform group-hover:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+          <div class="hidden group-hover:block absolute right-0 top-full pt-2 w-56 z-50">
+            <div class="bg-white rounded-2xl shadow-xl border border-slate-200 py-2 text-xs font-bold text-slate-700">
+              <a href="#software" onclick="navigate('software'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="flex items-center justify-between px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">
+                <span>💻 Software Support</span>
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              </a>
+              <a href="#products" onclick="navigate('products'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🛒 Buy Products</a>
+              <a href="#service-cleaning" onclick="openServiceDetail('laptop-cleaning'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">✨ Deep Cleaning</a>
+              <a href="#experts" onclick="scrollToExperts(); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">👨‍🔧 Meet Our Experts</a>
+              <a href="#about" onclick="navigate('about'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🏢 About Us</a>
+              <a href="#contact" onclick="navigate('contact'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">📍 Contact Us</a>
+              <a href="#warranty" onclick="navigate('warranty'); this.closest('.group').querySelector('div').classList.add('hidden'); return false;" class="block px-4 py-2.5 hover:bg-blue-50 hover:text-brandBlue transition">🛡️ Warranty Terms</a>
+            </div>
+          </div>
+        </div>
       </nav>
 
       <!-- RIGHT HEADER ACTIONS: WhatsApp & Direct Call -->
@@ -2210,9 +2222,6 @@
         <p class="text-[11px] text-slate-500 mt-0.5">Quick 30-sec booking • Unique Booking ID generated instantly</p>
       </div>
 
-      <!-- Step 1: 1-Click Firebase Google Login Banner (if not signed in) / Verified Chip (if signed in) -->
-      <div id="modal-google-auth-bar" class="mb-4"></div>
-
       <div id="modal-booking-error" class="hidden mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
       <div id="modal-booking-result" class="hidden"></div>
 
@@ -2278,15 +2287,15 @@
           </div>
         </div>
 
-        <!-- Minimal Contact Details (Name/Email auto-filled from Google Login) -->
+        <!-- Contact Details (Name Optional; Email, WhatsApp Number & Address Mandatory — No Login/Signup) -->
         <div class="space-y-2.5 pt-1 border-t border-slate-100">
           <div id="modal-identity-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="text" id="modal-cust-name" placeholder="Your Full Name *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
-            <input type="email" id="modal-cust-email" placeholder="Email (optional, for PDF invoice)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            <input type="text" id="modal-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            <input type="email" id="modal-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="tel" id="modal-cust-phone" placeholder="10-Digit Mobile / WhatsApp *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
-            <input type="text" id="modal-cust-area" placeholder="Doorstep Address / Area &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+            <input type="tel" id="modal-cust-phone" placeholder="10-Digit WhatsApp Number *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+            <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; City *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
           </div>
         </div>
 
@@ -2524,8 +2533,8 @@
 
   <!-- CLOUDINARY & MIGRATED WORDPRESS ARTICLES SCRIPTS -->
   <script src="/cloudinary-config.js" onerror="var s=document.createElement('script');s.src='cloudinary-config.js';document.head.appendChild(s);"></script>
-  <script src="/migrated_blogs.js"></script>
-  <script src="/blog-store.js"></script>
+  <script src="/migrated_blogs.js" onerror="var s=document.createElement('script');s.src='migrated_blogs.js';document.head.appendChild(s);"></script>
+  <script src="/blog-store.js" onerror="var s=document.createElement('script');s.src='blog-store.js';document.head.appendChild(s);"></script>
 
   <!-- VANILLA JAVASCRIPT STATE, ROUTER & LOGIC -->
   <script>
@@ -3051,6 +3060,17 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      try {
+        const pLower = (window.location.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const hLower = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
+        const qTrack = new URLSearchParams(window.location.search || '');
+        if (qTrack.get('track') || qTrack.get('booking_token') || qTrack.get('code') || pLower.startsWith('t/') || pLower.startsWith('my-bookings') || hLower.startsWith('my-bookings') || hLower.startsWith('t/')) {
+          const homeEl = document.getElementById('view-home');
+          const mbEl = document.getElementById('view-my-bookings');
+          if (homeEl) { homeEl.classList.add('hidden'); homeEl.classList.remove('block'); }
+          if (mbEl) { mbEl.classList.remove('hidden'); mbEl.classList.add('block'); }
+        }
+      } catch (e) {}
       initArticles();
       initServicesState();
       initRouter();
@@ -3427,15 +3447,31 @@
     function resolveCurrentRoute() {
       const validViews = ['home', 'services', 'support', 'software', 'software-product', 'products', 'laptop-repair', 'macbook-repair', 'desktop-repair', 'all-in-one-pc-repair', 'gaming-pc-repair', 'deep-cleaning', 'my-bookings', 'amc', 'buy-products', 'blog', 'about', 'contact', 'admin-portal', 'warranty', 'terms', 'privacy'];
 
+      // 0. Direct tracking links (?track=FF-... or ?booking_token=... or ?code=...) ALWAYS open My Bookings immediately
+      try {
+        const searchParams = new URLSearchParams(window.location.search || '');
+        if (searchParams.get('track') || searchParams.get('booking_token') || searchParams.get('code')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
+      } catch (e) {}
+
       // 1. Check path (for static server rewrites like /software/sw-win11-pro or /laptop-repair-service-in-kharghar/)
       const pathRaw = window.location.pathname.replace(/^\/+|\/+$/g, '');
-      if (pathRaw && pathRaw !== 'index.html') {
-        if (pathRaw.startsWith('software/') || pathRaw.startsWith('software-product/')) {
-          const swSlug = pathRaw.replace(/^(software|software-product)\//, '');
+      const pathLower = pathRaw.toLowerCase();
+      if (pathLower === 'admin-portal' || pathLower === 'admin' || (window.location.hash || '').replace(/^#\/?/, '').toLowerCase() === 'admin-portal') {
+        window.location.replace('/admin.html');
+        return { type: 'view', view: 'home' };
+      }
+      if (pathRaw && pathLower !== 'index.html') {
+        if (pathLower.startsWith('t/') || pathLower.startsWith('my-bookings')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
+        if (pathLower.startsWith('software/') || pathLower.startsWith('software-product/')) {
+          const swSlug = pathRaw.replace(/^(software|software-product)\//i, '');
           return { type: 'software-product', slug: swSlug };
         }
 
-        const cleanSlug = pathRaw.replace(/^blog\//, '');
+        const cleanSlug = pathRaw.replace(/^blog\//i, '');
         const matched = AppState.articles.find(a => a.slug === cleanSlug || a.slug === pathRaw);
         if (matched) return { type: 'post', slug: matched.slug };
 
@@ -3443,8 +3479,8 @@
         const matchedSw = (AppState.software || []).find(p => p.id === pathRaw);
         if (matchedSw) return { type: 'software-product', slug: matchedSw.id };
         
-        if (validViews.includes(pathRaw)) {
-          return { type: 'view', view: pathRaw };
+        if (validViews.includes(pathLower)) {
+          return { type: 'view', view: pathLower };
         }
         // Track unknown slug path in case article is hydrating asynchronously from cloud/server
         if (!pathRaw.includes('.')) {
@@ -3452,25 +3488,29 @@
         }
       }
 
-      // 2. Check hash (e.g. #software/sw-win11-pro or #services or #support)
+      // 2. Check hash (e.g. #software/sw-win11-pro or #services or #support or #my-bookings)
       const hashRaw = (window.location.hash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+      const hashLower = hashRaw.toLowerCase();
       if (hashRaw) {
-        if (hashRaw.startsWith('software/') || hashRaw.startsWith('software-product/')) {
-          const swSlug = hashRaw.replace(/^(software|software-product)\//, '');
+        if (hashLower === 'my-bookings' || hashLower.startsWith('t/')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
+        if (hashLower.startsWith('software/') || hashLower.startsWith('software-product/')) {
+          const swSlug = hashRaw.replace(/^(software|software-product)\//i, '');
           return { type: 'software-product', slug: swSlug };
         }
 
-        const cleanSlug = hashRaw.replace(/^blog\//, '');
+        const cleanSlug = hashRaw.replace(/^blog\//i, '');
         const matched = AppState.articles.find(a => a.slug === cleanSlug || a.slug === hashRaw);
         if (matched) return { type: 'post', slug: matched.slug };
 
         const matchedSw = (AppState.software || []).find(p => p.id === hashRaw);
         if (matchedSw) return { type: 'software-product', slug: matchedSw.id };
 
-        if (validViews.includes(hashRaw)) {
-          return { type: 'view', view: hashRaw };
+        if (validViews.includes(hashLower)) {
+          return { type: 'view', view: hashLower };
         }
-        if (hashRaw.startsWith('blog/')) {
+        if (hashLower.startsWith('blog/')) {
           window.__pendingRequestedBlogSlug = cleanSlug;
         }
       }
@@ -6098,6 +6138,21 @@
     })();
     /* FIXFLY_CONVERSION_READINESS_END */
   </script>
-  <script src="/fixfly-app.js"></script>
+  <script>
+    (function () {
+      try {
+        var p = (window.location.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        var h = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
+        var q = new URLSearchParams(window.location.search || '');
+        if (q.get('track') || q.get('booking_token') || q.get('code') || p.startsWith('t/') || p.startsWith('my-bookings') || h.startsWith('my-bookings') || h.startsWith('t/')) {
+          var homeEl = document.getElementById('view-home');
+          var mbEl = document.getElementById('view-my-bookings');
+          if (homeEl) { homeEl.classList.add('hidden'); homeEl.classList.remove('block'); }
+          if (mbEl) { mbEl.classList.remove('hidden'); mbEl.classList.add('block'); }
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script src="/fixfly-app.js?v=20261206b"></script>
 </body>
 </html>

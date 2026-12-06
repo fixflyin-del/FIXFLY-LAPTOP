@@ -431,6 +431,17 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Short tracking link redirect (/t/FF-2026-0001 -> sets session cookie & redirects to /my-bookings?track=...)
+  if (req.method === 'GET' && /^\/t\/[^/?#]+/i.test(urlPath)) {
+    const apiRouter = require('./api/router');
+    return Promise.resolve(apiRouter(req, res)).catch(err => {
+      if (!res.headersSent) {
+        res.writeHead(302, { Location: '/my-bookings#my-bookings', 'Cache-Control': 'no-cache, no-store, must-revalidate' });
+        res.end();
+      }
+    });
+  }
+
   // Clean static route aliases
   if (urlPath === '/' || urlPath === '') urlPath = '/index.html';
   if (urlPath === '/admin' || urlPath === '/admin/') urlPath = '/admin.html';

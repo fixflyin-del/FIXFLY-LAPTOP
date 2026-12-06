@@ -146,12 +146,15 @@ function validateAndComputeBilling(body, todayYmd = getTodayIstYmd()) {
 
   const subtotal = roundMoney(sparesTotal + serviceCharge + otherCharges);
   const grandTotal = roundMoney(Math.max(0, subtotal - discount));
-  const amountPaid = roundMoney(Math.max(0, Number(body.amountPaid || 0)));
+  const hasExplicitPaid = body.amountPaid !== undefined && body.amountPaid !== null && body.amountPaid !== '';
+  const amountPaid = (body.markPaidInFull === true || !hasExplicitPaid)
+    ? grandTotal
+    : roundMoney(Math.max(0, Number(body.amountPaid || 0)));
   const balanceDue = roundMoney(Math.max(0, grandTotal - amountPaid));
 
-  let paymentStatus = 'Unpaid';
-  if (grandTotal === 0 || amountPaid >= grandTotal) paymentStatus = 'Paid';
-  else if (amountPaid > 0) paymentStatus = 'Partially Paid';
+  let paymentStatus = 'Paid';
+  if (grandTotal > 0 && amountPaid === 0) paymentStatus = 'Unpaid';
+  else if (grandTotal > 0 && amountPaid < grandTotal) paymentStatus = 'Partially Paid';
 
   return {
     items,
@@ -595,7 +598,7 @@ module.exports = async function handler(req, res) {
         const engineerPhoneRaw = String(body.engineerPhone || '').trim();
         const shareEngineerPhone = Boolean(body.shareEngineerPhone);
         const assignedEngineerPhoneShared = shareEngineerPhone && engineerPhoneRaw ? engineerPhoneRaw : '';
-        const paymentMethod = String(body.paymentMethod || (calc.amountPaid > 0 ? 'UPI' : 'Unpaid')).trim();
+        const paymentMethod = String(body.paymentMethod || (calc.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid')).trim();
         const paymentReference = String(body.paymentReference || '').trim();
 
         // Save spare part items in subcollection

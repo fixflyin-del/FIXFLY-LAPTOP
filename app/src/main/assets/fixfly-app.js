@@ -520,39 +520,115 @@
   }
 
   // ==================== MY BOOKING (NO LOGIN/SIGNUP — DIRECT VIEW TASK & INSTANT TRACK) ====================
-  async function redeemUrlTokenIfPresent() {
+  let pendingRedeemPromise = null;
+
+  function extractUrlTrackToken() {
     try {
-      const params = new URLSearchParams(window.location.search);
-      const shortMatch = window.location.pathname.match(/^\/t\/([^/?#]+)/i);
-      const token = params.get('booking_token') || params.get('track') || (shortMatch ? decodeURIComponent(shortMatch[1]) : '');
-      if (!token) return false;
-
-      const data = await apiFetch('/api/auth', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'redeem_link', token })
-      });
-      if (data.token) {
-        saveCustomerToken(data.token);
-      }
-      STATE.customer = data.customer || null;
-      STATE.focusedBookingId = data.bookingId || null;
-      if (Array.isArray(data.bookings) && data.bookings.length > 0) {
-        STATE.bookings = mergeBookingsLists(data.bookings, STATE.bookings);
-        if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
-      }
-      STATE.tokenError = '';
-
-      const cleanUrl = shortMatch ? '/my-bookings' : window.location.pathname;
-      window.history.replaceState({}, '', cleanUrl);
-      return true;
-    } catch (err) {
-      STATE.tokenError = err.message || 'Tracking link is invalid or expired.';
-      return false;
+      const params = new URLSearchParams(window.location.search || '');
+      const shortMatch = (window.location.pathname || '').match(/^\/t\/([^/?#]+)/i);
+      const hashMatch = (window.location.hash || '').match(/^#\/?t\/([^/?#]+)/i);
+      return (
+        params.get('booking_token') ||
+        params.get('track') ||
+        params.get('code') ||
+        (shortMatch ? decodeURIComponent(shortMatch[1]) : '') ||
+        (hashMatch ? decodeURIComponent(hashMatch[1]) : '') ||
+        ''
+      ).trim();
+    } catch (e) {
+      return '';
     }
+  }
+
+  function ensureMyBookingsViewVisible() {
+    if (typeof window.navigate === 'function') {
+      try {
+        window.navigate('my-bookings', false);
+      } catch (e) {}
+    }
+    const mbView = document.getElementById('view-my-bookings');
+    if (mbView && mbView.classList.contains('hidden')) {
+      document.querySelectorAll('.spa-view').forEach(v => {
+        v.classList.add('hidden');
+        v.classList.remove('block');
+      });
+      mbView.classList.remove('hidden');
+      mbView.classList.add('block');
+    }
+  }
+
+  function scrollToFocusedBooking() {
+    if (!STATE.focusedBookingId) return;
+    setTimeout(() => {
+      const card = document.getElementById('booking-card-' + STATE.focusedBookingId);
+      if (card && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 120);
+  }
+
+  async function redeemUrlTokenIfPresent() {
+    const token = extractUrlTrackToken();
+    if (!token) return false;
+    if (pendingRedeemPromise) return pendingRedeemPromise;
+
+    pendingRedeemPromise = (async () => {
+      try {
+        ensureMyBookingsViewVisible();
+        STATE.loading = true;
+        renderMyBookings();
+
+        const data = await apiFetch('/api/auth', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'redeem_link', token })
+        });
+        if (data.token) {
+          saveCustomerToken(data.token);
+        }
+        STATE.customer = data.customer || null;
+        STATE.focusedBookingId = data.bookingId || null;
+        STATE.activeTab = 'all';
+        if (Array.isArray(data.bookings) && data.bookings.length > 0) {
+          STATE.bookings = mergeBookingsLists(data.bookings, STATE.bookings);
+          if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
+        }
+        STATE.tokenError = '';
+        STATE.loading = false;
+
+        try {
+          window.history.replaceState({ view: 'my-bookings' }, '', '/my-bookings');
+        } catch (e) {}
+
+        ensureMyBookingsViewVisible();
+        renderMyBookings();
+        scrollToFocusedBooking();
+        return true;
+      } catch (err) {
+        STATE.tokenError = err.message || 'Tracking link is invalid or expired.';
+        STATE.loading = false;
+        ensureMyBookingsViewVisible();
+        renderMyBookings();
+        return false;
+      } finally {
+        pendingRedeemPromise = null;
+      }
+    })();
+
+    return pendingRedeemPromise;
   }
 
   async function loadMyBookingsData(opts) {
     const silent = Boolean(opts && opts.silent);
+    if (extractUrlTrackToken() || pendingRedeemPromise) {
+      await redeemUrlTokenIfPresent();
+      if (STATE.customer && STATE.bookings.length > 0 && !silent) {
+        updateBottomNavBookingDot();
+        renderMyBookings();
+        scrollToFocusedBooking();
+        return;
+      }
+    }
+
     const cached = readCustomerCache();
     if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
       STATE.customer = cached.customer;
@@ -597,6 +673,7 @@
       STATE.loading = false;
       updateBottomNavBookingDot();
       renderMyBookings();
+      scrollToFocusedBooking();
     }
   }
 
@@ -680,9 +757,9 @@
       ? `<div class="mt-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
           <div class="text-xs font-extrabold text-amber-900">Reschedule History (${rescheduleEvents.length})</div>
           ${rescheduleEvents.map(ev => `
-            <div class="text-xs text-amber-950/90 space-y-1 border-t border-amber-200/70 pt-2 first:border-0 first:pt-0">
-              <div><strong>New Slot:</strong> ${esc(formatDate(ev.newDate))} • ${esc(ev.newTime)} <span class="text-amber-700">(Previously: ${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)})</span></div>
-              <div><strong>Reason:</strong> ${esc(ev.reason)}</div>
+            <div class="text-xs text-amber-950/90 space-y-1 border-t border-amber-200/70 pt-2 first:border-0 first:pt-0 min-w-0">
+              <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>New Slot:</strong> ${esc(formatDate(ev.newDate))} • ${esc(ev.newTime)} <span class="text-amber-700">(Previously: ${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)})</span></div>
+              <div class="break-words whitespace-pre-wrap" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Reason:</strong> ${esc(ev.reason)}</div>
               ${Array.isArray(ev.images) && ev.images.length > 0 ? `
                 <div class="flex flex-wrap gap-2.5 pt-1.5">
                   ${ev.images.map((img, idx) => {
@@ -709,15 +786,18 @@
             ${b.hasEligibleWarranty ? `<button type="button" onclick="FixflyPlatform.openClaimModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition">✓ Claim Warranty</button>` : ''}
           </div>
 
-          <div id="work-${esc(b.id)}" class="hidden p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2 text-slate-700">
+          <div id="work-${esc(b.id)}" class="hidden p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2.5 text-slate-700 overflow-hidden min-w-0">
             <div class="font-extrabold text-brandNavy">Work Performed &amp; Billing Summary</div>
-            <div><strong>Resolution Note:</strong> ${esc(b.resolutionNote || 'Completed')}</div>
-            <div><strong>Technician:</strong> ${esc(b.assignedEngineerName || 'Fixfly Engineer')}${b.assignedEngineerPhoneShared ? ' (' + esc(b.assignedEngineerPhoneShared) + ')' : ''}</div>
+            <div class="space-y-1 min-w-0">
+              <div class="font-bold text-slate-800">Resolution Note:</div>
+              <div class="p-2.5 rounded-xl bg-white border border-slate-200/80 text-slate-700 leading-relaxed break-words whitespace-pre-wrap max-w-full" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.resolutionNote || 'Completed')}</div>
+            </div>
+            <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Technician:</strong> ${esc(b.assignedEngineerName || 'Fixfly Engineer')}${b.assignedEngineerPhoneShared ? ' (' + esc(b.assignedEngineerPhoneShared) + ')' : ''}</div>
             <div><strong>Completed On:</strong> ${esc(formatDate(b.completedAt))}</div>
             <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200">
-              <div><span class="text-slate-500 block">Grand Total</span><strong>${esc(formatInr(b.grandTotal))}</strong></div>
-              <div><span class="text-slate-500 block">Paid (${esc(b.paymentStatus)})</span><strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></div>
-              <div><span class="text-slate-500 block">Balance Due</span><strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block">Grand Total</span><strong>${esc(formatInr(b.grandTotal))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block">Paid (${esc(b.paymentStatus)})</span><strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block">Balance Due</span><strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></div>
             </div>
           </div>
 
@@ -782,28 +862,30 @@
     const workSectionClass = isFocused ? '' : 'hidden';
 
     return `
-      <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl p-5 shadow-xs hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/90'} transition space-y-2.5">
+      <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/90'} transition space-y-2.5 overflow-hidden min-w-0">
         ${isFocused ? `<div class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-brandBlue bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">✓ Selected Booking Details</div>` : ''}
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <div>
+        <div class="flex flex-wrap items-start justify-between gap-2 min-w-0">
+          <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
               <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
               ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-500">${esc(b.invoiceNumber)}</span>` : ''}
             </div>
-            <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
           </div>
-          <div class="text-left sm:text-right text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100">
+          <div class="text-left sm:text-right text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100 shrink-0">
             <div class="font-bold text-slate-700">${esc(displayDate)}</div>
             ${b.preferredTime ? `<div class="text-[11px]">${esc(b.preferredTime)}</div>` : ''}
           </div>
         </div>
-        <p class="text-xs sm:text-sm text-slate-600"><strong class="text-slate-800">Issue:</strong> ${esc(b.issueSummary)}</p>
-        ${b.serviceAddress ? `<p class="text-xs text-slate-500"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</p>` : ''}
-        ${b.assignedEngineerName ? `<p class="text-xs text-brandBlue font-semibold">Engineer: ${esc(b.assignedEngineerName)}${b.assignedEngineerPhoneShared ? ' • ' + esc(b.assignedEngineerPhoneShared) : ''}</p>` : ''}
+        <p class="text-xs sm:text-sm text-slate-600 break-words whitespace-pre-wrap" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-800">Issue:</strong> ${esc(b.issueSummary)}</p>
+        ${b.serviceAddress ? `<p class="text-xs text-slate-500 break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</p>` : ''}
+        ${b.assignedEngineerName ? `<p class="text-xs text-brandBlue font-semibold break-words" style="overflow-wrap:anywhere;word-break:break-word;">Engineer: ${esc(b.assignedEngineerName)}${b.assignedEngineerPhoneShared ? ' • ' + esc(b.assignedEngineerPhoneShared) : ''}</p>` : ''}
         ${rescheduleHtml}
         ${cancelledHtml}
-        ${completedDetailsHtml.replace('id="work-' + esc(b.id) + '" class="hidden ', 'id="work-' + esc(b.id) + '" class="' + workSectionClass + ' ')}
+        ${completedDetailsHtml
+          .replace('id="work-' + esc(b.id) + '" class="hidden ', 'id="work-' + esc(b.id) + '" class="' + workSectionClass + ' ')
+          .replace('id="warranty-' + esc(b.id) + '" class="hidden ', 'id="warranty-' + esc(b.id) + '" class="' + workSectionClass + ' ')}
       </div>`;
   }
 
@@ -889,10 +971,13 @@
       return;
     }
 
-    let shown = STATE.bookings;
-    if (STATE.activeTab === 'upcoming') shown = upcoming;
-    if (STATE.activeTab === 'completed') shown = completed;
-    if (STATE.activeTab === 'cancelled') shown = cancelled;
+    let shown = STATE.bookings.slice();
+    if (STATE.activeTab === 'upcoming') shown = upcoming.slice();
+    if (STATE.activeTab === 'completed') shown = completed.slice();
+    if (STATE.activeTab === 'cancelled') shown = cancelled.slice();
+    if (STATE.focusedBookingId) {
+      shown.sort((a, b) => (a.id === STATE.focusedBookingId ? -1 : b.id === STATE.focusedBookingId ? 1 : 0));
+    }
 
     root.innerHTML = `
       <div class="space-y-5">
@@ -1162,12 +1247,23 @@
   }
 
   async function init() {
-    await hydratePublicSettings();
-    const redeemed = await redeemUrlTokenIfPresent();
-    if (redeemed && typeof window.navigate === 'function') {
-      window.navigate('my-bookings', false);
+    const hasTrackToken = Boolean(extractUrlTrackToken());
+    const isMyBookingsPath = (window.location.pathname || '').toLowerCase().includes('my-bookings')
+      || (window.location.pathname || '').toLowerCase().startsWith('/t/')
+      || (window.location.hash || '').toLowerCase().includes('my-bookings');
+
+    // Run public settings in parallel without blocking tracking link redemption!
+    hydratePublicSettings().catch(() => {});
+
+    if (hasTrackToken || isMyBookingsPath) {
+      ensureMyBookingsViewVisible();
     }
-    if (window.location.pathname.toLowerCase().includes('my-bookings') || redeemed) {
+
+    const redeemed = hasTrackToken ? await redeemUrlTokenIfPresent() : false;
+    if (redeemed) {
+      ensureMyBookingsViewVisible();
+      updateBottomNavBookingDot();
+    } else if (isMyBookingsPath) {
       await loadMyBookingsData();
     } else if (readCustomerToken()) {
       await loadMyBookingsData({ silent: true });

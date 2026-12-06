@@ -41,7 +41,8 @@
     { "source": "/admin-portal/(.*)", "destination": "/admin.html" },
     { "source": "/download", "destination": "/download.html" },
     { "source": "/download-zip", "destination": "/fixfly-netlify-ready.zip" },
-    { "source": "/t/(.*)", "destination": "/index.html" },
+    { "source": "/t/:code", "destination": "/api/router.js?__route=track&code=:code" },
+    { "source": "/t/(.*)", "destination": "/api/router.js?__route=track" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
@@ -64,6 +65,9 @@
     },
     { "source": "/admin", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/admin.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
-    { "source": "/admin-portal", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
+    { "source": "/admin-portal", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/my-bookings", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/my-bookings.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/t/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
   ]
 }

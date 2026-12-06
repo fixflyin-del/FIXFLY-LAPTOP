@@ -3060,6 +3060,17 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+      try {
+        const pLower = (window.location.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const hLower = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
+        const qTrack = new URLSearchParams(window.location.search || '');
+        if (qTrack.get('track') || qTrack.get('booking_token') || qTrack.get('code') || pLower.startsWith('t/') || pLower.startsWith('my-bookings') || hLower.startsWith('my-bookings') || hLower.startsWith('t/')) {
+          const homeEl = document.getElementById('view-home');
+          const mbEl = document.getElementById('view-my-bookings');
+          if (homeEl) { homeEl.classList.add('hidden'); homeEl.classList.remove('block'); }
+          if (mbEl) { mbEl.classList.remove('hidden'); mbEl.classList.add('block'); }
+        }
+      } catch (e) {}
       initArticles();
       initServicesState();
       initRouter();
@@ -3436,22 +3447,31 @@
     function resolveCurrentRoute() {
       const validViews = ['home', 'services', 'support', 'software', 'software-product', 'products', 'laptop-repair', 'macbook-repair', 'desktop-repair', 'all-in-one-pc-repair', 'gaming-pc-repair', 'deep-cleaning', 'my-bookings', 'amc', 'buy-products', 'blog', 'about', 'contact', 'admin-portal', 'warranty', 'terms', 'privacy'];
 
+      // 0. Direct tracking links (?track=FF-... or ?booking_token=... or ?code=...) ALWAYS open My Bookings immediately
+      try {
+        const searchParams = new URLSearchParams(window.location.search || '');
+        if (searchParams.get('track') || searchParams.get('booking_token') || searchParams.get('code')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
+      } catch (e) {}
+
       // 1. Check path (for static server rewrites like /software/sw-win11-pro or /laptop-repair-service-in-kharghar/)
       const pathRaw = window.location.pathname.replace(/^\/+|\/+$/g, '');
-      if (pathRaw === 'admin-portal' || pathRaw === 'admin' || (window.location.hash || '').replace(/^#\/?/, '') === 'admin-portal') {
+      const pathLower = pathRaw.toLowerCase();
+      if (pathLower === 'admin-portal' || pathLower === 'admin' || (window.location.hash || '').replace(/^#\/?/, '').toLowerCase() === 'admin-portal') {
         window.location.replace('/admin.html');
         return { type: 'view', view: 'home' };
       }
-      if (pathRaw && pathRaw !== 'index.html') {
-        if (pathRaw.startsWith('t/')) {
+      if (pathRaw && pathLower !== 'index.html') {
+        if (pathLower.startsWith('t/') || pathLower.startsWith('my-bookings')) {
           return { type: 'view', view: 'my-bookings' };
         }
-        if (pathRaw.startsWith('software/') || pathRaw.startsWith('software-product/')) {
-          const swSlug = pathRaw.replace(/^(software|software-product)\//, '');
+        if (pathLower.startsWith('software/') || pathLower.startsWith('software-product/')) {
+          const swSlug = pathRaw.replace(/^(software|software-product)\//i, '');
           return { type: 'software-product', slug: swSlug };
         }
 
-        const cleanSlug = pathRaw.replace(/^blog\//, '');
+        const cleanSlug = pathRaw.replace(/^blog\//i, '');
         const matched = AppState.articles.find(a => a.slug === cleanSlug || a.slug === pathRaw);
         if (matched) return { type: 'post', slug: matched.slug };
 
@@ -3459,8 +3479,8 @@
         const matchedSw = (AppState.software || []).find(p => p.id === pathRaw);
         if (matchedSw) return { type: 'software-product', slug: matchedSw.id };
         
-        if (validViews.includes(pathRaw)) {
-          return { type: 'view', view: pathRaw };
+        if (validViews.includes(pathLower)) {
+          return { type: 'view', view: pathLower };
         }
         // Track unknown slug path in case article is hydrating asynchronously from cloud/server
         if (!pathRaw.includes('.')) {
@@ -3468,25 +3488,29 @@
         }
       }
 
-      // 2. Check hash (e.g. #software/sw-win11-pro or #services or #support)
+      // 2. Check hash (e.g. #software/sw-win11-pro or #services or #support or #my-bookings)
       const hashRaw = (window.location.hash || '').replace(/^#\/?/, '').replace(/\/+$/, '');
+      const hashLower = hashRaw.toLowerCase();
       if (hashRaw) {
-        if (hashRaw.startsWith('software/') || hashRaw.startsWith('software-product/')) {
-          const swSlug = hashRaw.replace(/^(software|software-product)\//, '');
+        if (hashLower === 'my-bookings' || hashLower.startsWith('t/')) {
+          return { type: 'view', view: 'my-bookings' };
+        }
+        if (hashLower.startsWith('software/') || hashLower.startsWith('software-product/')) {
+          const swSlug = hashRaw.replace(/^(software|software-product)\//i, '');
           return { type: 'software-product', slug: swSlug };
         }
 
-        const cleanSlug = hashRaw.replace(/^blog\//, '');
+        const cleanSlug = hashRaw.replace(/^blog\//i, '');
         const matched = AppState.articles.find(a => a.slug === cleanSlug || a.slug === hashRaw);
         if (matched) return { type: 'post', slug: matched.slug };
 
         const matchedSw = (AppState.software || []).find(p => p.id === hashRaw);
         if (matchedSw) return { type: 'software-product', slug: matchedSw.id };
 
-        if (validViews.includes(hashRaw)) {
-          return { type: 'view', view: hashRaw };
+        if (validViews.includes(hashLower)) {
+          return { type: 'view', view: hashLower };
         }
-        if (hashRaw.startsWith('blog/')) {
+        if (hashLower.startsWith('blog/')) {
           window.__pendingRequestedBlogSlug = cleanSlug;
         }
       }
@@ -6114,6 +6138,21 @@
     })();
     /* FIXFLY_CONVERSION_READINESS_END */
   </script>
-  <script src="/fixfly-app.js"></script>
+  <script>
+    (function () {
+      try {
+        var p = (window.location.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        var h = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
+        var q = new URLSearchParams(window.location.search || '');
+        if (q.get('track') || q.get('booking_token') || q.get('code') || p.startsWith('t/') || p.startsWith('my-bookings') || h.startsWith('my-bookings') || h.startsWith('t/')) {
+          var homeEl = document.getElementById('view-home');
+          var mbEl = document.getElementById('view-my-bookings');
+          if (homeEl) { homeEl.classList.add('hidden'); homeEl.classList.remove('block'); }
+          if (mbEl) { mbEl.classList.remove('hidden'); mbEl.classList.add('block'); }
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script src="/fixfly-app.js?v=20261206b"></script>
 </body>
 </html>

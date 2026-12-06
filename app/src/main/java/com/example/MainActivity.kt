@@ -74,7 +74,15 @@ class MainActivity : ComponentActivity() {
       val path = dataUri.encodedPath.orEmpty()
       val query = dataUri.encodedQuery?.let { "?$it" }.orEmpty()
       return when {
-        path.startsWith("/admin") -> "$LOCAL_APP_ORIGIN/admin.html$query"
+        path.startsWith("/admin", ignoreCase = true) -> "$LOCAL_APP_ORIGIN/admin.html$query"
+        path.startsWith("/t/", ignoreCase = true) -> {
+          val trackCode = path.removePrefix("/t/").removePrefix("/T/").trim('/')
+          if (trackCode.isNotBlank()) {
+            "$LOCAL_APP_ORIGIN/my-bookings?track=$trackCode#my-bookings"
+          } else {
+            "$LOCAL_APP_ORIGIN/my-bookings#my-bookings"
+          }
+        }
         path.isNotBlank() -> "$LOCAL_APP_ORIGIN$path$query"
         else -> "$LOCAL_APP_ORIGIN/"
       }

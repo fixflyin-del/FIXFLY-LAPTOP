@@ -13,7 +13,12 @@ let generatedCount = 0;
 
 function writePreRenderedFile(relFilePath, routeUrl) {
   const seo = buildRouteSeo(routeUrl);
-  const rendered = injectSsrHead(baseHtml, seo);
+  let rendered = injectSsrHead(baseHtml, seo);
+  if (routeUrl === '/my-bookings') {
+    rendered = rendered
+      .replace('id="view-home" class="spa-view block"', 'id="view-home" class="spa-view hidden"')
+      .replace('id="view-my-bookings" class="spa-view hidden ', 'id="view-my-bookings" class="spa-view block ');
+  }
   const absPath = path.join(__dirname, relFilePath);
   fs.mkdirSync(path.dirname(absPath), { recursive: true });
   fs.writeFileSync(absPath, rendered, 'utf8');

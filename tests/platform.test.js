@@ -827,11 +827,11 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
   // Verify index.html & admin.html are actually wired to fixfly-app.js / fixfly-admin.js and synced everywhere
   const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
-  assert.ok(indexHtml.includes('<script src="/fixfly-app.js"></script>'), 'index.html must load /fixfly-app.js');
+  assert.ok(/<script src="\/fixfly-app\.js(\?v=[^"]+)?"><\/script>/.test(indexHtml), 'index.html must load /fixfly-app.js');
   assert.ok(indexHtml.includes('id="view-my-bookings"') && indexHtml.includes('id="my-bookings-root"'), 'index.html must include My Bookings view');
   assert.ok(indexHtml.includes('id="view-amc"') && indexHtml.includes('id="amc-enquiry-form"'), 'index.html must include AMC view');
   assert.ok(indexHtml.includes('id="modal-booking-form"'), 'index.html booking modal must be wired to FixflyPlatform');
-  assert.ok(adminHtml.includes('<script src="/fixfly-admin.js"></script>'), 'admin.html must load /fixfly-admin.js');
+  assert.ok(/<script src="\/fixfly-admin\.js(\?v=[^"]+)?"><\/script>/.test(adminHtml), 'admin.html must load /fixfly-admin.js');
 
   assert.ok(indexHtml.includes('id="hero-book-now-btn"'), 'Home Hero must feature top animated Book Now button');
   assert.ok(indexHtml.includes('id="fixfly-mobile-bottom-nav"'), 'Mobile Bottom Navigation bar must exist');
@@ -871,7 +871,7 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
 
   for (const rel of ['public/index.html', '404.html', 'my-bookings/index.html', 'amc/index.html', 'app/src/main/assets/index.html']) {
     const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    assert.ok(html.includes('<script src="/fixfly-app.js"></script>'), `${rel} must be synced with /fixfly-app.js`);
+    assert.ok(/<script src="\/fixfly-app\.js(\?v=[^"]+)?"><\/script>/.test(html), `${rel} must be synced with /fixfly-app.js`);
   }
 
   // Verify vercel.json is valid for Vercel production deployment (no invalid @vercel/node runtime, explicit outputDirectory=".", no stale public/vercel.json)
@@ -1588,6 +1588,113 @@ test('25. Cloudinary reschedule 2-image hosting, attractive animated Fixfly emai
   assert.equal(rootCld, apkCld, 'app/src/main/assets/cloudinary-config.js must match root');
   assert.ok(rootCld.includes('appassets.androidplatform.net'), 'cloudinary-config.js must support Android WebView API_BASE');
 });
+
+test('26. Simplified auto-paid Complete Task, direct /t/ email link to My Bookings & corporate letterhead PDF invoice', async () => {
+  // 1) Simplified Complete Task modal UI in fixfly-admin.js has removed unwanted fields
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  for (const removedId of ['id="ct-eng-phone"', 'id="ct-other"', 'id="ct-paid"', 'id="ct-method"', 'id="ct-pay-ref"', 'id="ct-internal"']) {
+    assert.equal(adminJs.includes(removedId), false, `Complete Task modal must NOT contain ${removedId}`);
+  }
+  assert.ok(adminJs.includes('markPaidInFull: true'), 'Complete Task payload must default to paid in full');
+  assert.ok(adminJs.includes('Pending Balance: ₹0'), 'Complete Task modal must show zero pending balance');
+
+  // 2) Create a fresh booking and complete it via simplified payload (omitting amountPaid, otherCharges, paymentMethod, paymentReference, internalNotes)
+  const created = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      customerName: 'Neha Deshmukh',
+      customerPhone: '9820778899',
+      customerEmail: 'neha.deshmukh@fixfly-test.in',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Dell XPS 13',
+      issueSummary: 'Keyboard and SSD upgrade',
+      serviceName: 'Laptop Repair',
+      serviceAddress: 'Flat 402, Pali Hill, Bandra West, Mumbai'
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const bId = created.data.booking.id;
+  const bNumber = created.data.booking.bookingCode;
+  assert.ok(bNumber && bNumber.startsWith('FF-'), 'Created booking must have FF-... bookingCode');
+
+  const completed = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'complete',
+      bookingId: bId,
+      engineerName: 'Amit Verma',
+      resolutionNote: 'Installed 512GB NVMe SSD and replaced backlit keyboard.',
+      serviceCharge: 1200,
+      serviceWarrantyCode: '30_days',
+      discount: 200,
+      markPaidInFull: true,
+      spares: [
+        { partName: '512GB NVMe SSD', quantity: 1, unitPrice: 3500, warrantyCode: '1_year' },
+        { partName: 'Dell Backlit Keyboard', quantity: 1, unitPrice: 1500, warrantyCode: '180_days' }
+      ]
+    }
+  });
+  assert.equal(completed.status, 200, JSON.stringify(completed.data));
+  const inv = completed.data.invoice;
+  assert.ok(inv && inv.id, 'Completion must generate invoice');
+  assert.equal(inv.grandTotal, 6000, '1200 + 3500 + 1500 - 200 = 6000');
+  assert.equal(inv.otherCharges, 0, 'Other charges must default to 0');
+  assert.equal(inv.amountPaid, 6000, 'Amount paid must automatically equal Grand Total');
+  assert.equal(inv.balanceDue, 0, 'Pending balance must automatically be ₹0');
+  assert.equal(inv.paymentStatus, 'Paid', 'Payment status must automatically be Paid');
+
+  // 3) Email CTA button link (/t/FF-...) performs 302 redirect directly to /my-bookings?track=...#my-bookings AND sets HttpOnly session cookie
+  const trackResp = await fetch(`${baseUrl}/t/${encodeURIComponent(bNumber)}`, {
+    method: 'GET',
+    redirect: 'manual'
+  });
+  assert.equal(trackResp.status, 302, 'GET /t/:code must redirect directly to My Bookings');
+  const location = trackResp.headers.get('location') || '';
+  assert.ok(location.startsWith(`/my-bookings?track=${encodeURIComponent(bNumber)}`), `Redirect target must open /my-bookings with track param, got: ${location}`);
+  assert.ok(location.includes('#my-bookings'), 'Redirect target must include #my-bookings hash');
+  const setCookie = trackResp.headers.get('set-cookie') || '';
+  assert.ok(setCookie.includes('fixfly_customer_session='), 'GET /t/:code must immediately set customer session cookie');
+
+  // Verify frontend routing guards in index.html & fixfly-app.js prevent Home fallback on ?track= / /t/
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.ok(indexHtml.includes("qTrack.get('track')") && indexHtml.includes("searchParams.get('track')") && indexHtml.includes("view-my-bookings"), 'index.html must immediately switch to My Bookings when ?track= is present');
+  assert.ok(appJs.includes('ensureMyBookingsViewVisible') && appJs.includes('pendingRedeemPromise'), 'fixfly-app.js must deduplicate redeem and enforce My Bookings view');
+
+  // 4) Upgraded PDF invoice embeds Fixfly corporate letterhead banner, crisp structure & ZERO GST terms
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'data', 'invoice-header.jpg')) || fs.existsSync(path.join(ROOT, 'data', 'invoice-header.png')),
+    'Fixfly corporate letterhead asset must exist in /data/ for Vercel bundling'
+  );
+  const pdfResp = await fetch(`${baseUrl}/api/invoices?invoiceId=${encodeURIComponent(inv.id)}&format=pdf`, {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(pdfResp.status, 200);
+  const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
+  assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-', 'Invoice response must be a valid PDF');
+  const pdfLatin1 = pdfBuf.toString('latin1');
+  assert.ok(pdfLatin1.includes('/Subtype /Image'), 'PDF invoice must embed the Fixfly corporate letterhead banner image');
+  assert.ok(pdfLatin1.includes('SERVICE INVOICE'), 'PDF invoice must include SERVICE INVOICE header');
+  assert.ok(pdfLatin1.includes('PAID IN FULL'), 'PDF invoice must include PAID IN FULL badge');
+  assert.ok(pdfLatin1.includes('Customer Detail'), 'PDF invoice must include crisp Customer Detail section');
+  assert.ok(pdfLatin1.includes('Name of Product / Service'), 'PDF invoice must include crisp items table columns');
+  for (const forbidden of ['GSTIN', 'CGST', 'SGST', 'IGST', 'Tax Invoice', 'Taxable Value']) {
+    assert.equal(pdfLatin1.includes(forbidden), false, `PDF invoice must remain strictly Non-GST (found ${forbidden})`);
+  }
+
+  // 5) Admin modal backdrop NEVER closes on outside click + cache-busted scripts + prerendered My Bookings + Resolution Note wrapping
+  assert.equal(adminJs.includes('if (e.target === host) closeModal()'), false, 'Admin popups must NOT close when clicking outside the popup');
+  assert.ok(adminJs.includes('host.onclick = null;'), 'Admin modal host must explicitly disable backdrop click-to-close');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(adminHtml.includes('/fixfly-admin.js?v='), 'admin.html must cache-bust fixfly-admin.js');
+  assert.ok(indexHtml.includes('/fixfly-app.js?v='), 'index.html must cache-bust fixfly-app.js');
+  const mbPrerendered = fs.readFileSync(path.join(ROOT, 'my-bookings', 'index.html'), 'utf8');
+  assert.ok(mbPrerendered.includes('id="view-home" class="spa-view hidden"'), 'Prerendered my-bookings/index.html must hide view-home in static HTML');
+  assert.ok(mbPrerendered.includes('id="view-my-bookings" class="spa-view block '), 'Prerendered my-bookings/index.html must show view-my-bookings in static HTML');
+  assert.ok(appJs.includes('overflow-wrap:anywhere;word-break:break-word;'), 'Resolution Note and booking card text must wrap safely inside card borders');
+});
+
 
 
 

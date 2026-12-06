@@ -1624,9 +1624,10 @@
       host = document.createElement('div');
       host.id = 'fixfly-ops-modal-host';
       host.className = 'fixed inset-0 bg-brandNavy/65 backdrop-blur-sm z-[70] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto';
-      host.onclick = e => { if (e.target === host) closeModal(); };
       document.body.appendChild(host);
     }
+    // Never close Admin popups when clicking outside the dialog; only explicit Close (✕) or form actions close it.
+    host.onclick = null;
     host.innerHTML = html;
     host.classList.remove('hidden');
   }
@@ -1829,19 +1830,57 @@
       </div>`).join('') || '<div class="text-[11px] text-slate-400">No spare parts added. Tap "+ Add Spare" if parts were replaced.</div>';
   }
 
+  function computeCompleteLiveTotals() {
+    let sparesTotal = 0;
+    for (const s of STATE.completeSpares) {
+      if (!String(s.partName || '').trim()) continue;
+      const qty = Math.max(1, Math.round(Number(s.quantity || 1)));
+      const unit = Math.max(0, Number(s.unitPrice || 0));
+      sparesTotal += qty * unit;
+    }
+    const scEl = document.getElementById('ct-service-charge');
+    const discEl = document.getElementById('ct-discount');
+    const serviceCharge = Math.max(0, Number((scEl && scEl.value) || 0));
+    const discount = Math.max(0, Number((discEl && discEl.value) || 0));
+    const subtotal = Math.round((sparesTotal + serviceCharge) * 100) / 100;
+    const grandTotal = Math.round(Math.max(0, subtotal - discount) * 100) / 100;
+    return { sparesTotal, serviceCharge, subtotal, discount, grandTotal };
+  }
+
+  function updateCompleteLiveSummary() {
+    const t = computeCompleteLiveTotals();
+    const box = document.getElementById('ct-live-summary');
+    if (box) {
+      box.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div class="text-[11px] font-bold text-emerald-800">Total Bill (Paid in Full)</div>
+            <div class="text-[10px] text-emerald-700/80">Subtotal ${esc(formatInr(t.subtotal))}${t.discount > 0 ? ' • Discount -' + esc(formatInr(t.discount)) : ''} • Pending Balance: ₹0</div>
+          </div>
+          <div class="text-right">
+            <div class="text-base font-extrabold text-emerald-700">${esc(formatInr(t.grandTotal))}</div>
+            <span class="inline-block text-[10px] font-extrabold bg-emerald-600 text-white px-2 py-0.5 rounded-full">✓ Paid</span>
+          </div>
+        </div>`;
+    }
+  }
+
   function addSpareRow() {
     STATE.completeSpares.push({ partName: '', quantity: 1, unitPrice: 0, warrantyCode: '90_days' });
     renderSpareRowsHtml();
+    updateCompleteLiveSummary();
   }
 
   function updateSpare(idx, field, val) {
     if (!STATE.completeSpares[idx]) return;
     STATE.completeSpares[idx][field] = val;
+    updateCompleteLiveSummary();
   }
 
   function removeSpare(idx) {
     STATE.completeSpares.splice(idx, 1);
     renderSpareRowsHtml();
+    updateCompleteLiveSummary();
   }
 
   function openCompleteModal(bookingId) {
@@ -1854,23 +1893,25 @@
 
     const wOpts = WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}">${w.label}</option>`).join('');
     openModalShell(`
-      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-3.5 max-h-[92vh] overflow-y-auto">
         <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
         <div class="flex items-center justify-between">
           <div>
-            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Complete Task &amp; Generate Invoice</h3>
+            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Complete Task &amp; Generate Bill</h3>
             <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)} (${esc(formatDeviceDisplay(b))})</p>
           </div>
           <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
         </div>
 
-        <form onsubmit="FixflyAdmin.submitCompleteTask(event)" class="space-y-3.5 text-xs">
-          <div><label class="block font-bold mb-1">Work Performed / Resolution Note *</label><textarea id="ct-resolution" rows="2" required placeholder="Describe diagnosis, parts replaced, and testing..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+        <form onsubmit="FixflyAdmin.submitCompleteTask(event)" class="space-y-3 text-xs">
+          <div>
+            <label class="block font-bold mb-1">Work Performed / Resolution Note *</label>
+            <textarea id="ct-resolution" rows="2" required placeholder="e.g. Keyboard & battery replaced, system tested OK" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea>
+          </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div><label class="block font-bold mb-1">Engineer Name *</label><input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || 'Fixfly Engineer')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Engineer Phone</label><input type="tel" id="ct-eng-phone" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div class="flex items-end pb-1.5"><label class="flex items-center gap-1.5 font-semibold"><input type="checkbox" id="ct-share-phone"> Share phone on invoice</label></div>
+          <div>
+            <label class="block font-bold mb-1">Engineer Name *</label>
+            <input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || 'Fixfly Engineer')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
           </div>
 
           <div class="space-y-2">
@@ -1881,77 +1922,53 @@
             <div id="ct-spares-container" class="space-y-2"></div>
           </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div><label class="block font-bold mb-1">Service Charge (₹)</label><input type="number" id="ct-service-charge" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
-            <div><label class="block font-bold mb-1">Service Warranty</label><select id="ct-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">${wOpts}</select></div>
-            <div><label class="block font-bold mb-1">Other (₹)</label><input type="number" id="ct-other" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
-            <div><label class="block font-bold mb-1">Discount (₹)</label><input type="number" id="ct-discount" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div><label class="block font-bold mb-1">Amount Paid (₹)</label><input type="number" id="ct-paid" min="0" step="0.01" value="0" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
-            <div><label class="block font-bold mb-1">Payment Method</label>
-              <select id="ct-method" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">
-                <option value="UPI">UPI</option><option value="Cash">Cash</option><option value="Bank Transfer">Bank Transfer</option><option value="Card">Card</option><option value="Other">Other</option><option value="Unpaid">Unpaid</option>
-              </select>
+          <div class="grid grid-cols-3 gap-2.5">
+            <div>
+              <label class="block font-bold mb-1">Service Charge (₹)</label>
+              <input type="number" id="ct-service-charge" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">
             </div>
-            <div><label class="block font-bold mb-1">Payment Ref</label><input type="text" id="ct-pay-ref" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2"></div>
+            <div>
+              <label class="block font-bold mb-1">Service Warranty</label>
+              <select id="ct-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">${wOpts}</select>
+            </div>
+            <div>
+              <label class="block font-bold mb-1">Discount (₹)</label>
+              <input type="number" id="ct-discount" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">
+            </div>
           </div>
 
-          <div><label class="block font-bold mb-1">Internal Note (Hidden from Customer)</label><input type="text" id="ct-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-
-          <div id="ct-preview-box" class="hidden p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs space-y-1"></div>
+          <div id="ct-live-summary" class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200"></div>
           <div id="ct-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
 
-          <div class="flex flex-wrap gap-2 pt-1">
-            <button type="button" onclick="FixflyAdmin.previewCompleteTotals()" class="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold">Preview Total</button>
-            <button type="submit" id="ct-submit" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3 px-4 rounded-xl shadow">Complete &amp; Generate Invoice</button>
-          </div>
+          <button type="submit" id="ct-submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 px-4 rounded-2xl shadow transition active:scale-[0.99]">
+            ✓ Complete &amp; Generate Paid Invoice
+          </button>
         </form>
       </div>`);
     renderSpareRowsHtml();
+    updateCompleteLiveSummary();
   }
 
   function gatherCompletePayload(action) {
+    const totals = computeCompleteLiveTotals();
     return {
       action,
       bookingId: STATE.modalBooking.id,
       resolutionNote: document.getElementById('ct-resolution').value.trim(),
       engineerName: document.getElementById('ct-eng-name').value.trim(),
-      engineerPhone: document.getElementById('ct-eng-phone').value.trim(),
-      shareEngineerPhone: document.getElementById('ct-share-phone').checked,
       spares: STATE.completeSpares.filter(s => String(s.partName || '').trim()),
-      serviceCharge: Number(document.getElementById('ct-service-charge').value || 0),
+      serviceCharge: totals.serviceCharge,
       serviceWarrantyCode: document.getElementById('ct-service-warranty').value,
-      otherCharges: Number(document.getElementById('ct-other').value || 0),
-      discount: Number(document.getElementById('ct-discount').value || 0),
-      amountPaid: Number(document.getElementById('ct-paid').value || 0),
-      paymentMethod: document.getElementById('ct-method').value,
-      paymentReference: document.getElementById('ct-pay-ref').value.trim(),
-      internalNotes: document.getElementById('ct-internal').value.trim()
+      otherCharges: 0,
+      discount: totals.discount,
+      markPaidInFull: true,
+      amountPaid: totals.grandTotal,
+      paymentMethod: 'Paid'
     };
   }
 
   async function previewCompleteTotals() {
-    const errEl = document.getElementById('ct-error');
-    const prevEl = document.getElementById('ct-preview-box');
-    if (errEl) errEl.classList.add('hidden');
-    try {
-      const res = await apiFetch('/api/bookings', {
-        method: 'POST',
-        body: JSON.stringify(gatherCompletePayload('preview_complete'))
-      });
-      const p = res.preview;
-      if (prevEl) {
-        prevEl.classList.remove('hidden');
-        prevEl.innerHTML = `
-          <div class="font-extrabold text-brandNavy">Standard Bill Preview</div>
-          <div>Subtotal: <strong>${esc(formatInr(p.subtotal))}</strong> • Discount: <strong>${esc(formatInr(p.discount))}</strong> • Total: <strong class="text-brandNavy">${esc(formatInr(p.grandTotal))}</strong></div>
-          <div>Paid: <strong class="text-emerald-700">${esc(formatInr(p.amountPaid))}</strong> (${esc(p.paymentStatus)}) • Balance: <strong class="text-rose-600">${esc(formatInr(p.balanceDue))}</strong></div>`;
-      }
-    } catch (e) {
-      if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
-    }
+    updateCompleteLiveSummary();
   }
 
   async function submitCompleteTask(event) {
@@ -1977,7 +1994,7 @@
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
       STATE.completeSubmitting = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Complete & Generate Invoice'; }
+      if (btn) { btn.disabled = false; btn.textContent = '✓ Complete & Generate Paid Invoice'; }
     }
   }
 
@@ -2288,6 +2305,7 @@
     addSpareRow,
     updateSpare,
     removeSpare,
+    updateCompleteLiveSummary,
     previewCompleteTotals,
     submitCompleteTask,
     openRescheduleModal,
