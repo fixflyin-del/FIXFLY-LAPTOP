@@ -30,6 +30,82 @@ module.exports = async function handler(req, res) {
       const q = parseQuery(req);
       const view = String(q.view || 'overview').trim().toLowerCase();
 
+      if (view === 'tasks_bundle') {
+        const [bookingsRaw, engineersRaw, alertsRaw, amcEnquiries, invoices] = await Promise.all([
+          db.listCollection('bookings'),
+          db.listCollection('engineers'),
+          db.listCollection('adminNotifications'),
+          db.listCollection('amcEnquiries'),
+          db.listCollection('invoices')
+        ]);
+
+        const bookings = bookingsRaw
+          .slice()
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+        const engineers = engineersRaw
+          .slice()
+          .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+
+        const invByBooking = new Map();
+        for (const inv of invoices) {
+          if (inv && inv.bookingId) invByBooking.set(inv.bookingId, inv);
+        }
+
+        let pending = 0;
+        let completed = 0;
+        let cancelled = 0;
+        let totalEarning = 0;
+        let totalExpense = 0;
+        for (const b of bookings) {
+          if (b.status === 'Completed') {
+            completed += 1;
+            const inv = invByBooking.get(b.id);
+            totalEarning = roundMoney(totalEarning + (Number((inv && inv.grandTotal != null) ? inv.grandTotal : (b.grandTotal || 0)) || 0));
+            totalExpense = roundMoney(totalExpense + Math.max(0, Number(b.taskExpense || 0) || 0));
+          } else if (b.status === 'Cancelled') {
+            cancelled += 1;
+          } else if (['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)) {
+            pending += 1;
+          }
+        }
+        const totalProfit = roundMoney(totalEarning - totalExpense);
+        const counts = { pending, completed, cancelled, total: bookings.length };
+
+        const alerts = alertsRaw
+          .slice()
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const unreadAlertsCount = alerts.filter(a => !a.read).length;
+        const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
+        const recentAlerts = alerts.slice(0, 30);
+
+        return sendJson(res, 200, {
+          ok: true,
+          bookings,
+          counts,
+          engineers,
+          unreadAlertsCount,
+          alerts: recentAlerts,
+          latestAlert: recentAlerts[0] || null,
+          newAmcCount,
+          totalAmcCount: amcEnquiries.length,
+          totalEarning,
+          totalExpense,
+          totalProfit,
+          kpis: {
+            pendingTasks: pending,
+            completedBookings: completed,
+            cancelledBookings: cancelled,
+            completedTasksEarning: totalEarning,
+            completedTasksExpense: totalExpense,
+            completedTasksProfit: totalProfit,
+            newAmcCount,
+            totalAmcCount: amcEnquiries.length
+          },
+          syncedAt: new Date().toISOString()
+        });
+      }
+
       if (view === 'overview') {
         const [bookings, customers, invoices, claims, alerts, amcEnquiries] = await Promise.all([
           db.listCollection('bookings'),
@@ -348,7 +424,11 @@ module.exports = async function handler(req, res) {
         }
         let totalEarning = 0;
         let totalExpense = 0;
+        let pendingCount = 0;
         for (const b of bookings) {
+          if (['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)) {
+            pendingCount += 1;
+          }
           if (b.status !== 'Completed') continue;
           const inv = invMap.get(b.id);
           totalEarning = roundMoney(totalEarning + (Number((inv && inv.grandTotal != null) ? inv.grandTotal : (b.grandTotal || 0)) || 0));
@@ -358,14 +438,29 @@ module.exports = async function handler(req, res) {
         const unreadCount = alerts.filter(a => !a.read).length;
         const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
         const recent = alerts.slice(0, 40);
+        const sortedBookings = bookings.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const latestBooking = sortedBookings[0]
+          ? {
+              id: sortedBookings[0].id,
+              bookingCode: sortedBookings[0].bookingCode || '',
+              customerName: sortedBookings[0].customerName || 'Customer',
+              deviceModel: sortedBookings[0].deviceModel || sortedBookings[0].deviceCategory || 'Laptop',
+              issueSummary: sortedBookings[0].issueSummary || 'Doorstep Repair',
+              status: sortedBookings[0].status || 'New',
+              createdAt: sortedBookings[0].createdAt || ''
+            }
+          : null;
         return sendJson(res, 200, {
           ok: true,
           unreadCount,
+          pendingCount,
           newAmcCount,
           totalAmcCount: amcEnquiries.length,
           totalEarning,
           totalExpense,
           totalProfit: roundMoney(totalEarning - totalExpense),
+          latestAlert: recent[0] || null,
+          latestBooking,
           alerts: recent,
           notifications: recent
         });
@@ -807,6 +902,6 @@ module.exports = async function handler(req, res) {
 
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
-    return sendError(res, 500, err.message || 'Admin request failed.');
+    return sendError(res, err.statusCode || 500, err.message || 'Admin request failed.');
   }
 };

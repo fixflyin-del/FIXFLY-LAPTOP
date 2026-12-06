@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Fixfly"
 
 include(":app")
+include(":admin-app")

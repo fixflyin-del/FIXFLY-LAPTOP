@@ -86,18 +86,9 @@
           f.style.setProperty('display', 'none', 'important');
           if (f.parentNode) f.parentNode.removeChild(f);
         }
-        var scripts = document.querySelectorAll('script[src*="/.netlify/scripts/hud"]');
-        for (var j = 0; j < scripts.length; j++) {
-          if (scripts[j].parentNode) scripts[j].parentNode.removeChild(scripts[j]);
-        }
       }
-      purgeNetlifyBadge();
-      if (window.MutationObserver) {
-        var obs = new MutationObserver(function() { purgeNetlifyBadge(); });
-        obs.observe(document.documentElement, { childList: true, subtree: true });
-      }
-      window.addEventListener('DOMContentLoaded', purgeNetlifyBadge);
-      window.addEventListener('load', purgeNetlifyBadge);
+      window.addEventListener('DOMContentLoaded', purgeNetlifyBadge, { once: true });
+      window.addEventListener('load', purgeNetlifyBadge, { once: true });
     })();
   </script>
 </head>
@@ -238,7 +229,7 @@
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M12 5v14m7-7H5"/></svg>
         </button>
 
-        <!-- Live New Booking Notifications Bell -->
+        <!-- Booking Notifications Bell (Manual Click Only — No Auto-Refresh) -->
         <div id="admin-alerts-wrap" class="relative">
           <button type="button" id="admin-alerts-btn" onclick="FixflyAdmin.toggleAlertsDropdown()" aria-label="Booking Notifications" class="relative w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/10 transition cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
@@ -1055,10 +1046,10 @@
     </button>
   </nav>
 
-  <!-- CLOUDINARY & MIGRATED WORDPRESS BLOGS SCRIPTS -->
-  <script src="/cloudinary-config.js" onerror="var s=document.createElement('script');s.src='cloudinary-config.js';document.head.appendChild(s);"></script>
-  <script src="/migrated_blogs.js" onerror="var s=document.createElement('script');s.src='migrated_blogs.js';document.head.appendChild(s);"></script>
-  <script src="/blog-store.js" onerror="var s=document.createElement('script');s.src='blog-store.js';document.head.appendChild(s);"></script>
+  <!-- CLOUDINARY & DEFERRED MIGRATED BLOGS SCRIPTS (Never block initial Tasks load) -->
+  <script defer src="/cloudinary-config.js" onerror="var s=document.createElement('script');s.src='cloudinary-config.js';document.head.appendChild(s);"></script>
+  <script defer src="/migrated_blogs.js" onerror="var s=document.createElement('script');s.src='migrated_blogs.js';document.head.appendChild(s);"></script>
+  <script defer src="/blog-store.js" onerror="var s=document.createElement('script');s.src='blog-store.js';document.head.appendChild(s);"></script>
   <script>
     // API BASE (Relative path so Netlify static redirects & local development work seamlessly)
     const API_BASE = '';
@@ -1564,9 +1555,13 @@
       }
     };
 
-    document.addEventListener('DOMContentLoaded', () => {
+    // Lazy-init legacy Website CMS ONLY when user actually opens a CMS tab (prevents startup hang & slow kvdb.io calls)
+    let __legacyCmsLoaded = false;
+    window.__fixflyInitLegacyCms = function() {
+      if (__legacyCmsLoaded) return;
+      __legacyCmsLoaded = true;
       loadInitialData();
-    });
+    };
 
     async function loadInitialData() {
       const defaultExperts = JSON.parse(JSON.stringify(AdminState.experts));
@@ -2791,8 +2786,7 @@
       alert('New verified review published successfully! Synced across web and mobile app.');
     }
 
-    // Initial load of reviews in admin
-    fetchAdminReviews();
+    // Reviews are lazy-loaded when user opens the Website CMS Reviews tab (zero startup overhead)
 
 
     // ==========================================
@@ -2986,6 +2980,6 @@
     }
 
   </script>
-  <script src="/fixfly-admin.js?v=20261206f"></script>
+  <script src="/fixfly-admin.js?v=20261206h"></script>
 </body>
 </html>

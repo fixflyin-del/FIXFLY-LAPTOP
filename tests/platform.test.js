@@ -1090,14 +1090,14 @@ test('19. Redesigned Admin Panel UI/UX structure & synced assets across root, pu
   const rootJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
   const pubHtml = fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8');
   const pubJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8');
-  const apkHtml = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'admin.html'), 'utf8');
-  const apkJs = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8');
+  const apkHtml = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8');
+  const apkJs = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8');
 
-  // Verify exact parity across root, Vercel public/, and Android WebView assets
+  // Verify exact parity across root, Vercel public/, and standalone Admin App WebView assets
   assert.equal(rootHtml, pubHtml, 'public/admin.html must match root admin.html');
-  assert.equal(rootHtml, apkHtml, 'app/src/main/assets/admin.html must match root admin.html');
+  assert.equal(rootHtml, apkHtml, 'admin-app/src/main/assets/admin.html must match root admin.html');
   assert.equal(rootJs, pubJs, 'public/fixfly-admin.js must match root fixfly-admin.js');
-  assert.equal(rootJs, apkJs, 'app/src/main/assets/fixfly-admin.js must match root fixfly-admin.js');
+  assert.equal(rootJs, apkJs, 'admin-app/src/main/assets/fixfly-admin.js must match root fixfly-admin.js');
 
   // Verify App-like Compact Mobile-first UI elements (only compact + icon button in header; NO FAB, NO home CTA, NO Tasks Dashboard text)
   assert.ok(rootHtml.includes('id="admin-bottom-nav"'), 'Admin Panel must include mobile bottom navigation');
@@ -1168,7 +1168,7 @@ test('20. Passwordless Admin Panel (no ID/password gate), Vercel Node 22.x fix, 
   assert.ok(vercelCfg.rewrites.some(r => r.source === '/admin-portal' && r.destination === '/admin.html'), 'vercel.json must route /admin-portal to /admin.html');
 
   // 4) Android Live Preview serves bundled local assets immediately
-  assert.ok(mainAct.includes('shouldInterceptRequest') && mainAct.includes('interceptFixflyLocalAsset'), 'MainActivity.kt must intercept local assets for instant Live Preview');
+  assert.ok(mainAct.includes('shouldInterceptRequest') && mainAct.includes('interceptFixflyUserAsset'), 'MainActivity.kt must intercept local assets for instant Live Preview');
 });
 
 test('21. Pending counts consistency, multi-use direct View Task links, no-login booking lookup & private Admin integration setup', async () => {
@@ -1580,19 +1580,26 @@ test('25. Cloudinary reschedule 2-image hosting, attractive animated Fixfly emai
   assert.ok(emailHtml.includes(photo1) && emailHtml.includes(photo2), 'Reschedule email must display both uploaded Cloudinary photos');
   assert.equal(emailHtml.includes('Or open directly:'), false, 'Email must remain button-only without raw URL line');
 
-  // 5) Android APK dual launcher (User Panel + Admin Panel), deep links & synced cloudinary-config.js
-  const manifest = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
-  assert.ok(manifest.includes('android:name=".MainActivity"') && manifest.includes('android:name=".AdminLauncherActivity"'), 'APK manifest must expose both Fixfly (User) and Fixfly Admin launchers');
-  assert.ok(manifest.includes('android:pathPrefix="/t/"') && manifest.includes('android:pathPrefix="/admin"'), 'APK manifest must support fixfly.in deep links');
+  // 5) Separate User App (:app) & Standalone Admin App (:admin-app) manifests, deep links & synced cloudinary-config.js
+  const userManifest = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.ok(userManifest.includes('android:name=".MainActivity"'), 'User APK manifest must expose MainActivity');
+  assert.equal(userManifest.includes('AdminLauncherActivity'), false, 'User APK must NOT attach AdminLauncherActivity');
+  assert.ok(userManifest.includes('android:pathPrefix="/t/"'), 'User APK manifest must support /t/ tracking deep links');
+
+  const adminManifest = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.ok(adminManifest.includes('android:name=".AdminMainActivity"'), 'Standalone Admin APK manifest must expose AdminMainActivity');
+  assert.ok(adminManifest.includes('android:pathPrefix="/admin"'), 'Admin APK manifest must support /admin deep links');
 
   const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
-  assert.ok(mainKt.includes('AdminLauncherActivity') && mainKt.includes('resolveLaunchUrl') && mainKt.includes('onNewIntent'), 'MainActivity.kt must connect User & Admin launchers + deep links');
+  assert.ok(mainKt.includes('resolveLaunchUrl') && mainKt.includes('onNewIntent'), 'User MainActivity.kt must support deep links');
 
   const rootCld = fs.readFileSync(path.join(ROOT, 'cloudinary-config.js'), 'utf8');
   const pubCld = fs.readFileSync(path.join(ROOT, 'public', 'cloudinary-config.js'), 'utf8');
   const apkCld = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'cloudinary-config.js'), 'utf8');
+  const adminApkCld = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'cloudinary-config.js'), 'utf8');
   assert.equal(rootCld, pubCld, 'public/cloudinary-config.js must match root');
   assert.equal(rootCld, apkCld, 'app/src/main/assets/cloudinary-config.js must match root');
+  assert.equal(rootCld, adminApkCld, 'admin-app/src/main/assets/cloudinary-config.js must match root');
   assert.ok(rootCld.includes('appassets.androidplatform.net'), 'cloudinary-config.js must support Android WebView API_BASE');
 });
 
@@ -1958,7 +1965,9 @@ test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, E
   assert.ok(adminJs.includes('openTaskExpenseModal') && adminJs.includes("action: 'save_task_expense'"), 'Payment page must allow adding/editing expense per completed task');
 
   const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
-  assert.ok(mainKt.includes('if (BuildConfig.DEBUG) "$LOCAL_APP_ORIGIN/admin.html"'), 'Google AI Studio preview (DEBUG build) must launch Fixfly Admin app by default');
+  assert.equal(mainKt.includes('/admin.html'), false, 'User App (:app) must launch ONLY User App without attaching Admin Panel');
+  const adminMainKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
+  assert.ok(adminMainKt.includes('$LOCAL_ADMIN_ORIGIN/admin.html'), 'Standalone Admin App (:admin-app) must launch Admin Panel directly');
 });
 
 test('29. Fast2SMS WhatsApp API strict 6 approved templates, View My Booking URL button parameter, unapproved template blocking, duplicate prevention & secret redaction', async () => {
@@ -2574,4 +2583,91 @@ test('31. Simplified Book Now modal (no issue chips, optional single issue input
   assert.ok(heroSlice.includes('Same Day Visit &amp; Solution') && heroSlice.includes('No Fix No Fees'), 'Desktop Hero booking card must show Same Day Visit & Solution | No Fix No Fees');
   assert.ok(rootAppJs.includes('resetHeroBookingForm'), 'fixfly-app.js must export resetHeroBookingForm for hero confirmation card');
 });
+
+test('32. Superfast Admin tasks_bundle, zero auto-refresh polling, Firestore quota protection, fixfly.in@gmail.com New Task email & separate User/Admin Android apps', async () => {
+  // 1) Creating a new booking automatically queues a "New Task Received" email to fixfly.in@gmail.com
+  const created = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Quota Safe Tester',
+      customerPhone: '9820441122',
+      customerEmail: 'quotatester@example.com',
+      serviceAddress: 'Powai, Mumbai',
+      deviceCategory: 'Laptop',
+      issueSummary: 'Power jack loose'
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const createdBooking = created.data.booking;
+  const adminEmailLog = created.data.notifications && created.data.notifications.adminEmail;
+  assert.ok(adminEmailLog, 'Creating a new booking must trigger adminEmail notification');
+  assert.ok(String(adminEmailLog.recipient || '').includes('fixfly.in@gmail.com'), 'Admin new task email must be sent to fixfly.in@gmail.com');
+  assert.ok(String(adminEmailLog.subject || '').includes('New Task Received'), 'Admin email subject must say New Task Received');
+  assert.ok(String(adminEmailLog.payload && adminEmailLog.payload.html || '').includes('https://fixfly.in/admin'), 'Admin email HTML must link directly to Fixfly Admin Panel');
+
+  // 2) Single-request ultra-fast GET /api/admin?view=tasks_bundle returns everything Admin needs in 1 call
+  const bundle = await reqJson('/api/admin?view=tasks_bundle', {
+    headers: { 'X-Fixfly-Admin': '1' }
+  });
+  assert.equal(bundle.status, 200, JSON.stringify(bundle.data));
+  assert.equal(bundle.data.ok, true);
+  assert.ok(Array.isArray(bundle.data.bookings) && bundle.data.bookings.some(b => b.id === createdBooking.id), 'tasks_bundle must include newly created booking');
+  assert.ok(bundle.data.counts && Number(bundle.data.counts.pending) >= 1, 'tasks_bundle must include accurate pending count');
+  assert.ok(Array.isArray(bundle.data.engineers), 'tasks_bundle must include engineers array');
+  assert.ok(Array.isArray(bundle.data.alerts), 'tasks_bundle must include alerts array');
+  assert.equal(typeof bundle.data.totalEarning, 'number', 'tasks_bundle must include totalEarning');
+  assert.equal(typeof bundle.data.totalProfit, 'number', 'tasks_bundle must include totalProfit');
+
+  // 3) Fast GET /api/bookings?lite=1 returns bookings + counts without N+1 subcollection scans
+  const liteRes = await reqJson('/api/bookings?lite=1&bucket=pending', {
+    headers: { 'X-Fixfly-Admin': '1' }
+  });
+  assert.equal(liteRes.status, 200, JSON.stringify(liteRes.data));
+  assert.equal(liteRes.data.lite, true);
+  assert.ok(Array.isArray(liteRes.data.bookings) && liteRes.data.bookings.some(b => b.id === createdBooking.id));
+
+  // 4) Zero auto-refresh / zero background polling in admin.html & fixfly-admin.js + 60s Firestore cache
+  const rootAdminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.equal(rootAdminHtml.includes('new MutationObserver'), false, 'admin.html must NOT attach a runaway MutationObserver');
+  assert.ok(rootAdminHtml.includes('migrated_blogs.js') && rootAdminHtml.includes('defer'), 'admin.html must defer heavy legacy scripts');
+  assert.ok(rootAdminHtml.includes('__fixflyInitLegacyCms'), 'admin.html must lazy-load legacy CMS kvdb calls only when CMS tab opens');
+
+  const rootAdminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(rootAdminJs.includes('/api/admin?view=tasks_bundle'), 'fixfly-admin.js must bootstrap via single tasks_bundle endpoint');
+  assert.ok(rootAdminJs.includes('AbortController'), 'fixfly-admin.js apiFetch must enforce request timeouts');
+  assert.equal(rootAdminJs.includes('setInterval(pollAdminAlerts'), false, 'Auto-refresh polling interval must be disabled');
+  assert.equal(rootAdminJs.includes("document.addEventListener('visibilitychange'"), false, 'Visibilitychange auto-refresh must be disabled');
+
+  const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+  assert.ok(dbJs.includes('FIRESTORE_CACHE_TTL_MS = 60000') && dbJs.includes('FIRESTORE_QUOTA_EXCEEDED'), 'db.js must use 60s warm cache and friendly quota handling');
+
+  // 5) Complete separation of User App (:app) and Standalone Admin App (:admin-app)
+  const settingsGradle = fs.readFileSync(path.join(ROOT, 'settings.gradle.kts'), 'utf8');
+  assert.ok(settingsGradle.includes('include(":app")') && settingsGradle.includes('include(":admin-app")'), 'settings.gradle.kts must include separate :app and :admin-app modules');
+
+  const userManifest = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.equal(userManifest.includes('AdminLauncherActivity'), false, 'User App must NOT bundle AdminLauncherActivity');
+  assert.equal(userManifest.includes('AdminNewTaskMonitorService'), false, 'User App must NOT bundle Admin background polling service');
+  assert.equal(userManifest.includes('android:pathPrefix="/admin"'), false, 'User App must NOT intercept /admin deep links');
+  assert.equal(fs.existsSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'admin.html')), false, 'User App assets must NOT bundle admin.html');
+  assert.equal(fs.existsSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-admin.js')), false, 'User App assets must NOT bundle fixfly-admin.js');
+
+  const adminBuildGradle = fs.readFileSync(path.join(ROOT, 'admin-app', 'build.gradle.kts'), 'utf8');
+  assert.ok(adminBuildGradle.includes('applicationId = "com.flixfy.admin"'), 'Standalone Admin App must have separate applicationId com.flixfy.admin');
+  const workflowYml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-admin-apk.yml'), 'utf8');
+  assert.ok(workflowYml.includes(':admin-app:assembleDebug'), 'GitHub Actions Admin APK workflow must build :admin-app:assembleDebug');
+
+  // 6) Synced Web & Standalone Admin App assets match root
+  for (const [rel, expected] of [
+    ['public/admin.html', rootAdminHtml],
+    ['admin-app/src/main/assets/admin.html', rootAdminHtml],
+    ['public/fixfly-admin.js', rootAdminJs],
+    ['admin-app/src/main/assets/fixfly-admin.js', rootAdminJs]
+  ]) {
+    assert.equal(fs.readFileSync(path.join(ROOT, rel), 'utf8'), expected, `${rel} must match root copy`);
+  }
+});
+
 

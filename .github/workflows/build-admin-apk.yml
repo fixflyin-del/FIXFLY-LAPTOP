@@ -6,7 +6,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/build-admin-apk.yml'
-      - 'app/**'
+      - 'admin-app/**'
+      - 'admin.html'
+      - 'fixfly-admin.js'
       - 'gradle/**'
       - 'gradlew'
       - 'gradle.properties'
@@ -48,13 +50,13 @@ jobs:
             -dname \
             "CN=Android Debug,O=Android,C=US"
 
-      - name: Build debug APK
-        run: chmod +x ./gradlew && ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Build standalone Fixfly Admin APK
+        run: chmod +x ./gradlew && ./gradlew --no-daemon --stacktrace :admin-app:assembleDebug
 
-      - name: Publish APK artifact
+      - name: Publish Admin APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: fixfly-admin-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: admin-app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

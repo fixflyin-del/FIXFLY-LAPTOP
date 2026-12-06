@@ -19,12 +19,16 @@ const {
 } = require('./_lib/config');
 const { sendJson, sendError, parseQuery, readJsonBody, getIdempotencyKey } = require('./_lib/http');
 
-async function hydrateBooking(booking, { includePrivateAdmin = false } = {}) {
+async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBookingId = null, invoicesById = null } = {}) {
   const [eventsRaw, itemsRaw, invoice, claimsRaw, privateNotesRaw] = await Promise.all([
     db.listSubCollection('bookings', booking.id, 'events'),
     db.listSubCollection('bookings', booking.id, 'items'),
-    booking.invoiceId ? db.getDoc('invoices', booking.invoiceId) : Promise.resolve(null),
-    db.listCollection('warrantyClaims', c => c.bookingId === booking.id),
+    booking.invoiceId
+      ? (invoicesById ? Promise.resolve(invoicesById.get(booking.invoiceId) || null) : db.getDoc('invoices', booking.invoiceId))
+      : Promise.resolve(null),
+    claimsByBookingId
+      ? Promise.resolve(claimsByBookingId.get(booking.id) || [])
+      : db.listCollection('warrantyClaims', c => c.bookingId === booking.id),
     includePrivateAdmin
       ? db.listSubCollection('bookings', booking.id, 'privateAdmin')
       : Promise.resolve(null)
@@ -98,6 +102,40 @@ async function hydrateBooking(booking, { includePrivateAdmin = false } = {}) {
   }
 
   return hydrated;
+}
+
+async function hydrateBookingsBatch(rows, { includePrivateAdmin = false } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const needInvoices = rows.some(b => b && b.invoiceId);
+  const [allClaims, allInvoices] = await Promise.all([
+    db.listCollection('warrantyClaims'),
+    needInvoices ? db.listCollection('invoices') : Promise.resolve([])
+  ]);
+
+  const claimsByBookingId = new Map();
+  for (const c of allClaims) {
+    if (!c || !c.bookingId) continue;
+    if (!claimsByBookingId.has(c.bookingId)) claimsByBookingId.set(c.bookingId, []);
+    claimsByBookingId.get(c.bookingId).push(c);
+  }
+  const invoicesById = new Map();
+  for (const inv of allInvoices) {
+    if (inv && inv.id) invoicesById.set(inv.id, inv);
+  }
+
+  // Bounded concurrency (batch of 8) to keep Firestore RPC latency low and prevent timeouts
+  const out = new Array(rows.length);
+  const BATCH_SIZE = 8;
+  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+    const slice = rows.slice(i, i + BATCH_SIZE);
+    const hydratedSlice = await Promise.all(
+      slice.map(b => hydrateBooking(b, { includePrivateAdmin, claimsByBookingId, invoicesById }))
+    );
+    for (let j = 0; j < hydratedSlice.length; j++) {
+      out[i + j] = hydratedSlice[j];
+    }
+  }
+  return out;
 }
 
 function validateAndComputeBilling(body, todayYmd = getTodayIstYmd()) {
@@ -261,7 +299,7 @@ module.exports = async function handler(req, res) {
 
         const mine = await db.listCollection('bookings', b => customerOwnsBooking(b, customerSession));
         mine.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-        const hydrated = await Promise.all(mine.map(b => hydrateBooking(b, { includePrivateAdmin: false })));
+        const hydrated = await hydrateBookingsBatch(mine, { includePrivateAdmin: false });
         return sendJson(res, 200, { ok: true, bookings: hydrated });
       }
 
@@ -308,7 +346,11 @@ module.exports = async function handler(req, res) {
       }
 
       rows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-      const hydrated = await Promise.all(rows.map(b => hydrateBooking(b, { includePrivateAdmin: true })));
+      const isLite = q.lite === '1' || q.lite === 'true' || q.summary === '1';
+      if (isLite) {
+        return sendJson(res, 200, { ok: true, lite: true, bookings: rows, counts });
+      }
+      const hydrated = await hydrateBookingsBatch(rows, { includePrivateAdmin: true });
       return sendJson(res, 200, { ok: true, bookings: hydrated, counts });
     }
 
@@ -1115,7 +1157,7 @@ module.exports = async function handler(req, res) {
 
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
-    return sendError(res, 500, err.message || 'Bookings request failed.');
+    return sendError(res, err.statusCode || 500, err.message || 'Bookings request failed.');
   }
 };
 

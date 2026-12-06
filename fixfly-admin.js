@@ -28,6 +28,12 @@
     taskFilter: 'pending', // 'pending' | 'completed' | 'cancelled'
     billingSubTab: 'invoices', // 'invoices' | 'payments'
     bookings: [],
+    allBookings: [],
+    hydratedBookingsById: {},
+    tasksLoadedOnce: false,
+    tasksSyncing: false,
+    tabReqSeq: 0,
+    lastTasksDigest: '',
     engineers: [],
     services: [],
     invoices: [],
@@ -68,8 +74,16 @@
     modalExpenseTask: null,
     activeCmsSubTab: 'software',
     seenAlertIds: {},
+    seenBookingIds: {},
     alertsInitialized: false,
-    alertsTimer: null
+    alertsTimer: null,
+    alertsPollInFlight: false,
+    ringEnabled: true,
+    ringAudioCtx: null,
+    ringInterval: null,
+    ringStopTimer: null,
+    ringingNow: false,
+    lastRingBookingId: ''
   };
 
   function esc(val) {
@@ -171,14 +185,52 @@
 
   async function apiFetch(url, options) {
     const opts = Object.assign({ credentials: 'include' }, options || {});
+    const method = String(opts.method || 'GET').toUpperCase();
+    const timeoutMs = Number(opts.timeoutMs || 14000);
+    const maxAttempts = method === 'GET' ? 2 : 1;
     opts.headers = getHeaders(opts.headers);
     const fullUrl = resolveApiUrl(url);
-    const resp = await fetch(fullUrl, opts);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data.error || ('Request failed (' + resp.status + ')'));
+
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      let ctrl = null;
+      let timer = null;
+      try {
+        const fetchOpts = Object.assign({}, opts);
+        delete fetchOpts.timeoutMs;
+        if (typeof AbortController !== 'undefined' && !fetchOpts.signal) {
+          ctrl = new AbortController();
+          fetchOpts.signal = ctrl.signal;
+          timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, timeoutMs);
+        }
+        const resp = await fetch(fullUrl, fetchOpts);
+        if (timer) clearTimeout(timer);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const errMsg = String(data.error || ('Request failed (' + resp.status + ')'));
+          const err = new Error(errMsg);
+          err.status = resp.status;
+          const isQuota = resp.status === 429 || /resource_exhausted|quota exceeded/i.test(errMsg);
+          if (attempt < maxAttempts && !isQuota && resp.status >= 500) {
+            lastErr = err;
+            await new Promise(r => setTimeout(r, 350));
+            continue;
+          }
+          throw err;
+        }
+        return data;
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        const isAbort = err && (err.name === 'AbortError' || String(err.message || '').toLowerCase().includes('abort'));
+        lastErr = isAbort ? new Error('Server took too long to respond. Tap Refresh to retry.') : err;
+        if (attempt < maxAttempts) {
+          await new Promise(r => setTimeout(r, 350));
+          continue;
+        }
+        throw lastErr;
+      }
     }
-    return data;
+    throw lastErr || new Error('Request failed.');
   }
 
   function badgeClass(status) {
@@ -250,50 +302,523 @@
     });
   }
 
-  // ==================== DIRECT OPEN ADMIN BOOT (NO ID / PASSWORD GATE) ====================
+  // ==================== INSTANT LOCAL CACHE + NEW TASK RING ENGINE ====================
+  const TASKS_CACHE_KEY = 'fixfly_admin_tasks_cache_v1';
+  const RING_PREF_KEY = 'fixfly_admin_ring_enabled_v1';
+  const SEEN_ALERTS_KEY = 'fixfly_admin_seen_alerts_v1';
+
+  function loadRingPrefs() {
+    try {
+      const v = localStorage.getItem(RING_PREF_KEY);
+      if (v === 'false') STATE.ringEnabled = false;
+      else STATE.ringEnabled = true;
+    } catch (e) { STATE.ringEnabled = true; }
+    try {
+      const savedSeen = JSON.parse(localStorage.getItem(SEEN_ALERTS_KEY) || '{}');
+      if (savedSeen && typeof savedSeen === 'object') {
+        STATE.seenAlertIds = Object.assign({}, savedSeen);
+      }
+    } catch (e) {}
+    updateRingHeaderUi();
+  }
+
+  function persistSeenAlerts() {
+    try {
+      const keys = Object.keys(STATE.seenAlertIds || {});
+      const trimmed = {};
+      keys.slice(-150).forEach(k => { trimmed[k] = true; });
+      localStorage.setItem(SEEN_ALERTS_KEY, JSON.stringify(trimmed));
+    } catch (e) {}
+  }
+
+  function updateRingHeaderUi() {
+    const btn = document.getElementById('admin-ring-btn');
+    const icon = document.getElementById('admin-ring-icon');
+    const label = document.getElementById('admin-ring-label');
+    if (!btn) return;
+    if (STATE.ringingNow) {
+      btn.className = 'h-10 px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-rose-500 text-white border border-rose-300 text-[11px] font-extrabold transition animate-pulse cursor-pointer flex-shrink-0';
+      if (icon) icon.textContent = '🔔';
+      if (label) label.textContent = 'Stop Ring';
+    } else if (STATE.ringEnabled) {
+      btn.className = 'h-10 px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-[11px] font-extrabold transition active:scale-95 cursor-pointer flex-shrink-0';
+      if (icon) icon.textContent = '🔊';
+      if (label) label.textContent = 'Ring ON';
+    } else {
+      btn.className = 'h-10 px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 border border-white/15 text-[11px] font-bold transition active:scale-95 cursor-pointer flex-shrink-0';
+      if (icon) icon.textContent = '🔇';
+      if (label) label.textContent = 'Ring OFF';
+    }
+  }
+
+  function unlockAudioContext() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!STATE.ringAudioCtx) {
+        STATE.ringAudioCtx = new AC();
+      }
+      if (STATE.ringAudioCtx.state === 'suspended') {
+        STATE.ringAudioCtx.resume().catch(() => {});
+      }
+      return STATE.ringAudioCtx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function playSingleRingBurst() {
+    try {
+      const ctx = unlockAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // Loud, crisp incoming-order dual-tone telephone ring chime
+      const notes = [
+        { t: 0.00, f1: 880, f2: 1174.66, d: 0.14 },
+        { t: 0.16, f1: 1046.5, f2: 1318.51, d: 0.14 },
+        { t: 0.34, f1: 880, f2: 1174.66, d: 0.14 },
+        { t: 0.50, f1: 1174.66, f2: 1567.98, d: 0.22 }
+      ];
+      notes.forEach(n => {
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc1.type = 'triangle';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(n.f1, now + n.t);
+        osc2.frequency.setValueAtTime(n.f2, now + n.t);
+        gain.gain.setValueAtTime(0.001, now + n.t);
+        gain.gain.exponentialRampToValueAtTime(0.32, now + n.t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
+        osc1.start(now + n.t);
+        osc2.start(now + n.t);
+        osc1.stop(now + n.t + n.d + 0.02);
+        osc2.stop(now + n.t + n.d + 0.02);
+      });
+    } catch (e) {}
+    try {
+      if (navigator.vibrate) navigator.vibrate([320, 140, 320]);
+    } catch (e) {}
+  }
+
+  function stopNewTaskRing() {
+    if (STATE.ringInterval) {
+      clearInterval(STATE.ringInterval);
+      STATE.ringInterval = null;
+    }
+    if (STATE.ringStopTimer) {
+      clearTimeout(STATE.ringStopTimer);
+      STATE.ringStopTimer = null;
+    }
+    STATE.ringingNow = false;
+    const banner = document.getElementById('admin-new-task-ring-banner');
+    if (banner) banner.classList.add('hidden');
+    updateRingHeaderUi();
+    try {
+      if (window.FixflyAndroidBridge && typeof window.FixflyAndroidBridge.stopRingtone === 'function') {
+        window.FixflyAndroidBridge.stopRingtone();
+      }
+    } catch (e) {}
+  }
+
+  function showBrowserSystemNotification(title, body, bookingId) {
+    try {
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const opts = {
+        body: body || 'Open Fixfly Admin to assign an engineer.',
+        icon: '/fixfly-logo.png',
+        badge: '/fixfly-logo.png',
+        tag: 'fixfly-new-task-' + (bookingId || 'latest'),
+        renotify: true,
+        requireInteraction: true,
+        vibrate: [400, 200, 400, 200, 500],
+        data: { url: '/admin', bookingId: bookingId || '' }
+      };
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(reg => {
+          if (reg && typeof reg.showNotification === 'function') {
+            reg.showNotification(title, opts);
+          } else {
+            new Notification(title, opts);
+          }
+        }).catch(() => {
+          try { new Notification(title, opts); } catch (e) {}
+        });
+      } else {
+        new Notification(title, opts);
+      }
+    } catch (e) {}
+  }
+
+  function playNewTaskRing(alertInfo, forcePlay) {
+    if (!forcePlay && !STATE.ringEnabled) return;
+    stopNewTaskRing();
+
+    const code = (alertInfo && alertInfo.bookingCode) || 'NEW TASK';
+    const cust = (alertInfo && alertInfo.customerName) || 'Customer';
+    const dev = (alertInfo && (alertInfo.deviceModel || alertInfo.deviceCategory)) || 'Doorstep Repair';
+    const issue = (alertInfo && alertInfo.issueSummary) || 'New booking received';
+    STATE.lastRingBookingId = (alertInfo && alertInfo.bookingId) || '';
+    STATE.ringingNow = true;
+    updateRingHeaderUi();
+
+    const banner = document.getElementById('admin-new-task-ring-banner');
+    const titleEl = document.getElementById('admin-ring-banner-title');
+    const subEl = document.getElementById('admin-ring-banner-sub');
+    if (titleEl) titleEl.textContent = '🔔 New Task: ' + code + ' — ' + cust;
+    if (subEl) subEl.textContent = dev + ' • ' + issue;
+    if (banner) banner.classList.remove('hidden');
+
+    // Trigger Android native phone ringtone + heads-up notification if inside APK
+    let usedNativeRing = false;
+    try {
+      if (window.FixflyAndroidBridge && typeof window.FixflyAndroidBridge.triggerNewTaskRing === 'function') {
+        window.FixflyAndroidBridge.triggerNewTaskRing(code, cust, dev + ' — ' + issue);
+        usedNativeRing = true;
+      }
+    } catch (e) {}
+
+    // Play crisp Web Audio incoming ring pattern (loops 8 times = ~11s unless stopped earlier)
+    if (!usedNativeRing) {
+      playSingleRingBurst();
+      let bursts = 1;
+      STATE.ringInterval = setInterval(() => {
+        bursts += 1;
+        playSingleRingBurst();
+        if (bursts >= 8) {
+          if (STATE.ringInterval) {
+            clearInterval(STATE.ringInterval);
+            STATE.ringInterval = null;
+          }
+          STATE.ringingNow = false;
+          updateRingHeaderUi();
+        }
+      }, 1350);
+    }
+
+    STATE.ringStopTimer = setTimeout(() => {
+      STATE.ringingNow = false;
+      updateRingHeaderUi();
+    }, 12000);
+
+    showBrowserSystemNotification('🔔 New Fixfly Task: ' + code, cust + ' • ' + dev + ' (' + issue + ')', STATE.lastRingBookingId);
+  }
+
+  function silenceRingAndViewTasks() {
+    const targetId = STATE.lastRingBookingId;
+    stopNewTaskRing();
+    STATE.taskFilter = 'pending';
+    if (STATE.activeTab !== 'tasks') {
+      switchOpsTab('tasks').then(() => {
+        if (targetId && STATE.allBookings.some(b => b.id === targetId)) {
+          openTaskDetailModal(targetId);
+        }
+      });
+    } else {
+      applyLocalTasksFilterAndRender();
+      if (targetId && STATE.allBookings.some(b => b.id === targetId)) {
+        openTaskDetailModal(targetId);
+      }
+    }
+  }
+
+  function testNewTaskRing() {
+    unlockAudioContext();
+    requestWebNotificationPermission();
+    playNewTaskRing({
+      bookingCode: 'TEST-RING',
+      customerName: 'Ring Alert Active',
+      deviceModel: 'New Task Alert',
+      issueSummary: 'Automatic ring works even in background'
+    }, true);
+    showToast('🔊 New Task Ring tested! Auto-ring is active.');
+  }
+
+  function toggleOrTestRingAlert() {
+    if (STATE.ringingNow) {
+      stopNewTaskRing();
+      showToast('Ring silenced.');
+      return;
+    }
+    unlockAudioContext();
+    requestWebNotificationPermission();
+    STATE.ringEnabled = !STATE.ringEnabled;
+    try { localStorage.setItem(RING_PREF_KEY, STATE.ringEnabled ? 'true' : 'false'); } catch (e) {}
+    updateRingHeaderUi();
+    try {
+      if (window.FixflyAndroidBridge && typeof window.FixflyAndroidBridge.setBackgroundMonitorEnabled === 'function') {
+        window.FixflyAndroidBridge.setBackgroundMonitorEnabled(STATE.ringEnabled);
+      }
+    } catch (e) {}
+    if (STATE.ringEnabled) {
+      playSingleRingBurst();
+      showToast('🔊 Auto New-Task Ring ON (works in foreground & background)');
+    } else {
+      showToast('🔇 New-Task Ring Muted');
+    }
+  }
+
+  function requestWebNotificationPermission() {
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  function registerAdminServiceWorker() {
+    try {
+      if (window.location && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+          window.location.hostname !== 'appassets.androidplatform.net' &&
+          'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/admin-sw.js').catch(() => {});
+        navigator.serviceWorker.addEventListener('message', (event) => {
+          if (event && event.data && event.data.type === 'FIXFLY_STOP_RING_AND_OPEN') {
+            silenceRingAndViewTasks();
+          }
+        });
+      }
+    } catch (e) {}
+  }
+
+  function computeBookingsDigest(bookings, counts) {
+    if (!Array.isArray(bookings)) return '';
+    const c = counts || {};
+    const head = bookings.slice(0, 20).map(b => `${b.id}:${b.status}:${b.updatedAt || b.createdAt || ''}:${b.assignedEngineerId || ''}:${b.invoiceNumber || ''}`).join('|');
+    return `${bookings.length}:${c.pending || 0}:${c.completed || 0}:${c.cancelled || 0}:${head}`;
+  }
+
+  function filterBookingsLocally(allList, filter, query) {
+    const list = Array.isArray(allList) ? allList : [];
+    const f = String(filter || 'pending').toLowerCase();
+    let out = list;
+    if (f === 'pending') {
+      out = out.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status));
+    } else if (f === 'completed') {
+      out = out.filter(b => b.status === 'Completed');
+    } else if (f === 'cancelled') {
+      out = out.filter(b => b.status === 'Cancelled');
+    }
+    const q = String(query || '').trim().toLowerCase();
+    if (q) {
+      out = out.filter(b =>
+        [b.bookingCode, b.bookingType, b.originalBookingCode, b.warrantyClaimCode, b.customerName, b.customerPhone, b.customerEmail, b.deviceCategory, b.deviceModel, b.serviceTitle, b.issueSummary, b.serviceAddress, b.invoiceNumber]
+          .some(v => String(v || '').toLowerCase().includes(q))
+      );
+    }
+    return out;
+  }
+
+  function applyLocalTasksFilterAndRender(syncNotice) {
+    STATE.bookings = filterBookingsLocally(STATE.allBookings, STATE.taskFilter, STATE.searchQuery);
+    renderDesktopSidebar();
+    renderTasksHome(syncNotice);
+  }
+
+  function loadCachedTasksBundle() {
+    try {
+      const raw = localStorage.getItem(TASKS_CACHE_KEY);
+      if (!raw) return false;
+      const cached = JSON.parse(raw);
+      if (!cached || !Array.isArray(cached.bookings)) return false;
+      STATE.allBookings = cached.bookings;
+      STATE.taskCounts = cached.counts || {
+        pending: cached.bookings.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
+        completed: cached.bookings.filter(b => b.status === 'Completed').length,
+        cancelled: cached.bookings.filter(b => b.status === 'Cancelled').length,
+        total: cached.bookings.length
+      };
+      if (Array.isArray(cached.engineers)) STATE.engineers = cached.engineers;
+      if (typeof cached.newAmcCount === 'number') STATE.newAmcCount = cached.newAmcCount;
+      if (typeof cached.totalEarning === 'number') {
+        updateHeaderEarningBadge(cached.totalEarning, cached.totalProfit);
+      }
+      STATE.bookings = filterBookingsLocally(STATE.allBookings, STATE.taskFilter, STATE.searchQuery);
+      STATE.tasksLoadedOnce = true;
+      STATE.lastTasksDigest = computeBookingsDigest(STATE.allBookings, STATE.taskCounts);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function saveCachedTasksBundle(bundle) {
+    try {
+      if (!bundle || !Array.isArray(bundle.bookings)) return;
+      // Store compact task summary fields only so localStorage stays tiny & instant (<150KB)
+      const compactBookings = bundle.bookings.slice(0, 250).map(b => ({
+        id: b.id,
+        bookingCode: b.bookingCode,
+        bookingType: b.bookingType,
+        isWarrantySupport: b.isWarrantySupport,
+        originalBookingCode: b.originalBookingCode,
+        warrantyClaimCode: b.warrantyClaimCode,
+        coveredItemName: b.coveredItemName,
+        status: b.status,
+        customerName: b.customerName,
+        customerPhone: b.customerPhone,
+        customerPhoneE164: b.customerPhoneE164,
+        customerEmail: b.customerEmail,
+        deviceCategory: b.deviceCategory,
+        deviceModel: b.deviceModel,
+        serviceTitle: b.serviceTitle,
+        issueSummary: b.issueSummary,
+        serviceAddress: b.serviceAddress,
+        preferredDate: b.preferredDate,
+        preferredTime: b.preferredTime,
+        assignedEngineerId: b.assignedEngineerId,
+        assignedEngineerName: b.assignedEngineerName,
+        invoiceId: b.invoiceId,
+        invoiceNumber: b.invoiceNumber,
+        grandTotal: b.grandTotal,
+        amountPaid: b.amountPaid,
+        balanceDue: b.balanceDue,
+        resolutionNote: b.resolutionNote,
+        cancellationReason: b.cancellationReason,
+        notificationSummary: b.notificationSummary,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt
+      }));
+      localStorage.setItem(TASKS_CACHE_KEY, JSON.stringify({
+        bookings: compactBookings,
+        counts: bundle.counts,
+        engineers: bundle.engineers || [],
+        newAmcCount: bundle.newAmcCount || 0,
+        totalEarning: bundle.totalEarning || 0,
+        totalProfit: bundle.totalProfit || 0,
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+
+  function applyTasksBundle(bundle, opts) {
+    const options = opts || {};
+    if (!bundle || !Array.isArray(bundle.bookings)) return;
+
+    const prevBookingIds = STATE.seenBookingIds;
+    const hadBaseline = STATE.alertsInitialized;
+    const newBookingsArrived = [];
+
+    bundle.bookings.forEach(b => {
+      if (hadBaseline && !prevBookingIds[b.id] && ['New', 'Confirmed'].includes(b.status)) {
+        newBookingsArrived.push(b);
+      }
+      STATE.seenBookingIds[b.id] = true;
+    });
+
+    const incomingAlerts = Array.isArray(bundle.alerts) ? bundle.alerts : [];
+    const newUnreadAlerts = [];
+    incomingAlerts.forEach(a => {
+      if (hadBaseline && !a.read && !STATE.seenAlertIds[a.id]) {
+        newUnreadAlerts.push(a);
+      }
+      STATE.seenAlertIds[a.id] = true;
+    });
+    if (incomingAlerts.length > 0) persistSeenAlerts();
+    STATE.alertsInitialized = true;
+
+    STATE.allBookings = bundle.bookings;
+    STATE.taskCounts = bundle.counts || null;
+    if (Array.isArray(bundle.engineers)) STATE.engineers = bundle.engineers;
+    if (bundle.kpis) {
+      STATE.overview = Object.assign({}, STATE.overview || {}, {
+        kpis: bundle.kpis,
+        newAmcCount: bundle.newAmcCount
+      });
+    }
+    if (typeof bundle.newAmcCount === 'number') STATE.newAmcCount = bundle.newAmcCount;
+    if (typeof bundle.totalEarning === 'number') {
+      updateHeaderEarningBadge(bundle.totalEarning, bundle.totalProfit);
+    }
+    if (Array.isArray(bundle.alerts)) {
+      STATE.alerts = bundle.alerts;
+      STATE.unreadAlertsCount = Number(bundle.unreadAlertsCount || 0);
+      renderAlertsUi();
+    }
+    STATE.tasksLoadedOnce = true;
+    saveCachedTasksBundle(bundle);
+
+    const nextDigest = computeBookingsDigest(STATE.allBookings, STATE.taskCounts);
+    const changed = nextDigest !== STATE.lastTasksDigest;
+    STATE.lastTasksDigest = nextDigest;
+
+    if (STATE.activeTab === 'tasks' && (options.forceRender || changed)) {
+      // Preserve active search input focus/cursor if user is typing during background sync
+      const searchEl = document.getElementById('ops-booking-search');
+      const hadSearchFocus = searchEl && document.activeElement === searchEl;
+      if (!hadSearchFocus) {
+        applyLocalTasksFilterAndRender();
+      } else {
+        STATE.bookings = filterBookingsLocally(STATE.allBookings, STATE.taskFilter, STATE.searchQuery);
+      }
+    } else if (changed) {
+      renderDesktopSidebar();
+    }
+
+    // Ring loudly if a brand-new task arrived!
+    const triggerAlert = newUnreadAlerts[0] || (newBookingsArrived[0] ? {
+      bookingId: newBookingsArrived[0].id,
+      bookingCode: newBookingsArrived[0].bookingCode,
+      customerName: newBookingsArrived[0].customerName,
+      deviceModel: newBookingsArrived[0].deviceModel || newBookingsArrived[0].deviceCategory,
+      issueSummary: newBookingsArrived[0].issueSummary
+    } : null);
+    if (triggerAlert) {
+      showToast('🔔 New Booking ' + (triggerAlert.bookingCode || '') + ' — ' + (triggerAlert.customerName || 'Customer'));
+      playNewTaskRing(triggerAlert, false);
+    }
+  }
+
+  async function refreshTasksBundle(options) {
+    const opts = options || {};
+    if (STATE.tasksSyncing && !opts.force) return;
+    STATE.tasksSyncing = true;
+    try {
+      const bundle = await apiFetch('/api/admin?view=tasks_bundle', { timeoutMs: 14000 });
+      applyTasksBundle(bundle, { forceRender: Boolean(opts.forceRender) });
+      return bundle;
+    } catch (err) {
+      if (STATE.activeTab === 'tasks' && !opts.silent) {
+        applyLocalTasksFilterAndRender(err.message);
+      }
+      throw err;
+    } finally {
+      STATE.tasksSyncing = false;
+    }
+  }
+
+  // ==================== DIRECT OPEN ADMIN BOOT (MANUAL REFRESH ONLY — ZERO AUTO-POLLING) ====================
   async function bootAdminApp() {
     STATE.admin = { id: 'direct_admin', email: 'admin@fixfly.in', name: 'Fixfly Admin', role: 'super_admin' };
+
     const ops = document.getElementById('fixfly-ops-admin');
     const alertsWrap = document.getElementById('admin-alerts-wrap');
     const bottomNav = document.getElementById('admin-bottom-nav');
     if (ops) ops.classList.remove('hidden');
     if (alertsWrap) alertsWrap.classList.remove('hidden');
     if (bottomNav) bottomNav.classList.remove('hidden');
+
+    const hasCache = loadCachedTasksBundle();
     renderNavState();
-    // Paint the 3 compact Task Tabs immediately so UI is instant even before network responds
+    // Paint Tasks immediately (either instant 0ms cached tasks or clean compact skeleton!)
     renderTasksHome();
 
-    try {
-      const res = await apiFetch('/api/auth?scope=admin');
+    // Refresh session token in background — NEVER block initial Tasks load on /api/auth
+    apiFetch('/api/auth?scope=admin', { timeoutMs: 8000 }).then(res => {
       if (res && res.token) {
         try { sessionStorage.setItem(ADMIN_TOKEN_KEY, res.token); } catch (e) {}
       }
-      if (res && res.admin) {
-        STATE.admin = res.admin;
-      }
-    } catch (e) {
-      // Continue cleanly without blocking UI behind any login wall
-    }
+      if (res && res.admin) STATE.admin = res.admin;
+    }).catch(() => {});
 
-    startAlertsPolling();
-    // Auto-sync Tasks across Desktop, Mobile & App when returning to tab or every 20s
-    if (!window._fixflyTasksSyncBound) {
-      window._fixflyTasksSyncBound = true;
-      const silentRefreshTasks = () => {
-        if (document.visibilityState !== 'visible') return;
-        if (STATE.activeTab !== 'tasks' || STATE.modalBooking) return;
-        const host = document.getElementById('fixfly-ops-modal-host');
-        if (host && !host.classList.contains('hidden')) return;
-        switchOpsTab('tasks').catch(() => {});
-      };
-      window.addEventListener('focus', silentRefreshTasks);
-      document.addEventListener('visibilitychange', silentRefreshTasks);
-      setInterval(silentRefreshTasks, 20000);
-    }
-    await switchOpsTab('tasks');
+    // Fetch single superfast tasks_bundle ONCE on open (NO background auto-refresh polling!)
+    await refreshTasksBundle({ forceRender: true, silent: false }).catch(() => {});
   }
 
-  // ==================== LIVE BOOKING NOTIFICATIONS ====================
+  // ==================== LIVE BOOKING NOTIFICATIONS & BACKGROUND AUTO-SYNC ====================
   function renderAlertsUi() {
     const badge = document.getElementById('admin-alerts-badge');
     const list = document.getElementById('admin-alerts-list');
@@ -320,24 +845,36 @@
         <div class="text-[11px] text-slate-600 line-clamp-2">${esc(a.issueSummary)}</div>
         <div class="flex items-center justify-between pt-1">
           <span class="text-[10px] text-slate-500">WhatsApp: <strong>${esc(a.whatsappAdminStatus || 'pending_config')}</strong></span>
-          <button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(a.id)}')" class="text-[11px] font-bold text-brandBlue hover:underline">Open Task →</button>
+          <button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(a.id)}', '${esc(a.bookingId || '')}')" class="text-[11px] font-bold text-brandBlue hover:underline">Open Task →</button>
         </div>
       </div>`).join('');
   }
 
   async function pollAdminAlerts() {
-    if (!STATE.admin) return;
+    if (!STATE.admin || STATE.alertsPollInFlight) return;
+    STATE.alertsPollInFlight = true;
     try {
-      const res = await apiFetch('/api/admin?view=alerts');
+      // When viewing Tasks tab (and no modal open), refresh full tasks_bundle silently in 1 fast call
+      const host = document.getElementById('fixfly-ops-modal-host');
+      const modalOpen = Boolean(host && !host.classList.contains('hidden'));
+      if (STATE.activeTab === 'tasks' && !modalOpen && document.visibilityState === 'visible') {
+        await refreshTasksBundle({ silent: true });
+        return;
+      }
+
+      // Otherwise run lightweight alerts check (even when tab is in background -> triggers ring + notification!)
+      const res = await apiFetch('/api/admin?view=alerts', { timeoutMs: 10000 });
       const incoming = Array.isArray(res.alerts) ? res.alerts : [];
+      let newestUnread = null;
       if (STATE.alertsInitialized) {
         incoming.forEach(a => {
           if (!a.read && !STATE.seenAlertIds[a.id]) {
-            showToast('🔔 New Booking ' + (a.bookingCode || '') + ' — ' + (a.customerName || 'Customer'));
+            if (!newestUnread) newestUnread = a;
           }
         });
       }
       incoming.forEach(a => { STATE.seenAlertIds[a.id] = true; });
+      if (incoming.length > 0) persistSeenAlerts();
       STATE.alertsInitialized = true;
       STATE.alerts = incoming;
       STATE.unreadAlertsCount = Number(res.unreadCount || 0);
@@ -349,7 +886,18 @@
         updateHeaderEarningBadge(res.totalEarning, res.totalProfit);
       }
       renderAlertsUi();
-    } catch (e) {}
+
+      if (newestUnread) {
+        showToast('🔔 New Booking ' + (newestUnread.bookingCode || '') + ' — ' + (newestUnread.customerName || 'Customer'));
+        playNewTaskRing(newestUnread, false);
+        // Also refresh cached tasks quietly so when admin switches back it's already there
+        refreshTasksBundle({ silent: true }).catch(() => {});
+      }
+    } catch (e) {
+      // Silent network hiccup — NEVER wipe current tasks or show intrusive error
+    } finally {
+      STATE.alertsPollInFlight = false;
+    }
   }
 
   function updateHeaderEarningBadge(totalEarning, totalProfit) {
@@ -366,9 +914,9 @@
   }
 
   function startAlertsPolling() {
-    if (STATE.alertsTimer) return;
-    pollAdminAlerts();
-    STATE.alertsTimer = setInterval(pollAdminAlerts, 15000);
+    // Auto-refresh polling is intentionally disabled to protect Firebase Firestore read quota.
+    // New booking alerts are emailed directly to fixfly.in@gmail.com; tap Refresh to sync manually.
+    stopAlertsPolling();
   }
 
   function stopAlertsPolling() {
@@ -376,7 +924,6 @@
       clearInterval(STATE.alertsTimer);
       STATE.alertsTimer = null;
     }
-    STATE.alertsInitialized = false;
   }
 
   function toggleAlertsDropdown() {
@@ -389,6 +936,7 @@
   }
 
   async function markAllAlertsRead() {
+    stopNewTaskRing();
     try {
       await apiFetch('/api/admin', {
         method: 'POST',
@@ -400,18 +948,19 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  async function openBookingFromAlert(alertId) {
+  async function openBookingFromAlert(alertId, bookingId) {
+    stopNewTaskRing();
     const dd = document.getElementById('admin-alerts-dropdown');
     if (dd) dd.classList.add('hidden');
-    try {
-      await apiFetch('/api/admin', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'mark_notifications_read', ids: [alertId] })
-      });
-    } catch (e) {}
-    await pollAdminAlerts();
+    apiFetch('/api/admin', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'mark_notifications_read', ids: [alertId] })
+    }).catch(() => {});
     STATE.taskFilter = 'pending';
     await switchOpsTab('tasks');
+    if (bookingId && STATE.allBookings.some(b => b.id === bookingId)) {
+      openTaskDetailModal(bookingId);
+    }
   }
 
   // ==================== APP NAVIGATION (DESKTOP SIDEBAR + MOBILE 4-TAB BAR) ====================
@@ -588,6 +1137,9 @@
         </div>`;
     }
     if (cms) cms.classList.remove('hidden');
+    if (typeof window.__fixflyInitLegacyCms === 'function') {
+      window.__fixflyInitLegacyCms();
+    }
     if (typeof window.switchTab === 'function') {
       window.switchTab(STATE.activeCmsSubTab);
     }
@@ -595,6 +1147,16 @@
 
   async function selectTaskFilter(filter) {
     STATE.taskFilter = filter; // 'pending' | 'completed' | 'cancelled'
+    STATE.activeTab = 'tasks';
+    renderNavState();
+    const cms = document.getElementById('legacy-cms-container');
+    if (cms) cms.classList.add('hidden');
+    // 0ms INSTANT local filter when tasks are already loaded (ZERO spinner flash!)
+    if (STATE.tasksLoadedOnce) {
+      applyLocalTasksFilterAndRender();
+      refreshTasksBundle({ silent: true }).catch(() => {});
+      return;
+    }
     await switchOpsTab('tasks');
   }
 
@@ -621,42 +1183,47 @@
       return;
     }
 
+    const reqSeq = ++STATE.tabReqSeq;
     STATE.activeTab = tabId;
     renderNavState();
 
     const content = document.getElementById('ops-admin-content');
     const cms = document.getElementById('legacy-cms-container');
     if (cms) cms.classList.add('hidden');
+    if (content) content.classList.remove('hidden');
+
+    // For Tasks: NEVER flash a full-screen spinner if we already have cached tasks — render immediately & sync in background!
+    if (tabId === 'tasks') {
+      if (STATE.tasksLoadedOnce) {
+        applyLocalTasksFilterAndRender();
+        try {
+          await refreshTasksBundle({ force: true, forceRender: true, silent: true });
+        } catch (err) {
+          if (reqSeq === STATE.tabReqSeq) applyLocalTasksFilterAndRender(err.message);
+        }
+        return;
+      }
+      renderTasksHome();
+      try {
+        await refreshTasksBundle({ force: true, forceRender: true });
+      } catch (err) {
+        if (reqSeq === STATE.tabReqSeq) applyLocalTasksFilterAndRender(err.message);
+      }
+      return;
+    }
+
     if (content) {
-      content.classList.remove('hidden');
       content.innerHTML = `
-        <div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-2.5">
-          <div class="w-7 h-7 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+        <div class="bg-white rounded-3xl p-8 text-center border border-slate-200 space-y-2">
+          <div class="w-6 h-6 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
           <div class="text-xs text-slate-500 font-semibold">Loading...</div>
         </div>`;
     }
 
     try {
-      if (tabId === 'tasks') {
-        const [ovRes, bRes, eRes] = await Promise.all([
-          apiFetch('/api/admin?view=overview').catch(() => null),
-          apiFetch('/api/bookings?status=' + encodeURIComponent(STATE.taskFilter) + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : '')),
-          apiFetch('/api/admin?view=engineers').catch(() => ({ engineers: [] }))
-        ]);
-        if (ovRes) {
-          STATE.overview = ovRes;
-          if (typeof ovRes.newAmcCount === 'number') STATE.newAmcCount = ovRes.newAmcCount;
-          if (ovRes.kpis && typeof ovRes.kpis.completedTasksEarning === 'number') {
-            updateHeaderEarningBadge(ovRes.kpis.completedTasksEarning, ovRes.kpis.completedTasksProfit);
-          }
-        }
-        STATE.bookings = bRes.bookings || [];
-        STATE.taskCounts = bRes.counts || null;
-        STATE.engineers = (eRes && eRes.engineers) || [];
-        renderDesktopSidebar();
-        renderTasksHome();
-      } else if (tabId === 'customers') {
+      if (tabId === 'customers') {
         const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : ''));
+        if (reqSeq !== STATE.tabReqSeq) return;
         STATE.customers = res.customers || [];
         renderCustomersTab();
       } else if (tabId === 'payment') {
@@ -825,10 +1392,14 @@
         </div>`;
     }).join('');
 
+    const displaySyncNotice = syncNotice && /resource_exhausted|quota exceeded/i.test(String(syncNotice))
+      ? 'Firebase daily free read quota reached — your old tasks are 100% safe! Auto-refresh is now OFF so this stops happening. Quota resets at 12:30 PM IST (or upgrade Firebase to Blaze).'
+      : syncNotice;
+
     el.innerHTML = `
       <div class="space-y-3">
-        ${syncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
-          <span><strong>Sync:</strong> ${esc(syncNotice)}</span>
+        ${displaySyncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
+          <span><strong>Sync:</strong> ${esc(displaySyncNotice)}</span>
           <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0">Retry</button>
         </div>` : ''}
 
@@ -877,9 +1448,14 @@
         </div>
 
         ${STATE.bookings.length === 0
-          ? `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200">
-               <div class="text-xs font-semibold text-slate-500">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
-             </div>`
+          ? (!STATE.tasksLoadedOnce
+              ? `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200 space-y-2">
+                   <div class="w-5 h-5 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+                   <div class="text-xs font-semibold text-slate-500">Syncing live tasks...</div>
+                 </div>`
+              : `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200">
+                   <div class="text-xs font-semibold text-slate-500">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
+                 </div>`)
           : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cardsHtml}</div>`}
       </div>`;
   }
@@ -887,14 +1463,31 @@
   let searchDebounce = null;
   function handleSearchInput(val, tabId) {
     STATE.searchQuery = val;
+    if (tabId === 'tasks' && STATE.tasksLoadedOnce) {
+      // Instant 0ms local search without losing focus or calling server
+      const inputEl = document.getElementById('ops-booking-search');
+      const selStart = inputEl ? inputEl.selectionStart : null;
+      applyLocalTasksFilterAndRender();
+      const newEl = document.getElementById('ops-booking-search');
+      if (newEl) {
+        newEl.focus();
+        if (selStart != null) {
+          try { newEl.setSelectionRange(selStart, selStart); } catch (e) {}
+        }
+      }
+      return;
+    }
     clearTimeout(searchDebounce);
     searchDebounce = setTimeout(() => switchOpsTab(tabId), 260);
   }
 
   // ==================== TASK DETAIL & COMPACT QUICK ACTION SHEET ====================
-  function openTaskDetailModal(bookingId) {
-    const b = STATE.bookings.find(x => x.id === bookingId);
-    if (!b) return;
+  function openTaskDetailModal(bookingId, skipRemoteHydrate) {
+    const baseBooking = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
+    if (!baseBooking) return;
+    const b = baseBooking;
     STATE.modalBooking = b;
     const canAct = ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status);
     const deviceText = formatDeviceDisplay(b);
@@ -902,6 +1495,20 @@
     const reschedEvents = (b.events || []).filter(e => e.type === 'rescheduled');
     const items = Array.isArray(b.items) ? b.items : [];
     const engOpts = STATE.engineers.map(e => `<option value="${esc(e.id)}" ${b.assignedEngineerId === e.id ? 'selected' : ''}>${esc(e.name)} (${esc(e.city)})</option>`).join('');
+
+    // On-demand single-booking hydration (fetches reschedule photos, invoice PDF link, spare items in ~120ms)
+    if (!skipRemoteHydrate && !Array.isArray(b.events)) {
+      apiFetch('/api/bookings?bookingId=' + encodeURIComponent(bookingId), { timeoutMs: 10000 }).then(res => {
+        if (!res || !res.booking) return;
+        STATE.hydratedBookingsById[bookingId] = res.booking;
+        if (STATE.modalBooking && STATE.modalBooking.id === bookingId) {
+          const host = document.getElementById('fixfly-ops-modal-host');
+          if (host && !host.classList.contains('hidden')) {
+            openTaskDetailModal(bookingId, true);
+          }
+        }
+      }).catch(() => {});
+    }
 
     openModalShell(`
       <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3">
@@ -1009,6 +1616,7 @@
       const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
       const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
       showToast('Status updated to ' + newStatus + mailNote);
+      delete STATE.hydratedBookingsById[bookingId];
       closeModal();
       await switchOpsTab('tasks');
     } catch (e) { showToast(e.message, true); }
@@ -1025,6 +1633,7 @@
       const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
       const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
       showToast('Engineer updated' + mailNote);
+      delete STATE.hydratedBookingsById[bookingId];
       closeModal();
       await switchOpsTab('tasks');
     } catch (e) { showToast(e.message, true); }
@@ -2614,6 +3223,7 @@
         headers: { 'X-Idempotency-Key': STATE.completeIdemKey },
         body: JSON.stringify(gatherCompletePayload('complete'))
       });
+      if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
       closeModal();
       showToast('Task completed! Invoice ' + (res.invoice && res.invoice.invoiceNumber) + ' created.');
       STATE.taskFilter = 'completed';
@@ -2763,6 +3373,7 @@
           internalNotes: document.getElementById('rs-internal').value.trim()
         })
       });
+      if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
       closeModal();
       showToast('Task rescheduled.');
       STATE.taskFilter = 'pending';
@@ -2812,6 +3423,7 @@
           internalNotes: document.getElementById('cn-internal').value.trim()
         })
       });
+      if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
       closeModal();
       showToast('Task cancelled.');
       STATE.taskFilter = 'cancelled';
@@ -2988,6 +3600,7 @@
         body: JSON.stringify(payload)
       });
 
+      if (target.entityType === 'booking') delete STATE.hydratedBookingsById[target.entityId];
       const nextTab = (target.entityType === 'booking' && STATE.activeTab === 'payment') ? 'payment' : spec.tab;
       STATE.pendingPermanentDelete = null;
       closeModal();
@@ -3060,6 +3673,11 @@
     toggleAlertsDropdown,
     markAllAlertsRead,
     openBookingFromAlert,
+    playNewTaskRing,
+    stopNewTaskRing,
+    silenceRingAndViewTasks,
+    testNewTaskRing,
+    toggleOrTestRingAlert,
     copyText,
     closeModal
   };

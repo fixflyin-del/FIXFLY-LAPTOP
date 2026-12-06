@@ -229,7 +229,14 @@ async function getResolvedNotificationConfig() {
   const fast2smsSenderNumber = String(process.env.FAST2SMS_SENDER_NUMBER || saved.fast2smsSenderNumber || '').trim();
   const fast2smsPhoneNumberId = String(process.env.FAST2SMS_PHONE_NUMBER_ID || saved.fast2smsPhoneNumberId || '').trim();
   const whatsappAdminRecipients = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || saved.whatsappAdminRecipients || '').trim();
-  const adminAlertEmails = String(process.env.ADMIN_ALERT_EMAILS || saved.adminAlertEmails || '').trim();
+  const DEFAULT_ADMIN_ALERT_EMAIL = 'fixfly.in@gmail.com';
+  const rawAdminEmails = String(process.env.ADMIN_ALERT_EMAILS || saved.adminAlertEmails || DEFAULT_ADMIN_ALERT_EMAIL).trim();
+  const adminEmailList = Array.from(new Set(
+    [DEFAULT_ADMIN_ALERT_EMAIL].concat(
+      rawAdminEmails.split(/[,\s;]+/).map(e => normalizeEmail(e)).filter(Boolean)
+    )
+  ));
+  const adminAlertEmails = adminEmailList.join(', ');
   const { map: whatsappTemplatesMap, list: whatsappTemplatesList } = resolveWhatsappTemplates(saved.whatsappTemplates);
 
   return {
@@ -255,11 +262,17 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
   const cfg = await getResolvedNotificationConfig();
   const from = cfg.emailFrom;
   const replyTo = cfg.emailReplyTo;
+  const toList = Array.from(new Set(
+    (Array.isArray(to) ? to : String(to || '').split(/[,;]+/))
+      .map(v => String(v || '').trim())
+      .filter(Boolean)
+  ));
+  if (!toList.length) return { provider: 'unconfigured', pendingConfig: true };
 
   if (cfg.resendApiKey) {
     const resendPayload = {
       from,
-      to: Array.isArray(to) ? to : [to],
+      to: toList,
       subject,
       html,
       text
@@ -293,7 +306,7 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
     });
     const info = await transporter.sendMail({
       from,
-      to,
+      to: toList.join(', '),
       replyTo,
       subject,
       text,
@@ -1254,17 +1267,32 @@ async function notifyBookingEvent(eventKey, {
   }
 
   const resolvedNotifCfg = await getResolvedNotificationConfig();
-  const adminAlertTo = resolvedNotifCfg.adminAlertEmails;
+  const adminAlertTo = resolvedNotifCfg.adminAlertEmails || 'fixfly.in@gmail.com';
   if ((eventKey === 'booking_confirmed' || eventKey === 'admin_created_task' || eventKey === 'newbooking' || eventKey === 'warranty_support_booking') && adminAlertTo) {
-    const alertLabel = eventKey === 'warranty_support_booking' ? 'New Warranty Support Booking' : 'New Booking';
+    const alertLabel = eventKey === 'warranty_support_booking' ? 'New Warranty Support Task Received' : 'New Task Received';
+    const addressDisplay = String(booking.serviceAddress || '').trim() || 'Not provided';
+    const emailDisplay = recipientEmail || 'Not provided';
+    const adminBodyText = `${alertLabel}! Customer ${custName} (${custPhoneDisplay}${recipientEmail ? ', ' + recipientEmail : ''}) booked a service for ${deviceLabel}. Address: ${addressDisplay}. Issue: ${issueText}.`;
     results.adminEmail = await dispatchEmail({
       bookingId: booking.id,
       customerId: (customer && customer.id) || booking.customerId || null,
       templateKey: 'admin_new_booking',
       to: adminAlertTo,
-      subject: `[Admin Alert] ${alertLabel} ${code} — ${custName}`,
-      text: `${alertLabel} ${code}${booking.originalBookingCode ? ` (Ref: ${booking.originalBookingCode})` : ''} from ${custName} (${custPhoneDisplay}) for ${deviceLabel}. Slot: ${slot}. Issue: ${issueText}`,
-      html: `<p>${escapeHtml(alertLabel)} <strong>${escapeHtml(code)}</strong>${booking.originalBookingCode ? ` (Original Booking: <strong>${escapeHtml(booking.originalBookingCode)}</strong>)` : ''} from ${escapeHtml(custName)} (${escapeHtml(custPhoneDisplay)}) for ${escapeHtml(deviceLabel)}. Slot: ${escapeHtml(slot)}.</p>`
+      subject: `New Task Received: ${code} — ${custName} (${deviceLabel})`,
+      text: `${alertLabel}: ${code}${booking.originalBookingCode ? ` (Ref: ${booking.originalBookingCode})` : ''}\nCustomer: ${custName}\nPhone: ${custPhoneDisplay}\nEmail: ${emailDisplay}\nAddress: ${addressDisplay}\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSlot: ${slot}\nOpen Admin Panel: https://fixfly.in/admin`,
+      html: buildBrandedEmailHtml({
+        eventKey,
+        heading: `${alertLabel} (${code})`,
+        customerName: 'Fixfly Admin Team',
+        code,
+        deviceLabel,
+        issueSummary: `${issueText} | Customer: ${custName} (${custPhoneDisplay}) | Address: ${addressDisplay}`,
+        slotLabel: slot,
+        statusLabel: statusNow,
+        bodyText: adminBodyText,
+        trackingUrl: 'https://fixfly.in/admin',
+        ctaLabel: 'Open Fixfly Admin Panel →'
+      })
     });
   }
 
