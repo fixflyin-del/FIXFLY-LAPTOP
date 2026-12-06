@@ -700,9 +700,15 @@ module.exports = async function handler(req, res) {
           purpose: 'invoice'
         });
 
+        const initialDl = auth.signDownloadToken({
+          invoiceId,
+          customerId: booking.customerId,
+          actor: 'customer'
+        });
         const invoice = await db.setDoc('invoices', invoiceId, Object.assign({}, invoiceDraft, {
           pdfFileId: storedPdf.id,
-          pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoiceId)}&format=pdf`
+          pdfTemplateVersion: 3,
+          pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoiceId)}&format=pdf&dl=${encodeURIComponent(initialDl)}`
         }));
 
         if (calc.amountPaid > 0) {

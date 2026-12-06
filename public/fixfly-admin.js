@@ -57,6 +57,15 @@
     alerts: [],
     unreadAlertsCount: 0,
     newAmcCount: 0,
+    totalEarning: 0,
+    totalExpense: 0,
+    totalProfit: 0,
+    paymentSubTab: 'earning', // 'earning' | 'profit'
+    paymentCompletedTasks: [],
+    paymentAvailableEngineers: [],
+    paymentAvailableYears: [],
+    paymentFilters: { engineer: '', month: '', year: '' },
+    modalExpenseTask: null,
     activeCmsSubTab: 'software',
     seenAlertIds: {},
     alertsInitialized: false,
@@ -336,8 +345,24 @@
         STATE.newAmcCount = res.newAmcCount;
         renderDesktopSidebar();
       }
+      if (typeof res.totalEarning === 'number') {
+        updateHeaderEarningBadge(res.totalEarning, res.totalProfit);
+      }
       renderAlertsUi();
     } catch (e) {}
+  }
+
+  function updateHeaderEarningBadge(totalEarning, totalProfit) {
+    if (typeof totalEarning === 'number' && Number.isFinite(totalEarning)) {
+      STATE.totalEarning = totalEarning;
+    }
+    if (typeof totalProfit === 'number' && Number.isFinite(totalProfit)) {
+      STATE.totalProfit = totalProfit;
+    }
+    const valEl = document.getElementById('admin-header-earning-val');
+    if (valEl) {
+      valEl.textContent = formatInr(STATE.totalEarning || 0);
+    }
   }
 
   function startAlertsPolling() {
@@ -405,6 +430,12 @@
           label: 'Customers',
           action: "FixflyAdmin.switchOpsTab('customers')",
           icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>'
+        },
+        {
+          id: 'payment',
+          label: 'Payment',
+          action: "FixflyAdmin.switchOpsTab('payment')",
+          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>'
         },
         {
           id: 'billing',
@@ -483,7 +514,8 @@
   function getPrimaryNavKey(tabId) {
     if (['tasks', 'overview', 'open', 'rescheduled', 'completed', 'cancelled'].includes(tabId)) return 'tasks';
     if (tabId === 'customers') return 'customers';
-    if (['billing', 'invoices', 'payments'].includes(tabId)) return 'billing';
+    if (tabId === 'payment' || tabId === 'payments') return 'payment';
+    if (['billing', 'invoices'].includes(tabId)) return 'billing';
     return 'more';
   }
 
@@ -581,8 +613,7 @@
       STATE.billingSubTab = 'invoices';
       tabId = 'billing';
     } else if (tabId === 'payments') {
-      STATE.billingSubTab = 'payments';
-      tabId = 'billing';
+      tabId = 'payment';
     }
 
     if (tabId === 'cms') {
@@ -615,6 +646,9 @@
         if (ovRes) {
           STATE.overview = ovRes;
           if (typeof ovRes.newAmcCount === 'number') STATE.newAmcCount = ovRes.newAmcCount;
+          if (ovRes.kpis && typeof ovRes.kpis.completedTasksEarning === 'number') {
+            updateHeaderEarningBadge(ovRes.kpis.completedTasksEarning, ovRes.kpis.completedTasksProfit);
+          }
         }
         STATE.bookings = bRes.bookings || [];
         STATE.taskCounts = bRes.counts || null;
@@ -625,6 +659,18 @@
         const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : ''));
         STATE.customers = res.customers || [];
         renderCustomersTab();
+      } else if (tabId === 'payment') {
+        const payRes = await apiFetch('/api/admin?view=payments');
+        STATE.payments = payRes.payments || [];
+        STATE.outstandingInvoices = payRes.outstandingInvoices || [];
+        STATE.paymentCompletedTasks = payRes.completedTasks || [];
+        STATE.paymentAvailableEngineers = payRes.availableEngineers || [];
+        STATE.paymentAvailableYears = payRes.availableYears || [];
+        if (payRes.summary) {
+          STATE.totalExpense = Number(payRes.summary.totalExpense || 0);
+          updateHeaderEarningBadge(Number(payRes.summary.totalEarning || 0), Number(payRes.summary.totalProfit || 0));
+        }
+        renderPaymentPage();
       } else if (tabId === 'billing') {
         const [invRes, payRes] = await Promise.all([
           apiFetch('/api/invoices'),
@@ -633,12 +679,18 @@
         STATE.invoices = invRes.invoices || [];
         STATE.payments = payRes.payments || [];
         STATE.outstandingInvoices = payRes.outstandingInvoices || [];
+        if (payRes.summary) {
+          updateHeaderEarningBadge(Number(payRes.summary.totalEarning || 0), Number(payRes.summary.totalProfit || 0));
+        }
         renderBillingTab();
       } else if (tabId === 'more') {
         STATE.overview = await apiFetch('/api/admin?view=overview');
         if (STATE.overview && typeof STATE.overview.newAmcCount === 'number') {
           STATE.newAmcCount = STATE.overview.newAmcCount;
           renderDesktopSidebar();
+        }
+        if (STATE.overview && STATE.overview.kpis && typeof STATE.overview.kpis.completedTasksEarning === 'number') {
+          updateHeaderEarningBadge(STATE.overview.kpis.completedTasksEarning, STATE.overview.kpis.completedTasksProfit);
         }
         renderMoreHub();
       } else if (tabId === 'services') {
@@ -759,9 +811,10 @@
           <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100" onclick="event.stopPropagation()">
             <div class="flex items-center gap-1.5">
               ${waDigits ? `
-                <a href="tel:+${esc(waDigits)}" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📞 Call</a>
-                <a href="${esc((ns && ns.whatsappFallbackUrl) ? ns.whatsappFallbackUrl : ('https://wa.me/' + waDigits))}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
+                <a href="tel:+${esc(waDigits)}" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📞 Call</a>
+                <a href="${esc((ns && ns.whatsappFallbackUrl) ? ns.whatsappFallbackUrl : ('https://wa.me/' + waDigits))}" target="_blank" rel="noopener" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
               ` : ''}
+              <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(b.id)}', '${esc(b.bookingCode || 'Task')}', '${esc((b.customerName || 'Walk-in Customer') + ' • ' + deviceText)}')" title="Delete Task Permanently" aria-label="Delete Task Permanently" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer">🗑</button>
             </div>
             <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer">
               Update Task →
@@ -933,6 +986,12 @@
                   </div>` : ''}
               </div>`).join('')}
           </div>` : ''}
+
+        <div class="pt-2 border-t border-slate-100 flex justify-end">
+          <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(b.id)}', '${esc(b.bookingCode || 'Task')}', '${esc((b.customerName || 'Customer') + ' • ' + deviceText)}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-extrabold transition cursor-pointer">
+            <span>🗑 Delete Task Permanently</span>
+          </button>
+        </div>
       </div>`);
   }
 
@@ -985,9 +1044,14 @@
                     <div class="text-xs text-slate-600">${esc(c.phoneDisplay || 'No WhatsApp')} ${c.email ? '• ' + esc(c.email) : ''}</div>
                     ${c.address ? `<div class="text-[11px] text-slate-500 mt-0.5">${esc(c.address)}</div>` : ''}
                   </div>
-                  <div class="text-left sm:text-right text-xs space-y-0.5">
+                  <div class="text-left sm:text-right text-xs space-y-1">
                     <div>Tasks: <strong>${esc(c.bookingCount)}</strong></div>
                     <div>Billed: <strong>${esc(formatInr(c.totalBilled))}</strong> • Paid: <strong class="text-emerald-700">${esc(formatInr(c.totalPaid))}</strong></div>
+                    <div class="pt-1">
+                      <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('customer', '${esc(c.id)}', '${esc(c.name || 'Customer')}', '${esc((c.phoneDisplay || c.email || '') + ' (' + (c.bookingCount || 0) + ' tasks)')}')" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition cursor-pointer">
+                        <span>🗑 Delete User</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
                 ${(c.bookings || []).length > 0 ? `
@@ -1000,6 +1064,286 @@
                   </div>` : ''}
               </div>`).join('')}</div>`}
       </div>`;
+  }
+
+  // ==================== 2B. DEDICATED PAYMENT & PROFIT PAGE ====================
+  const MONTH_OPTIONS = [
+    { v: '1', label: 'January' },
+    { v: '2', label: 'February' },
+    { v: '3', label: 'March' },
+    { v: '4', label: 'April' },
+    { v: '5', label: 'May' },
+    { v: '6', label: 'June' },
+    { v: '7', label: 'July' },
+    { v: '8', label: 'August' },
+    { v: '9', label: 'September' },
+    { v: '10', label: 'October' },
+    { v: '11', label: 'November' },
+    { v: '12', label: 'December' }
+  ];
+
+  function setPaymentSubTab(sub) {
+    STATE.paymentSubTab = sub === 'profit' ? 'profit' : 'earning';
+    renderPaymentPage();
+  }
+
+  function setPaymentFilter(field, val) {
+    STATE.paymentFilters[field] = String(val || '').trim();
+    renderPaymentPage();
+  }
+
+  function resetPaymentFilters() {
+    STATE.paymentFilters = { engineer: '', month: '', year: '' };
+    renderPaymentPage();
+  }
+
+  function renderPaymentPage() {
+    const el = document.getElementById('ops-admin-content');
+    if (!el) return;
+
+    const allTasks = Array.isArray(STATE.paymentCompletedTasks) ? STATE.paymentCompletedTasks : [];
+    const fEng = STATE.paymentFilters.engineer || '';
+    const fMonth = STATE.paymentFilters.month || '';
+    const fYear = STATE.paymentFilters.year || '';
+    const hasFilter = Boolean(fEng || fMonth || fYear);
+
+    const filtered = allTasks.filter(t => {
+      if (fEng && String(t.engineerName || '').toLowerCase() !== fEng.toLowerCase()) return false;
+      if (fMonth && String(t.completedMonth || '') !== fMonth) return false;
+      if (fYear && String(t.completedYear || '') !== fYear) return false;
+      return true;
+    });
+
+    const filteredEarning = Math.round(filtered.reduce((s, t) => s + Number(t.billAmount || 0), 0) * 100) / 100;
+    const filteredExpense = Math.round(filtered.reduce((s, t) => s + Number(t.expenseAmount || 0), 0) * 100) / 100;
+    const filteredProfit = Math.round((filteredEarning - filteredExpense) * 100) / 100;
+
+    const engOptionsList = Array.from(new Set([
+      ...(STATE.paymentAvailableEngineers || []),
+      ...allTasks.map(t => t.engineerName).filter(Boolean)
+    ])).sort((a, b) => a.localeCompare(b));
+
+    const yearOptionsList = Array.from(new Set([
+      ...(STATE.paymentAvailableYears || []),
+      ...allTasks.map(t => t.completedYear).filter(Boolean)
+    ])).sort((a, b) => Number(b) - Number(a));
+
+    const isProfitMode = STATE.paymentSubTab === 'profit';
+
+    const cardsHtml = filtered.map(t => {
+      const deviceText = formatDeviceDisplay(t);
+      const profitPositive = Number(t.netProfit || 0) >= 0;
+      const hasExpense = Number(t.expenseAmount || 0) > 0;
+      return `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-mono text-[11px] font-extrabold text-brandNavy bg-slate-100 px-2.5 py-0.5 rounded-lg">${esc(t.bookingCode || 'TASK')}</span>
+              ${t.invoiceNumber ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">${esc(t.invoiceNumber)}</span>` : ''}
+              <span class="text-[10px] font-bold text-brandBlue bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">👨‍🔧 ${esc(t.engineerName || 'Unassigned')}</span>
+            </div>
+            <span class="text-[11px] font-semibold text-slate-400">${esc(formatDate(t.completedAt))}</span>
+          </div>
+
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-sm sm:text-base font-extrabold text-brandNavy font-heading truncate">${esc(t.customerName)}</div>
+              <div class="text-xs text-slate-500 mt-0.5">💻 ${esc(deviceText)}${t.customerPhone ? ' • 📱 ' + esc(t.customerPhone) : ''}</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 flex-shrink-0">✓ Completed &amp; Billed</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-2xl p-2.5 sm:p-3 border ${!isProfitMode ? 'bg-blue-50/80 border-brandBlue/40' : 'bg-slate-50 border-slate-200/80'}">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Bill Amount</div>
+              <div class="text-sm sm:text-base font-extrabold text-brandNavy font-heading mt-0.5">${esc(formatInr(t.billAmount))}</div>
+            </div>
+            <div class="rounded-2xl p-2.5 sm:p-3 border bg-amber-50/60 border-amber-200/80">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800">Expense</div>
+              <div class="text-sm sm:text-base font-extrabold text-amber-800 font-heading mt-0.5">${esc(formatInr(t.expenseAmount))}</div>
+            </div>
+            <div class="rounded-2xl p-2.5 sm:p-3 border ${isProfitMode ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200' : (profitPositive ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50 border-rose-200')}">
+              <div class="text-[10px] font-bold uppercase tracking-wider ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">Net Profit</div>
+              <div class="text-sm sm:text-base font-extrabold font-heading mt-0.5 ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">${esc(formatInr(t.netProfit))}</div>
+            </div>
+          </div>
+
+          ${t.expenseNote ? `<div class="text-[11px] text-amber-900 bg-amber-50/60 border border-amber-200/70 rounded-xl px-3 py-1.5"><strong>Expense Note:</strong> ${esc(t.expenseNote)}</div>` : ''}
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <div class="flex items-center gap-1.5">
+              ${t.pdfUrl ? `<a href="${esc(resolveApiUrl(t.pdfUrl))}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📄 Invoice</a>` : ''}
+              <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(t.id)}', '${esc(t.bookingCode || 'Task')}', '${esc(t.customerName + ' • ' + formatInr(t.billAmount))}')" title="Delete Task Permanently" aria-label="Delete Task Permanently" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer">🗑</button>
+            </div>
+            <button type="button" onclick="FixflyAdmin.openTaskExpenseModal('${esc(t.id)}')" class="px-3.5 py-2 rounded-xl ${hasExpense ? 'bg-amber-500 hover:bg-amber-600' : 'bg-brandNavy hover:bg-slate-800'} text-white text-xs font-extrabold transition cursor-pointer">
+              ${hasExpense ? '✎ Edit Expense' : '+ Add Expense'}
+            </button>
+          </div>
+        </div>`;
+    }).join('');
+
+    el.innerHTML = `
+      <div class="space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl font-extrabold text-brandNavy font-heading">Payment &amp; Profit</h1>
+            <p class="text-xs text-slate-500">Auto-synced from all completed bookings • Add task expense to track Net Profit</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.switchOpsTab('payment')" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-brandNavy transition cursor-pointer">↻ Refresh</button>
+        </div>
+
+        <!-- TOP 2 PAYMENT TAB BUTTONS: TOTAL EARNING & TOTAL PROFIT -->
+        <div id="payment-summary-tabs" class="grid grid-cols-2 gap-2.5 sm:gap-3">
+          <button type="button" id="payment-tab-earning" onclick="FixflyAdmin.setPaymentSubTab('earning')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.985] cursor-pointer ${!isProfitMode ? 'bg-gradient-to-br from-brandNavy to-[#16365E] text-white border-brandBlue shadow-lg shadow-blue-900/15' : 'bg-white text-brandNavy border-slate-200 hover:border-brandBlue/50'}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider ${!isProfitMode ? 'text-sky-300' : 'text-brandBlue'}">Total Earning</span>
+              <span class="w-8 h-8 rounded-xl ${!isProfitMode ? 'bg-white/15 text-white' : 'bg-blue-50 text-brandBlue'} inline-flex items-center justify-center text-sm flex-shrink-0">💰</span>
+            </div>
+            <div id="payment-total-earning-val" class="text-xl sm:text-2xl font-extrabold font-heading mt-1.5 leading-tight">${esc(formatInr(filteredEarning))}</div>
+            <div class="text-[11px] font-semibold mt-1 ${!isProfitMode ? 'text-slate-200' : 'text-slate-500'}">${filtered.length} Completed ${filtered.length === 1 ? 'Task' : 'Tasks'}${hasFilter ? ' (Filtered)' : ' Billed'}</div>
+          </button>
+
+          <button type="button" id="payment-tab-profit" onclick="FixflyAdmin.setPaymentSubTab('profit')" class="text-left rounded-3xl p-3.5 sm:p-5 border-2 transition active:scale-[0.985] cursor-pointer ${isProfitMode ? 'bg-gradient-to-br from-emerald-600 to-teal-700 text-white border-emerald-400 shadow-lg shadow-emerald-900/15' : 'bg-white text-brandNavy border-slate-200 hover:border-emerald-400'}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider ${isProfitMode ? 'text-emerald-100' : 'text-emerald-700'}">Total Profit</span>
+              <span class="w-8 h-8 rounded-xl ${isProfitMode ? 'bg-white/15 text-white' : 'bg-emerald-50 text-emerald-700'} inline-flex items-center justify-center text-sm flex-shrink-0">📈</span>
+            </div>
+            <div id="payment-total-profit-val" class="text-xl sm:text-2xl font-extrabold font-heading mt-1.5 leading-tight ${!isProfitMode && filteredProfit < 0 ? 'text-rose-600' : ''}">${esc(formatInr(filteredProfit))}</div>
+            <div class="text-[11px] font-semibold mt-1 ${isProfitMode ? 'text-emerald-50' : 'text-slate-500'}">After ${esc(formatInr(filteredExpense))} Expense</div>
+          </button>
+        </div>
+
+        <!-- FILTERS: ENGINEER NAME + MONTH + YEAR -->
+        <div class="bg-white rounded-2xl p-3 sm:p-3.5 border border-slate-200 space-y-2">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label for="pay-filter-engineer" class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">Engineer</label>
+              <select id="pay-filter-engineer" onchange="FixflyAdmin.setPaymentFilter('engineer', this.value)" class="w-full text-xs font-bold bg-slate-50 border border-slate-200 focus:border-brandBlue rounded-xl px-3 py-2.5 text-brandNavy focus:outline-none">
+                <option value="">All Engineers</option>
+                ${engOptionsList.map(name => `<option value="${esc(name)}" ${fEng.toLowerCase() === name.toLowerCase() ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label for="pay-filter-month" class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">Month</label>
+              <select id="pay-filter-month" onchange="FixflyAdmin.setPaymentFilter('month', this.value)" class="w-full text-xs font-bold bg-slate-50 border border-slate-200 focus:border-brandBlue rounded-xl px-3 py-2.5 text-brandNavy focus:outline-none">
+                <option value="">All Months</option>
+                ${MONTH_OPTIONS.map(m => `<option value="${m.v}" ${fMonth === m.v ? 'selected' : ''}>${m.label}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label for="pay-filter-year" class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">Year</label>
+              <select id="pay-filter-year" onchange="FixflyAdmin.setPaymentFilter('year', this.value)" class="w-full text-xs font-bold bg-slate-50 border border-slate-200 focus:border-brandBlue rounded-xl px-3 py-2.5 text-brandNavy focus:outline-none">
+                <option value="">All Years</option>
+                ${yearOptionsList.map(yr => `<option value="${esc(yr)}" ${fYear === String(yr) ? 'selected' : ''}>${esc(yr)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          ${hasFilter ? `
+            <div class="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
+              <span class="font-semibold text-slate-500">Showing <strong>${filtered.length}</strong> of ${allTasks.length} completed tasks</span>
+              <button type="button" onclick="FixflyAdmin.resetPaymentFilters()" class="font-extrabold text-brandBlue hover:underline cursor-pointer">Reset Filters</button>
+            </div>` : ''}
+        </div>
+
+        <!-- COMPLETED BOOKINGS LIST -->
+        ${filtered.length === 0
+          ? `<div class="bg-white rounded-3xl p-8 text-center border border-slate-200 space-y-2">
+               <div class="text-2xl">💼</div>
+               <div class="text-sm font-extrabold text-brandNavy">${allTasks.length === 0 ? 'No completed tasks yet' : 'No completed tasks match selected filters'}</div>
+               <div class="text-xs text-slate-500">${allTasks.length === 0 ? 'Whenever you mark a task as Complete, its invoice billing amount automatically appears here.' : 'Try selecting another Engineer, Month, or Year.'}</div>
+             </div>`
+          : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${cardsHtml}</div>`}
+      </div>`;
+  }
+
+  function openTaskExpenseModal(bookingId) {
+    const task = (STATE.paymentCompletedTasks || []).find(t => t.id === bookingId);
+    if (!task) return;
+    STATE.modalExpenseTask = task;
+
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading">Task Expense &amp; Net Profit</h3>
+            <p class="text-xs text-slate-500 mt-0.5">${esc(task.bookingCode)} • ${esc(task.customerName)} (${esc(task.engineerName)})</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold">✕</button>
+        </div>
+
+        <form onsubmit="FixflyAdmin.submitTaskExpense(event)" class="space-y-3 text-xs">
+          <div class="bg-blue-50/70 border border-blue-200 rounded-2xl p-3 flex items-center justify-between">
+            <span class="font-bold text-slate-600">Total Bill Amount</span>
+            <span class="text-base font-extrabold text-brandNavy font-heading">${esc(formatInr(task.billAmount))}</span>
+          </div>
+
+          <div>
+            <label for="exp-amount" class="block font-bold text-slate-700 mb-1">Total Expense (₹) *</label>
+            <input type="number" id="exp-amount" min="0" step="0.01" required value="${esc(task.expenseAmount || 0)}" oninput="FixflyAdmin.updateExpenseLivePreview()" placeholder="Enter spare cost, technician payout, travel..." class="w-full bg-slate-50 border border-slate-300 focus:border-brandBlue rounded-xl px-3.5 py-2.5 text-sm font-extrabold text-brandNavy focus:outline-none">
+          </div>
+
+          <div>
+            <label for="exp-note" class="block font-bold text-slate-700 mb-1">Expense Note (Optional)</label>
+            <input type="text" id="exp-note" value="${esc(task.expenseNote || '')}" placeholder="e.g. SSD cost ₹1200 + Engineer travel ₹200" class="w-full bg-slate-50 border border-slate-300 focus:border-brandBlue rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none">
+          </div>
+
+          <div id="exp-live-profit-box" class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex items-center justify-between">
+            <span class="font-bold text-emerald-800">Net Profit (Bill − Expense)</span>
+            <span id="exp-live-profit-val" class="text-base font-extrabold text-emerald-700 font-heading">${esc(formatInr(task.netProfit))}</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold cursor-pointer">Cancel</button>
+            <button type="submit" id="exp-submit-btn" class="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow-md cursor-pointer">Save Expense</button>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  function updateExpenseLivePreview() {
+    const task = STATE.modalExpenseTask;
+    if (!task) return;
+    const inp = document.getElementById('exp-amount');
+    const valEl = document.getElementById('exp-live-profit-val');
+    const box = document.getElementById('exp-live-profit-box');
+    const exp = Math.max(0, Number((inp && inp.value) || 0) || 0);
+    const net = Math.round((Number(task.billAmount || 0) - exp) * 100) / 100;
+    if (valEl) {
+      valEl.textContent = formatInr(net);
+      valEl.className = 'text-base font-extrabold font-heading ' + (net >= 0 ? 'text-emerald-700' : 'text-rose-700');
+    }
+    if (box) {
+      box.className = 'rounded-2xl p-3 flex items-center justify-between border ' + (net >= 0 ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200');
+    }
+  }
+
+  async function submitTaskExpense(event) {
+    event.preventDefault();
+    const task = STATE.modalExpenseTask;
+    if (!task) return;
+    const btn = document.getElementById('exp-submit-btn');
+    const expVal = Math.max(0, Number((document.getElementById('exp-amount') || {}).value || 0));
+    const noteVal = String((document.getElementById('exp-note') || {}).value || '').trim();
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_task_expense',
+          bookingId: task.id,
+          expenseAmount: expVal,
+          expenseNote: noteVal
+        })
+      });
+      closeModal();
+      showToast('Expense saved! Net Profit: ' + formatInr(res.netProfit));
+      await switchOpsTab('payment');
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Save Expense'; }
+      showToast(e.message || 'Failed to save expense', true);
+    }
   }
 
   // ==================== 3. BILLING TAB (INVOICES + PAYMENTS) ====================
@@ -1065,9 +1409,12 @@
                         <div class="font-bold text-brandNavy">${esc(p.customerName)} <span class="font-mono text-slate-400">(${esc(p.invoiceNumber || p.bookingCode)})</span></div>
                         <div class="text-[11px] text-slate-500">${esc(formatDate(p.paidAt || p.createdAt))} • ${esc(p.method)} ${p.referenceNo ? '• ' + esc(p.referenceNo) : ''}</div>
                       </div>
-                      <div class="text-right">
-                        <div class="font-extrabold text-emerald-700">${esc(formatInr(p.amount))}</div>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(p.status)}">${esc(p.status)}</span>
+                      <div class="flex items-center gap-2.5">
+                        <div class="text-right">
+                          <div class="font-extrabold text-emerald-700">${esc(formatInr(p.amount))}</div>
+                          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(p.status)}">${esc(p.status)}</span>
+                        </div>
+                        <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('payment', '${esc(p.id)}', '${esc(formatInr(p.amount) + ' Payment')}', '${esc((p.customerName || 'Customer') + ' • ' + (p.invoiceNumber || p.bookingCode || ''))}')" title="Delete Payment Permanently" aria-label="Delete Payment Permanently" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold transition cursor-pointer">🗑</button>
                       </div>
                     </div>`).join('')}</div>`}
             </div>
@@ -2289,6 +2636,91 @@
     } catch (e) { showToast(e.message, true); }
   }
 
+  function openPermanentDeleteModal(entityType, entityId, title, subtitle) {
+    STATE.pendingPermanentDelete = { entityType, entityId, title, subtitle };
+    const typeMeta = {
+      booking: {
+        heading: 'Delete Task Permanently?',
+        warning: 'This will permanently erase this task, its invoice, payment entries, reschedule history, and tracking link from the database. This action cannot be undone.'
+      },
+      payment: {
+        heading: 'Delete Payment Record Permanently?',
+        warning: 'This will permanently delete this payment entry from Payment History and automatically recalculate the invoice balance. This action cannot be undone.'
+      },
+      customer: {
+        heading: 'Delete Customer Permanently?',
+        warning: 'This will permanently remove this customer profile along with all linked tasks, invoices, and payment history from the database. This action cannot be undone.'
+      }
+    }[entityType] || {
+      heading: 'Delete Permanently?',
+      warning: 'This record will be permanently removed and cannot be recovered.'
+    };
+
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-rose-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-xl flex-shrink-0">🗑</div>
+            <div>
+              <h3 class="text-base font-extrabold text-rose-700 font-heading">${esc(typeMeta.heading)}</h3>
+              <p class="text-xs font-bold text-brandNavy mt-0.5">${esc(title || entityId)}</p>
+            </div>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold">✕</button>
+        </div>
+
+        ${subtitle ? `<div class="bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs text-slate-700 font-semibold">${esc(subtitle)}</div>` : ''}
+
+        <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 text-xs text-rose-800 leading-relaxed">
+          <strong>Warning:</strong> ${esc(typeMeta.warning)}
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs transition cursor-pointer">Cancel</button>
+          <button type="button" id="confirm-perm-delete-btn" onclick="FixflyAdmin.confirmPermanentDelete()" class="py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs shadow-md transition cursor-pointer">Delete Permanently</button>
+        </div>
+      </div>`);
+  }
+
+  async function confirmPermanentDelete() {
+    const target = STATE.pendingPermanentDelete;
+    if (!target || !target.entityId) return;
+    const btn = document.getElementById('confirm-perm-delete-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Deleting...';
+    }
+    try {
+      const actionMap = {
+        booking: { action: 'delete_booking', key: 'bookingId', tab: 'tasks', okMsg: 'Task deleted permanently.' },
+        payment: { action: 'delete_payment', key: 'paymentId', tab: 'billing', okMsg: 'Payment deleted permanently.' },
+        customer: { action: 'delete_customer', key: 'customerId', tab: 'customers', okMsg: 'Customer & linked records deleted permanently.' }
+      };
+      const spec = actionMap[target.entityType];
+      if (!spec) throw new Error('Unsupported delete type.');
+
+      const payload = { action: spec.action };
+      payload[spec.key] = target.entityId;
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+
+      const nextTab = (target.entityType === 'booking' && STATE.activeTab === 'payment') ? 'payment' : spec.tab;
+      STATE.pendingPermanentDelete = null;
+      closeModal();
+      showToast(spec.okMsg);
+      await switchOpsTab(nextTab);
+    } catch (e) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Delete Permanently';
+      }
+      showToast(e.message || 'Permanent delete failed.', true);
+    }
+  }
+
   window.FixflyAdmin = {
     switchOpsTab,
     openCmsTab,
@@ -2317,6 +2749,14 @@
     submitPayment,
     openClaimReviewModal,
     submitClaimReview,
+    openPermanentDeleteModal,
+    confirmPermanentDelete,
+    setPaymentSubTab,
+    setPaymentFilter,
+    resetPaymentFilters,
+    openTaskExpenseModal,
+    updateExpenseLivePreview,
+    submitTaskExpense,
     editService,
     saveService,
     deleteService,

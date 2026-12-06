@@ -46,6 +46,13 @@
     .admin-task-card { transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease; }
     .admin-task-card:active { transform: scale(0.985); }
 
+    @keyframes pinShake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .pin-shake { animation: pinShake 0.36s ease; }
+
     /* NETLIFY BADGE & HUD COMPLETE SUPPRESSION */
     #nl-badge-frame,
     iframe#nl-badge-frame,
@@ -96,6 +103,115 @@
 </head>
 <body class="bg-[#F4F7FB] text-slate-800 antialiased min-h-screen flex flex-col">
 
+  <!-- ONE-TIME DEVICE PIN LOCK (PIN: 9090 — Permanently unlocked after first verification) -->
+  <div id="admin-pin-gate" role="dialog" aria-modal="true" aria-labelledby="admin-pin-title" class="fixed inset-0 z-[9999] bg-gradient-to-br from-[#0B192C] via-[#10243E] to-[#083B66] flex items-center justify-center p-4 transition-opacity duration-300">
+    <div id="admin-pin-card" class="w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-200/80 p-6 sm:p-7 text-center space-y-5">
+      <div class="flex flex-col items-center gap-2">
+        <img src="/fixfly-logo-transparent.png" onerror="this.onerror=null; this.src='/fixfly-logo.png';" alt="Fixfly Logo" class="h-14 w-auto object-contain">
+        <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-brandBlue bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+          <span>🔒</span> One-Time Admin Verification
+        </span>
+      </div>
+      <div>
+        <h2 id="admin-pin-title" class="text-xl font-extrabold text-brandNavy font-heading">Enter Admin PIN</h2>
+        <p class="text-xs text-slate-500 mt-1">Verify once on this device. You will not be asked for the PIN again.</p>
+      </div>
+      <form id="admin-pin-verify-form" class="space-y-3" autocomplete="off">
+        <input
+          id="admin-pin-input"
+          type="tel"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          maxlength="4"
+          placeholder="• • • •"
+          aria-label="4-digit Admin PIN"
+          autocomplete="one-time-code"
+          class="w-full text-center text-2xl font-extrabold font-mono tracking-[0.55em] bg-slate-50 border-2 border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3.5 text-brandNavy focus:outline-none transition"
+          required
+        >
+        <div id="admin-pin-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+          Incorrect PIN. Please enter the 4-digit Admin PIN.
+        </div>
+        <button id="admin-pin-submit" type="submit" class="w-full py-3.5 rounded-2xl bg-brandBlue hover:bg-[#0665af] text-white font-extrabold text-sm shadow-lg shadow-blue-500/25 transition active:scale-[0.98] cursor-pointer">
+          Unlock Admin Panel Permanently
+        </button>
+      </form>
+    </div>
+  </div>
+  <script>
+    (function() {
+      var PIN_KEY = 'fixfly_admin_pin_verified_v1';
+      var COOKIE_NAME = 'fixfly_admin_pin_ok';
+      var REQUIRED_PIN = '9090';
+      var gate = document.getElementById('admin-pin-gate');
+      if (!gate) return;
+
+      function hasUnlockCookie() {
+        try { return /(?:^|;\s*)fixfly_admin_pin_ok=1(?:;|$)/.test(document.cookie || ''); } catch (e) { return false; }
+      }
+      function hasUnlockStorage() {
+        try { return window.localStorage && localStorage.getItem(PIN_KEY) === 'true'; } catch (e) { return false; }
+      }
+      function persistPermanentUnlock() {
+        try { if (window.localStorage) localStorage.setItem(PIN_KEY, 'true'); } catch (e) {}
+        try { document.cookie = COOKIE_NAME + '=1; path=/; max-age=315360000; SameSite=Lax'; } catch (e) {}
+      }
+
+      if (hasUnlockStorage() || hasUnlockCookie()) {
+        persistPermanentUnlock();
+        gate.style.display = 'none';
+        if (gate.parentNode) gate.parentNode.removeChild(gate);
+        return;
+      }
+
+      var form = document.getElementById('admin-pin-verify-form');
+      var input = document.getElementById('admin-pin-input');
+      var errEl = document.getElementById('admin-pin-error');
+      var card = document.getElementById('admin-pin-card');
+
+      function tryUnlock() {
+        var digits = String((input && input.value) || '').replace(/\D/g, '');
+        if (digits === REQUIRED_PIN) {
+          persistPermanentUnlock();
+          if (errEl) errEl.classList.add('hidden');
+          gate.style.opacity = '0';
+          gate.style.pointerEvents = 'none';
+          setTimeout(function() {
+            gate.style.display = 'none';
+            if (gate.parentNode) gate.parentNode.removeChild(gate);
+          }, 260);
+          return true;
+        }
+        if (errEl) errEl.classList.remove('hidden');
+        if (card) {
+          card.classList.remove('pin-shake');
+          void card.offsetWidth;
+          card.classList.add('pin-shake');
+        }
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+        return false;
+      }
+
+      if (input) {
+        input.addEventListener('input', function() {
+          this.value = this.value.replace(/\D/g, '').slice(0, 4);
+          if (errEl) errEl.classList.add('hidden');
+          if (this.value.length === 4) tryUnlock();
+        });
+        setTimeout(function() { try { input.focus(); } catch (e) {} }, 120);
+      }
+      if (form) {
+        form.addEventListener('submit', function(ev) {
+          ev.preventDefault();
+          tryUnlock();
+        });
+      }
+    })();
+  </script>
+
   <!-- TOP APP HEADER -->
   <header class="bg-brandNavy text-white border-b border-slate-800 sticky top-0 z-40 shadow-md">
     <div class="max-w-7xl mx-auto px-3.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
@@ -108,7 +224,16 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2 flex-shrink-0">
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+        <!-- Live Total Earning Button (Auto-updates from all Completed Tasks -> Opens Payment Tab) -->
+        <button type="button" id="admin-header-earning-btn" onclick="FixflyAdmin.switchOpsTab('payment')" title="Total Earning (Completed Tasks Billing) — Tap to view Payments & Profit" class="h-10 px-2.5 sm:px-3.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-white rounded-xl transition active:scale-95 cursor-pointer inline-flex items-center gap-1.5 flex-shrink-0">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0"></span>
+          <span class="flex flex-col items-start leading-none text-left">
+            <span class="text-[9px] uppercase tracking-wider text-emerald-200 font-bold">Total Earning</span>
+            <span id="admin-header-earning-val" class="text-xs sm:text-sm font-extrabold font-heading text-white mt-0.5">₹0</span>
+          </span>
+        </button>
+
         <button type="button" id="admin-header-add-btn" onclick="FixflyAdmin.openCreateBookingModal()" aria-label="Add New Task" title="Add New Task" class="w-10 h-10 inline-flex items-center justify-center bg-brandBlue hover:bg-[#0665af] text-white rounded-xl shadow transition active:scale-95 cursor-pointer flex-shrink-0">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="M12 5v14m7-7H5"/></svg>
         </button>
@@ -901,27 +1026,32 @@
     </div>
   </div>
 
-  <!-- MOBILE APP BOTTOM NAVIGATION BAR (4 Clean App Tabs: Tasks, Customers, Billing, More) -->
-  <nav id="admin-bottom-nav" aria-label="Admin App Navigation" class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200/90 shadow-[0_-6px_26px_rgba(16,36,62,0.08)] grid grid-cols-4 items-center py-2 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+  <!-- MOBILE APP BOTTOM NAVIGATION BAR (5 Clean App Tabs: Tasks, Customers, Payment, Billing, More) -->
+  <nav id="admin-bottom-nav" aria-label="Admin App Navigation" class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-lg border-t border-slate-200/90 shadow-[0_-6px_26px_rgba(16,36,62,0.08)] grid grid-cols-5 items-center py-2 px-1 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
     <button type="button" data-anav="tasks" onclick="FixflyAdmin.switchOpsTab('tasks')" class="admin-bnav-btn is-active flex flex-col items-center justify-center py-1 text-slate-500">
       <span class="bnav-pill"></span>
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
-      <span class="text-[11px] font-bold mt-1 leading-none">Tasks</span>
+      <span class="text-[10px] font-bold mt-1 leading-none">Tasks</span>
     </button>
     <button type="button" data-anav="customers" onclick="FixflyAdmin.switchOpsTab('customers')" class="admin-bnav-btn flex flex-col items-center justify-center py-1 text-slate-500">
       <span class="bnav-pill"></span>
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-      <span class="text-[11px] font-bold mt-1 leading-none">Customers</span>
+      <span class="text-[10px] font-bold mt-1 leading-none">Customers</span>
+    </button>
+    <button type="button" data-anav="payment" onclick="FixflyAdmin.switchOpsTab('payment')" class="admin-bnav-btn flex flex-col items-center justify-center py-1 text-slate-500">
+      <span class="bnav-pill"></span>
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+      <span class="text-[10px] font-bold mt-1 leading-none">Payment</span>
     </button>
     <button type="button" data-anav="billing" onclick="FixflyAdmin.switchOpsTab('billing')" class="admin-bnav-btn flex flex-col items-center justify-center py-1 text-slate-500">
       <span class="bnav-pill"></span>
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-      <span class="text-[11px] font-bold mt-1 leading-none">Billing</span>
+      <span class="text-[10px] font-bold mt-1 leading-none">Billing</span>
     </button>
     <button type="button" data-anav="more" onclick="FixflyAdmin.switchOpsTab('more')" class="admin-bnav-btn flex flex-col items-center justify-center py-1 text-slate-500">
       <span class="bnav-pill"></span>
       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-      <span class="text-[11px] font-bold mt-1 leading-none">More</span>
+      <span class="text-[10px] font-bold mt-1 leading-none">More</span>
     </button>
   </nav>
 
@@ -2856,6 +2986,6 @@
     }
 
   </script>
-  <script src="/fixfly-admin.js?v=20261206b"></script>
+  <script src="/fixfly-admin.js?v=20261206d"></script>
 </body>
 </html>

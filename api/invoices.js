@@ -54,7 +54,7 @@ module.exports = async function handler(req, res) {
 
         if (q.format === 'pdf') {
           let pdfBuf = null;
-          if (invoice.pdfFileId) {
+          if (invoice.pdfFileId && Number(invoice.pdfTemplateVersion || 0) >= 3) {
             const stored = await storage.readPrivateFile(invoice.pdfFileId);
             if (stored && stored.buffer) pdfBuf = stored.buffer;
           }

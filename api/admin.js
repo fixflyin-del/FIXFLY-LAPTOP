@@ -41,6 +41,11 @@ module.exports = async function handler(req, res) {
         const cancelledBookingIds = new Set(bookings.filter(b => b.status === 'Cancelled').map(b => b.id));
         const validInvoices = invoices.filter(i => !cancelledBookingIds.has(i.bookingId));
 
+        const invoiceByBookingId = new Map();
+        for (const inv of invoices) {
+          if (inv && inv.bookingId) invoiceByBookingId.set(inv.bookingId, inv);
+        }
+
         let totalBilled = 0;
         let amountReceived = 0;
         let pendingBalance = 0;
@@ -50,18 +55,33 @@ module.exports = async function handler(req, res) {
           pendingBalance = roundMoney(pendingBalance + Number(inv.balanceDue || 0));
         }
 
+        const completedBookingsList = bookings.filter(b => b.status === 'Completed');
+        let completedTasksEarning = 0;
+        let completedTasksExpense = 0;
+        for (const b of completedBookingsList) {
+          const inv = invoiceByBookingId.get(b.id);
+          const billAmt = roundMoney(Number((inv && inv.grandTotal != null) ? inv.grandTotal : (b.grandTotal || 0)) || 0);
+          const expAmt = roundMoney(Math.max(0, Number(b.taskExpense || 0) || 0));
+          completedTasksEarning = roundMoney(completedTasksEarning + billAmt);
+          completedTasksExpense = roundMoney(completedTasksExpense + expAmt);
+        }
+        const completedTasksProfit = roundMoney(completedTasksEarning - completedTasksExpense);
+
         const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
         const kpis = {
           pendingTasks: bookings.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
           openBookings: bookings.filter(b => OPEN_STATUSES.includes(b.status)).length,
           todayBookings: bookings.filter(b => String(b.preferredDate || '') === today || String(b.createdAt || '').startsWith(today)).length,
           rescheduledBookings: bookings.filter(b => b.status === 'Rescheduled').length,
-          completedBookings: bookings.filter(b => b.status === 'Completed').length,
+          completedBookings: completedBookingsList.length,
           cancelledBookings: bookings.filter(b => b.status === 'Cancelled').length,
           customerCount: customers.length,
           totalBilled,
           amountReceived,
           pendingBalance,
+          completedTasksEarning,
+          completedTasksExpense,
+          completedTasksProfit,
           openWarrantyClaims: claims.filter(c => !['Resolved', 'Rejected'].includes(c.status)).length,
           newAmcCount,
           totalAmcCount: amcEnquiries.length
@@ -135,18 +155,105 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'payments') {
-        const [payments, invoices, bookings] = await Promise.all([
+        const [payments, invoices, bookings, engineers] = await Promise.all([
           db.listCollection('payments'),
           db.listCollection('invoices'),
-          db.listCollection('bookings')
+          db.listCollection('bookings'),
+          db.listCollection('engineers')
         ]);
         const cancelledIds = new Set(bookings.filter(b => b.status === 'Cancelled').map(b => b.id));
         const outstandingInvoices = invoices
           .filter(i => !cancelledIds.has(i.bookingId) && Number(i.balanceDue || 0) > 0)
           .sort((a, b) => String(b.issuedAt || '').localeCompare(String(a.issuedAt || '')));
 
+        const invoiceByBookingId = new Map();
+        for (const inv of invoices) {
+          if (inv && inv.bookingId) invoiceByBookingId.set(inv.bookingId, inv);
+        }
+
+        const extractIstMonthYear = (isoVal) => {
+          const d = new Date(isoVal || Date.now());
+          if (Number.isNaN(d.getTime())) {
+            const nowIst = getTodayIstYmd().split('-');
+            return { year: Number(nowIst[0]), month: Number(nowIst[1]) };
+          }
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit'
+          }).formatToParts(d);
+          const y = Number((parts.find(p => p.type === 'year') || {}).value || new Date().getUTCFullYear());
+          const m = Number((parts.find(p => p.type === 'month') || {}).value || (new Date().getUTCMonth() + 1));
+          return { year: y, month: m };
+        };
+
+        const engineerSet = new Set();
+        for (const eng of engineers) {
+          if (eng && eng.name && String(eng.name).trim()) engineerSet.add(String(eng.name).trim());
+        }
+        const yearSet = new Set([Number(getTodayIstYmd().slice(0, 4))]);
+
+        const completedTasks = bookings
+          .filter(b => b.status === 'Completed')
+          .map(b => {
+            const inv = invoiceByBookingId.get(b.id) || null;
+            const completedAt = b.completedAt || (inv && inv.issuedAt) || b.updatedAt || b.createdAt || '';
+            const { year, month } = extractIstMonthYear(completedAt);
+            yearSet.add(year);
+            const engName = String(
+              b.assignedEngineerName ||
+              b.engineerName ||
+              (inv && inv.engineerName) ||
+              'Unassigned'
+            ).trim() || 'Unassigned';
+            if (engName !== 'Unassigned') engineerSet.add(engName);
+
+            const billAmount = roundMoney(Number((inv && inv.grandTotal != null) ? inv.grandTotal : (b.grandTotal || 0)) || 0);
+            const expenseAmount = roundMoney(Math.max(0, Number(b.taskExpense || 0) || 0));
+            const netProfit = roundMoney(billAmount - expenseAmount);
+
+            return {
+              id: b.id,
+              bookingCode: b.bookingCode || '',
+              customerName: b.customerName || 'Walk-in Customer',
+              customerPhone: b.customerPhone || '',
+              deviceCategory: b.deviceCategory || 'Laptop',
+              deviceModel: b.deviceModel || '',
+              serviceName: b.serviceName || '',
+              engineerName: engName,
+              completedAt,
+              completedMonth: month,
+              completedYear: year,
+              invoiceId: inv ? inv.id : (b.invoiceId || ''),
+              invoiceNumber: inv ? inv.invoiceNumber : (b.invoiceNumber || ''),
+              pdfUrl: inv ? `/api/invoices?invoiceId=${encodeURIComponent(inv.id)}&format=pdf` : '',
+              billAmount,
+              expenseAmount,
+              expenseNote: String(b.taskExpenseNote || '').trim(),
+              netProfit
+            };
+          })
+          .sort((a, b) => String(b.completedAt || '').localeCompare(String(a.completedAt || '')));
+
+        const totalEarning = roundMoney(completedTasks.reduce((s, t) => s + t.billAmount, 0));
+        const totalExpense = roundMoney(completedTasks.reduce((s, t) => s + t.expenseAmount, 0));
+        const totalProfit = roundMoney(totalEarning - totalExpense);
+
         payments.sort((a, b) => String(b.paidAt || b.createdAt || '').localeCompare(String(a.paidAt || a.createdAt || '')));
-        return sendJson(res, 200, { ok: true, payments, outstandingInvoices });
+        return sendJson(res, 200, {
+          ok: true,
+          payments,
+          outstandingInvoices,
+          completedTasks,
+          summary: {
+            totalEarning,
+            totalExpense,
+            totalProfit,
+            completedCount: completedTasks.length
+          },
+          availableEngineers: Array.from(engineerSet).sort((a, b) => a.localeCompare(b)),
+          availableYears: Array.from(yearSet).sort((a, b) => b - a)
+        });
       }
 
       if (view === 'services') {
@@ -226,10 +333,24 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'alerts') {
-        const [alerts, amcEnquiries] = await Promise.all([
+        const [alerts, amcEnquiries, bookings, invoices] = await Promise.all([
           db.listCollection('adminNotifications'),
-          db.listCollection('amcEnquiries')
+          db.listCollection('amcEnquiries'),
+          db.listCollection('bookings'),
+          db.listCollection('invoices')
         ]);
+        const invMap = new Map();
+        for (const inv of invoices) {
+          if (inv && inv.bookingId) invMap.set(inv.bookingId, inv);
+        }
+        let totalEarning = 0;
+        let totalExpense = 0;
+        for (const b of bookings) {
+          if (b.status !== 'Completed') continue;
+          const inv = invMap.get(b.id);
+          totalEarning = roundMoney(totalEarning + (Number((inv && inv.grandTotal != null) ? inv.grandTotal : (b.grandTotal || 0)) || 0));
+          totalExpense = roundMoney(totalExpense + Math.max(0, Number(b.taskExpense || 0) || 0));
+        }
         alerts.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         const unreadCount = alerts.filter(a => !a.read).length;
         const newAmcCount = amcEnquiries.filter(q => String(q.status || 'New') === 'New').length;
@@ -239,6 +360,9 @@ module.exports = async function handler(req, res) {
           unreadCount,
           newAmcCount,
           totalAmcCount: amcEnquiries.length,
+          totalEarning,
+          totalExpense,
+          totalProfit: roundMoney(totalEarning - totalExpense),
           alerts: recent,
           notifications: recent
         });
@@ -361,6 +485,166 @@ module.exports = async function handler(req, res) {
         if (!body.id) return sendError(res, 400, 'Engineer ID is required.');
         await db.deleteDoc('engineers', body.id);
         return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'delete_booking') {
+        const bookingId = String(body.bookingId || body.id || '').trim();
+        if (!bookingId) return sendError(res, 400, 'Booking ID is required.');
+        const existing = await db.getDoc('bookings', bookingId);
+        if (!existing) return sendError(res, 404, 'Task / booking not found.');
+
+        const [invoices, payments, claims, alerts, shortLinks] = await Promise.all([
+          db.listCollection('invoices', inv => inv.bookingId === bookingId),
+          db.listCollection('payments', p => p.bookingId === bookingId),
+          db.listCollection('warrantyClaims', c => c.bookingId === bookingId),
+          db.listCollection('adminNotifications', n => n.bookingId === bookingId),
+          db.listCollection('shortLinks', s => s.bookingId === bookingId)
+        ]);
+
+        await Promise.all([
+          db.deleteSubCollection('bookings', bookingId, 'items'),
+          db.deleteSubCollection('bookings', bookingId, 'events'),
+          ...invoices.map(inv => db.deleteDoc('invoices', inv.id)),
+          ...payments.map(p => db.deleteDoc('payments', p.id)),
+          ...claims.map(c => db.deleteDoc('warrantyClaims', c.id)),
+          ...alerts.map(n => db.deleteDoc('adminNotifications', n.id)),
+          ...shortLinks.map(s => db.deleteDoc('shortLinks', s.id))
+        ]);
+        await db.deleteDoc('bookings', bookingId);
+
+        return sendJson(res, 200, {
+          ok: true,
+          deletedBookingId: bookingId,
+          bookingCode: existing.bookingCode || '',
+          removedInvoices: invoices.length,
+          removedPayments: payments.length
+        });
+      }
+
+      if (action === 'delete_payment') {
+        const paymentId = String(body.paymentId || body.id || '').trim();
+        if (!paymentId) return sendError(res, 400, 'Payment ID is required.');
+        const existing = await db.getDoc('payments', paymentId);
+        if (!existing) return sendError(res, 404, 'Payment record not found.');
+
+        await db.deleteDoc('payments', paymentId);
+
+        let updatedInvoice = null;
+        if (existing.invoiceId) {
+          const inv = await db.getDoc('invoices', existing.invoiceId);
+          if (inv) {
+            const remainingPayments = await db.listCollection(
+              'payments',
+              p => p.invoiceId === inv.id && p.status !== 'Void' && p.status !== 'Refunded'
+            );
+            const amountPaid = roundMoney(remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
+            const grandTotal = roundMoney(inv.grandTotal || 0);
+            const balanceDue = Math.max(0, roundMoney(grandTotal - amountPaid));
+            const paymentStatus = grandTotal <= 0
+              ? 'Paid'
+              : (balanceDue <= 0 ? 'Paid' : (amountPaid > 0 ? 'Partially Paid' : 'Unpaid'));
+
+            updatedInvoice = await db.setDoc('invoices', inv.id, {
+              amountPaid,
+              balanceDue,
+              paymentStatus,
+              updatedAt: now
+            }, true);
+
+            if (inv.bookingId) {
+              const parentBooking = await db.getDoc('bookings', inv.bookingId);
+              if (parentBooking) {
+                await db.setDoc('bookings', parentBooking.id, {
+                  amountPaid,
+                  balanceDue,
+                  paymentStatus,
+                  updatedAt: now
+                }, true);
+              }
+            }
+          }
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          deletedPaymentId: paymentId,
+          invoice: updatedInvoice
+        });
+      }
+
+      if (action === 'delete_customer') {
+        const customerId = String(body.customerId || body.id || '').trim();
+        if (!customerId) return sendError(res, 400, 'Customer ID is required.');
+        const existing = await db.getDoc('customers', customerId);
+        if (!existing) return sendError(res, 404, 'Customer not found.');
+
+        const custBookings = await db.listCollection('bookings', b => b.customerId === customerId);
+        const bookingIdSet = new Set(custBookings.map(b => b.id));
+
+        const [invoices, payments, claims, alerts, shortLinks] = await Promise.all([
+          db.listCollection('invoices', inv => inv.customerId === customerId || bookingIdSet.has(inv.bookingId)),
+          db.listCollection('payments', p => p.customerId === customerId || bookingIdSet.has(p.bookingId)),
+          db.listCollection('warrantyClaims', c => c.customerId === customerId || bookingIdSet.has(c.bookingId)),
+          db.listCollection('adminNotifications', n => bookingIdSet.has(n.bookingId)),
+          db.listCollection('shortLinks', s => bookingIdSet.has(s.bookingId))
+        ]);
+
+        await Promise.all([
+          ...custBookings.map(async b => {
+            await db.deleteSubCollection('bookings', b.id, 'items');
+            await db.deleteSubCollection('bookings', b.id, 'events');
+            await db.deleteDoc('bookings', b.id);
+          }),
+          ...invoices.map(inv => db.deleteDoc('invoices', inv.id)),
+          ...payments.map(p => db.deleteDoc('payments', p.id)),
+          ...claims.map(c => db.deleteDoc('warrantyClaims', c.id)),
+          ...alerts.map(n => db.deleteDoc('adminNotifications', n.id)),
+          ...shortLinks.map(s => db.deleteDoc('shortLinks', s.id))
+        ]);
+        await db.deleteDoc('customers', customerId);
+
+        return sendJson(res, 200, {
+          ok: true,
+          deletedCustomerId: customerId,
+          deletedBookingsCount: custBookings.length,
+          deletedInvoicesCount: invoices.length,
+          deletedPaymentsCount: payments.length
+        });
+      }
+
+      if (action === 'save_task_expense') {
+        const bookingId = String(body.bookingId || body.id || '').trim();
+        if (!bookingId) return sendError(res, 400, 'Booking ID is required.');
+        const existing = await db.getDoc('bookings', bookingId);
+        if (!existing) return sendError(res, 404, 'Completed task not found.');
+
+        const rawExpense = Number(body.expenseAmount !== undefined ? body.expenseAmount : body.taskExpense);
+        if (!Number.isFinite(rawExpense) || rawExpense < 0) {
+          return sendError(res, 400, 'Valid non-negative expense amount is required.');
+        }
+        const expenseAmount = roundMoney(rawExpense);
+        const expenseNote = String(body.expenseNote !== undefined ? body.expenseNote : (body.taskExpenseNote || '')).trim().slice(0, 300);
+
+        const invs = await db.listCollection('invoices', inv => inv.bookingId === bookingId);
+        const inv = invs[0] || null;
+        const billAmount = roundMoney(Number((inv && inv.grandTotal != null) ? inv.grandTotal : (existing.grandTotal || 0)) || 0);
+        const netProfit = roundMoney(billAmount - expenseAmount);
+
+        await db.setDoc('bookings', bookingId, {
+          taskExpense: expenseAmount,
+          taskExpenseNote: expenseNote,
+          taskExpenseUpdatedAt: now,
+          updatedAt: now
+        }, true);
+
+        return sendJson(res, 200, {
+          ok: true,
+          bookingId,
+          billAmount,
+          expenseAmount,
+          expenseNote,
+          netProfit
+        });
       }
 
       if (action === 'update_amc') {

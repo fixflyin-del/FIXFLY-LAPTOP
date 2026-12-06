@@ -23,14 +23,20 @@ function sendError(res, statusCode, message, details = null) {
 }
 
 function parseQuery(req) {
-  if (req && req.query && typeof req.query === 'object') return req.query;
   const out = {};
   try {
-    const u = new URL(req.url || '/', 'http://localhost');
+    const u = new URL((req && req.url) || '/', 'http://localhost');
     for (const [k, v] of u.searchParams.entries()) {
       out[k] = v;
     }
   } catch (e) {}
+  if (req && req.query && typeof req.query === 'object') {
+    for (const [k, v] of Object.entries(req.query)) {
+      if (v !== undefined && v !== null) {
+        out[k] = Array.isArray(v) ? v[0] : String(v);
+      }
+    }
+  }
   return out;
 }
 

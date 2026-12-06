@@ -23,3 +23,11 @@ key.properties
 *.p12
 *-debug.log
 
+# Heavy build, runtime & temporary artifacts (keeps GitHub sync fast)
+**/build/
+.build-outputs/
+.fixfly-runtime/
+node_modules/
+*.apk
+*.aab
+public/assets/aistudio/

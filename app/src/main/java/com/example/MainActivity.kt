@@ -62,7 +62,9 @@ import com.example.ui.theme.MyApplicationTheme
 class MainActivity : ComponentActivity() {
 
   private lateinit var firebaseRepository: FixflyFirebaseRepository
-  private val launchTargetUrl = mutableStateOf("$LOCAL_APP_ORIGIN/")
+  private val launchTargetUrl = mutableStateOf(
+    if (BuildConfig.DEBUG) "$LOCAL_APP_ORIGIN/admin.html" else "$LOCAL_APP_ORIGIN/"
+  )
 
   private fun resolveLaunchUrl(intent: Intent?): String {
     val compName = intent?.component?.className.orEmpty()
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
         else -> "$LOCAL_APP_ORIGIN/"
       }
     }
-    return "$LOCAL_APP_ORIGIN/"
+    return if (BuildConfig.DEBUG) "$LOCAL_APP_ORIGIN/admin.html" else "$LOCAL_APP_ORIGIN/"
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

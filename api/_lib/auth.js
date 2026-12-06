@@ -428,7 +428,7 @@ async function redeemCustomerAccessLink(rawToken) {
   return { customer, bookingId: rec.bookingId || null };
 }
 
-const DOWNLOAD_TOKEN_TTL_MS = 1000 * 60 * 10; // 10 minutes
+const DOWNLOAD_TOKEN_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
 
 function signDownloadToken({ invoiceId = null, fileId = null, customerId = null, actor = 'customer' }, ttlMs = DOWNLOAD_TOKEN_TTL_MS) {
   return signSessionToken({

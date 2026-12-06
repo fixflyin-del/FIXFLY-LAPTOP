@@ -353,6 +353,32 @@ async function listSubCollection(parentCollection, parentId, subCollection) {
   return Object.values(col).map(r => JSON.parse(JSON.stringify(r)));
 }
 
+async function deleteSubCollection(parentCollection, parentId, subCollection) {
+  if (!parentId) return 0;
+  initFirebaseAdmin();
+  if (firestoreInstance) {
+    const snap = await firestoreInstance
+      .collection(parentCollection)
+      .doc(String(parentId))
+      .collection(subCollection)
+      .get();
+    if (!snap.empty) {
+      await Promise.all(snap.docs.map(d => d.ref.delete()));
+    }
+    return snap.docs.length;
+  }
+  const store = getLocalStore();
+  const key = `${parentCollection}/${parentId}/${subCollection}`;
+  const existing = store.subcollections[key];
+  if (existing && typeof existing === 'object') {
+    const count = Object.keys(existing).length;
+    delete store.subcollections[key];
+    saveLocalStore(store);
+    return count;
+  }
+  return 0;
+}
+
 async function nextCounter(counterName) {
   initFirebaseAdmin();
   if (firestoreInstance) {
@@ -437,6 +463,7 @@ module.exports = {
   listCollection,
   setSubDoc,
   listSubCollection,
+  deleteSubCollection,
   nextCounter,
   getPublicSettings,
   getIntegrationSecrets,

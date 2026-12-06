@@ -1340,9 +1340,10 @@ test('22. Single-field My Booking lookup, resilient View Task link fallback, ins
   assert.equal(topAnchors.length, 5, 'Desktop header nav must have exactly 5 top-level links + 1 More dropdown = 6 tabs total');
 
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
-  for (const ep of ['/api/auth', '/api/bookings', '/api/admin']) {
-    assert.ok(vercelCfg.rewrites.some(r => r.source === ep && r.destination.startsWith('/api/router.js?__route=')), `vercel.json must route ${ep} through unified /api/router.js`);
+  for (const ep of ['/api/auth', '/api/bookings', '/api/admin', '/api/cloudinary-config', '/t/:code']) {
+    assert.ok(vercelCfg.rewrites.some(r => r.source === ep && r.destination.startsWith('/api/router?__route=')), `vercel.json must route ${ep} through extensionless /api/router`);
   }
+  assert.equal(vercelCfg.rewrites.some(r => String(r.destination || '').includes('/api/router.js')), false, 'vercel.json must NEVER target /api/router.js (causes Vercel 404 NOT_FOUND)');
 });
 
 test('23. Automatic customer emails fire on EVERY booking lifecycle event (create, status update, engineer assign, reschedule, complete, cancel) & Firestore diagnostics work', async () => {
@@ -1695,12 +1696,262 @@ test('26. Simplified auto-paid Complete Task, direct /t/ email link to My Bookin
   assert.ok(appJs.includes('overflow-wrap:anywhere;word-break:break-word;'), 'Resolution Note and booking card text must wrap safely inside card borders');
 });
 
+test('27. Admin permanent delete (task, payment, user), one-time 9090 PIN lock & animated User splash screen with transparent Fixfly logo', async () => {
+  // 1) Create a customer with 2 bookings, complete one so invoice + payment exist
+  const b1Res = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      customerName: 'Delete Test User',
+      customerPhone: '9820991122',
+      customerEmail: 'delete.test@fixfly-test.in',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Lenovo ThinkPad T14',
+      issueSummary: 'Screen flicker & battery drain',
+      serviceName: 'Laptop Repair',
+      serviceAddress: 'Powai, Mumbai'
+    }
+  });
+  assert.equal(b1Res.status, 201);
+  const b1Id = b1Res.data.booking.id;
+  const custId = b1Res.data.booking.customerId;
+  assert.ok(custId, 'Booking must create/link a customerId');
 
+  const compRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'complete',
+      bookingId: b1Id,
+      engineerName: 'Sandeep Joshi',
+      resolutionNote: 'Replaced battery pack.',
+      serviceCharge: 500,
+      spares: [{ partName: 'ThinkPad Battery', quantity: 1, unitPrice: 2000, warrantyCode: '180_days' }],
+      markPaidInFull: true
+    }
+  });
+  assert.equal(compRes.status, 200);
+  const invId = compRes.data.invoice.id;
 
+  // Fetch payments to find the auto-recorded payment ID
+  const payListBefore = await reqJson('/api/admin?view=payments', { token: adminToken });
+  assert.equal(payListBefore.status, 200);
+  const targetPay = (payListBefore.data.payments || []).find(p => p.invoiceId === invId);
+  assert.ok(targetPay && targetPay.id, 'Completed task must have an auto-recorded payment');
 
+  // 1a) Permanently delete payment & verify invoice balance recalculates to Unpaid
+  const delPayRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'delete_payment', paymentId: targetPay.id }
+  });
+  assert.equal(delPayRes.status, 200, JSON.stringify(delPayRes.data));
+  assert.equal(delPayRes.data.deletedPaymentId, targetPay.id);
+  assert.equal(delPayRes.data.invoice.amountPaid, 0, 'Deleting the only payment must reset amountPaid to 0');
+  assert.equal(delPayRes.data.invoice.balanceDue, 2500, 'Deleting payment must recalculate balanceDue');
+  assert.equal(delPayRes.data.invoice.paymentStatus, 'Unpaid');
 
+  const payListAfter = await reqJson('/api/admin?view=payments', { token: adminToken });
+  assert.equal((payListAfter.data.payments || []).some(p => p.id === targetPay.id), false, 'Deleted payment must no longer exist');
 
+  // 1b) Permanently delete booking b1 & verify cascading deletion of booking + invoice
+  const delBookRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'delete_booking', bookingId: b1Id }
+  });
+  assert.equal(delBookRes.status, 200, JSON.stringify(delBookRes.data));
+  assert.equal(delBookRes.data.deletedBookingId, b1Id);
+  assert.equal(delBookRes.data.removedInvoices, 1);
 
+  const b1Check = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(b1Id)}`, { token: adminToken });
+  assert.equal(b1Check.status, 404, 'Deleted booking must return 404');
 
+  // 1c) Create a second booking for the same customer, then permanently delete the customer
+  const b2Res = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      customerName: 'Delete Test User',
+      customerPhone: '9820991122',
+      customerEmail: 'delete.test@fixfly-test.in',
+      deviceCategory: 'MacBook',
+      deviceModel: 'MacBook Air M2',
+      issueSummary: 'Charging port check',
+      serviceName: 'MacBook Repair',
+      serviceAddress: 'Powai, Mumbai'
+    }
+  });
+  assert.equal(b2Res.status, 201);
+  const b2Id = b2Res.data.booking.id;
 
+  const delCustRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'delete_customer', customerId: custId }
+  });
+  assert.equal(delCustRes.status, 200, JSON.stringify(delCustRes.data));
+  assert.equal(delCustRes.data.deletedCustomerId, custId);
+  assert.ok(delCustRes.data.deletedBookingsCount >= 1, 'Deleting customer must cascade delete linked bookings');
+
+  const b2Check = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(b2Id)}`, { token: adminToken });
+  assert.equal(b2Check.status, 404, 'Linked booking must be permanently removed when customer is deleted');
+
+  const custListAfter = await reqJson('/api/admin?view=customers', { token: adminToken });
+  assert.equal((custListAfter.data.customers || []).some(c => c.id === custId), false, 'Deleted customer must no longer appear in Customers list');
+
+  // 2) Admin UI permanent delete controls + One-time 9090 PIN lock
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminJs.includes('openPermanentDeleteModal') && adminJs.includes('confirmPermanentDelete'), 'fixfly-admin.js must expose permanent delete confirmation flow');
+  assert.ok(adminJs.includes("action: 'delete_booking'") && adminJs.includes("action: 'delete_payment'") && adminJs.includes("action: 'delete_customer'"), 'fixfly-admin.js must wire permanent delete for tasks, payments, and customers');
+
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(adminHtml.includes('id="admin-pin-gate"') && adminHtml.includes("REQUIRED_PIN = '9090'"), 'admin.html must enforce one-time 9090 PIN lock');
+  assert.ok(adminHtml.includes('fixfly_admin_pin_verified_v1') && adminHtml.includes('max-age=315360000'), 'admin.html PIN unlock must persist permanently via localStorage and 10-year cookie');
+
+  // 3) Transparent Fixfly logo PNG exists with RGBA alpha channel across Web, public/, and Android APK assets
+  for (const relLogo of ['fixfly-logo-transparent.png', path.join('public', 'fixfly-logo-transparent.png'), path.join('app', 'src', 'main', 'assets', 'fixfly-logo-transparent.png')]) {
+    const absLogo = path.join(ROOT, relLogo);
+    assert.ok(fs.existsSync(absLogo), `Transparent Fixfly logo missing at ${relLogo}`);
+    const png = fs.readFileSync(absLogo);
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${relLogo} must be a valid PNG`);
+    const colorType = png[25]; // IHDR color type: 6 = RGBA (truecolor with alpha)
+    assert.equal(colorType, 6, `${relLogo} must have alpha transparency (PNG color type 6, got ${colorType})`);
+  }
+
+  // 4) Animated professional splash screen synced to root, public/, and Android APK assets
+  for (const relHtml of ['index.html', path.join('public', 'index.html'), path.join('app', 'src', 'main', 'assets', 'index.html')]) {
+    const html = fs.readFileSync(path.join(ROOT, relHtml), 'utf8');
+    assert.ok(html.includes('id="fixfly-splash-screen"'), `${relHtml} must include animated splash screen`);
+    assert.ok(html.includes('/fixfly-logo-transparent.png'), `${relHtml} splash must use transparent Fixfly logo`);
+    assert.ok(html.includes('Trusted Laptop Repair Service'), `${relHtml} splash must include Trusted Laptop Repair Service`);
+    assert.ok(html.includes('ISO 9001 : 2015 Certified'), `${relHtml} splash must include ISO 9001 : 2015 Certified`);
+    assert.ok(html.includes('4.7 Google Reviews'), `${relHtml} splash must include 4.7 Google Reviews`);
+    assert.ok(html.includes('#EA4335') && html.includes('#4285F4') && html.includes('#FBBC05') && html.includes('#34A853'), `${relHtml} splash must include original 4-color Google logo SVG`);
+    assert.ok(html.includes('Same Day Service &amp; Solutions'), `${relHtml} splash must include Same Day Service & Solutions`);
+  }
+});
+
+test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, Engineer/Month/Year filters, task expense Net Profit & Admin AI Studio preview default', async () => {
+  // 1) Baseline earning before completing 2 new tasks
+  const beforePay = await reqJson('/api/admin?view=payments', { token: adminToken });
+  assert.equal(beforePay.status, 200);
+  const baseEarning = Number(beforePay.data.summary.totalEarning || 0);
+  const baseProfit = Number(beforePay.data.summary.totalProfit || 0);
+
+  // 2) Create & complete Task A (Engineer: Rajesh Kumar, Bill ₹3,000) and Task B (Engineer: Vikram Singh, Bill ₹5,000)
+  const bA = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      customerName: 'Profit Customer A',
+      customerPhone: '9820445511',
+      customerEmail: 'profit.a@fixfly-test.in',
+      deviceCategory: 'Laptop',
+      deviceModel: 'HP Envy 15',
+      issueSummary: 'SSD + RAM upgrade',
+      serviceName: 'Laptop Repair',
+      serviceAddress: 'Andheri, Mumbai'
+    }
+  });
+  assert.equal(bA.status, 201, JSON.stringify(bA.data));
+  const bAId = bA.data.booking.id;
+
+  const compA = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'complete',
+      bookingId: bAId,
+      engineerName: 'Rajesh Kumar',
+      resolutionNote: 'Upgraded NVMe SSD and cleaned fans.',
+      serviceCharge: 1000,
+      spares: [{ partName: 'NVMe SSD', quantity: 1, unitPrice: 2000, warrantyCode: '1_year' }],
+      markPaidInFull: true
+    }
+  });
+  assert.equal(compA.status, 200);
+
+  const bB = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      customerName: 'Profit Customer B',
+      customerPhone: '9820445522',
+      customerEmail: 'profit.b@fixfly-test.in',
+      deviceCategory: 'MacBook',
+      deviceModel: 'MacBook Pro 14',
+      issueSummary: 'Display hinge & battery',
+      serviceName: 'MacBook Repair',
+      serviceAddress: 'Bandra, Mumbai'
+    }
+  });
+  assert.equal(bB.status, 201, JSON.stringify(bB.data));
+  const bBId = bB.data.booking.id;
+
+  const compB = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'complete',
+      bookingId: bBId,
+      engineerName: 'Vikram Singh',
+      resolutionNote: 'Replaced battery and adjusted hinge.',
+      serviceCharge: 1500,
+      spares: [{ partName: 'MacBook Battery', quantity: 1, unitPrice: 3500, warrantyCode: '180_days' }],
+      markPaidInFull: true
+    }
+  });
+  assert.equal(compB.status, 200);
+
+  // 3) Verify Total Earning auto-increments immediately by ₹8,000 in overview, alerts, and payments without manual payment entry
+  const [ovAfter, alertsAfter, payAfter] = await Promise.all([
+    reqJson('/api/admin?view=overview', { token: adminToken }),
+    reqJson('/api/admin?view=alerts', { token: adminToken }),
+    reqJson('/api/admin?view=payments', { token: adminToken })
+  ]);
+  assert.equal(ovAfter.data.kpis.completedTasksEarning, baseEarning + 8000, 'Overview KPI must auto-add completed task billing');
+  assert.equal(alertsAfter.data.totalEarning, baseEarning + 8000, 'Alerts live sync must auto-add completed task billing');
+  assert.equal(payAfter.data.summary.totalEarning, baseEarning + 8000, 'Payments view summary must auto-add completed task billing');
+
+  const taskARec = payAfter.data.completedTasks.find(t => t.id === bAId);
+  const taskBRec = payAfter.data.completedTasks.find(t => t.id === bBId);
+  assert.ok(taskARec && taskARec.engineerName === 'Rajesh Kumar' && taskARec.billAmount === 3000);
+  assert.ok(taskBRec && taskBRec.engineerName === 'Vikram Singh' && taskBRec.billAmount === 5000);
+  assert.ok(taskARec.completedMonth >= 1 && taskARec.completedMonth <= 12 && taskARec.completedYear >= 2025);
+  assert.ok(payAfter.data.availableEngineers.includes('Rajesh Kumar') && payAfter.data.availableEngineers.includes('Vikram Singh'));
+
+  // 4) Add task expenses (₹1,200 on Task A, ₹2,300 on Task B) and verify per-task Net Profit & Total Profit update automatically
+  const expA = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_task_expense', bookingId: bAId, expenseAmount: 1200, expenseNote: 'SSD purchase cost + travel' }
+  });
+  assert.equal(expA.status, 200);
+  assert.equal(expA.data.netProfit, 1800, 'Task A Net Profit must be 3000 - 1200 = 1800');
+
+  const expB = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_task_expense', bookingId: bBId, expenseAmount: 2300, expenseNote: 'MacBook battery wholesale cost' }
+  });
+  assert.equal(expB.status, 200);
+  assert.equal(expB.data.netProfit, 2700, 'Task B Net Profit must be 5000 - 2300 = 2700');
+
+  const payFinal = await reqJson('/api/admin?view=payments', { token: adminToken });
+  assert.equal(payFinal.data.summary.totalEarning, baseEarning + 8000, 'Total Earning remains full billing amount');
+  assert.equal(payFinal.data.summary.totalProfit, baseProfit + 4500, 'Total Profit must deduct total expenses (8000 - 3500 = 4500)');
+  const updatedA = payFinal.data.completedTasks.find(t => t.id === bAId);
+  assert.equal(updatedA.expenseAmount, 1200);
+  assert.equal(updatedA.netProfit, 1800);
+  assert.equal(updatedA.expenseNote, 'SSD purchase cost + travel');
+
+  // 5) Verify UI wiring: Header Total Earning button, Desktop Sidebar Payment button, Mobile 5-tab bottom nav Payment tab, 2 top tabs, Engineer/Month/Year filters & Android Admin Preview default
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminHtml.includes('id="admin-header-earning-btn"') && adminHtml.includes('id="admin-header-earning-val"'), 'Header must include live Total Earning button');
+  assert.ok(adminHtml.includes("FixflyAdmin.switchOpsTab('payment')") && adminHtml.includes('data-anav="payment"'), 'Mobile bottom nav & header earning button must route to Payment tab');
+  assert.ok(adminJs.includes("id: 'payment'") && adminJs.includes('id="payment-tab-earning"') && adminJs.includes('id="payment-tab-profit"'), 'Desktop sidebar & Payment page must include Payment button and Total Earning / Total Profit tabs');
+  assert.ok(adminJs.includes('id="pay-filter-engineer"') && adminJs.includes('id="pay-filter-month"') && adminJs.includes('id="pay-filter-year"'), 'Payment page must provide Engineer, Month, and Year filters');
+  assert.ok(adminJs.includes('openTaskExpenseModal') && adminJs.includes("action: 'save_task_expense'"), 'Payment page must allow adding/editing expense per completed task');
+
+  const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
+  assert.ok(mainKt.includes('if (BuildConfig.DEBUG) "$LOCAL_APP_ORIGIN/admin.html"'), 'Google AI Studio preview (DEBUG build) must launch Fixfly Admin app by default');
+});
 
