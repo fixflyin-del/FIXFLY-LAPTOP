@@ -3542,8 +3542,85 @@ test('36. Fixfly Vendor 10-Digit Fast2SMS WhatsApp OTP Login (Auto-Verify UI, Ha
   }
 });
 
+test('37. View My Booking infinite-loading fix (no recursive navigate loop), 3 slider tabs (New Booking, Completed, Cancelled), and clean clutter-free cards', async () => {
+  // 1) Create a booking and verify /t/FF-... redirect sets session cookie and redeems cleanly both via POST redeem_link and via cookie fallback
+  const createRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    body: {
+      action: 'create',
+      source: 'customer_web',
+      customerName: 'Rohan Email Clicker',
+      customerPhone: '9820776655',
+      customerEmail: 'rohan.clicker@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'MacBook Pro M2',
+      issueSummary: 'Charging port loose',
+      serviceAddress: 'Bandra West, Mumbai'
+    }
+  });
+  assert.equal(createRes.status, 201, JSON.stringify(createRes.data));
+  const code = createRes.data.booking.bookingCode;
+  assert.ok(code && code.startsWith('FF-'));
 
+  const redir = await fetch(`${baseUrl}/t/${encodeURIComponent(code)}`, {
+    method: 'GET',
+    redirect: 'manual'
+  });
+  assert.equal(redir.status, 302);
+  const loc = redir.headers.get('location') || '';
+  assert.ok(loc.startsWith(`/my-bookings?track=${encodeURIComponent(code)}`));
+  const setCookie = redir.headers.get('set-cookie') || '';
+  const cookiePair = setCookie.split(';')[0];
+  assert.ok(cookiePair.startsWith('fixfly_customer_session='), 'Short /t/ redirect must set HttpOnly customer session cookie');
 
+  // Cookie fallback path (GET /api/auth?scope=customer & GET /api/bookings?scope=customer) must return the booking directly
+  const sessRes = await fetch(`${baseUrl}/api/auth?scope=customer`, { headers: { Cookie: cookiePair } });
+  const sessData = await sessRes.json();
+  assert.equal(sessData.authenticated, true);
+  assert.ok(sessData.customer && sessData.customer.name === 'Rohan Email Clicker');
 
+  const listRes = await fetch(`${baseUrl}/api/bookings?scope=customer`, { headers: { Cookie: cookiePair } });
+  const listData = await listRes.json();
+  assert.ok(Array.isArray(listData.bookings) && listData.bookings.some(b => b.bookingCode === code));
 
+  // Primary POST redeem_link path must also return hydrated bookings + customer token
+  const redeemRes = await reqJson('/api/auth', {
+    method: 'POST',
+    body: { action: 'redeem_link', token: code }
+  });
+  assert.equal(redeemRes.status, 200, JSON.stringify(redeemRes.data));
+  assert.ok(redeemRes.data.token && Array.isArray(redeemRes.data.bookings) && redeemRes.data.bookings.some(b => b.bookingCode === code));
 
+  // 2) Verify fixfly-app.js prevents recursive navigate() loop (root cause of infinite buffering) and adds timeout + concurrency locks
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const ensureFnMatch = appJs.match(/function ensureMyBookingsViewVisible\(\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(ensureFnMatch, 'ensureMyBookingsViewVisible must exist in fixfly-app.js');
+  assert.equal(
+    ensureFnMatch[0].includes('window.navigate'),
+    false,
+    'ensureMyBookingsViewVisible must NEVER call window.navigate (prevents infinite recursion and HTTP flood)'
+  );
+  assert.ok(appJs.includes('redeemInFlight') && appJs.includes('loadInFlightPromise'), 'fixfly-app.js must guard against concurrent redeem/load races');
+  assert.ok(appJs.includes('AbortController'), 'apiFetch must enforce timeout so My Bookings can never buffer forever');
+  assert.equal(appJs.includes('focusSelectedBookingCard('), false, 'Undefined focusSelectedBookingCard call must be fixed');
+
+  // 3) Verify 3 small slider tabs (New Booking, Completed, Cancelled), default activeTab = "new", and auto-tab resolution on direct link
+  assert.ok(appJs.includes("activeTab: 'new'"), 'My Bookings must default to New Booking tab on open');
+  assert.ok(appJs.includes('id="mb-slider-tabs"') && appJs.includes('id="mb-slider-pill"'), 'My Bookings must render 3-tab animated slider bar');
+  assert.ok(appJs.includes('New Booking') && appJs.includes('Completed') && appJs.includes('Cancelled'), 'Slider bar must show New Booking, Completed, and Cancelled tabs');
+  assert.ok(appJs.includes('resolveTabForFocusedBooking'), 'Direct /t/ links must auto-select the tab containing the clicked booking');
+
+  // 4) Verify duplicate Book Now buttons/cards are removed from My Bookings view & all synced HTML/JS copies match
+  for (const rel of ['index.html', 'my-bookings.html', 'my-bookings/index.html', 'public/index.html', 'app/src/main/assets/index.html']) {
+    const html = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const mbIdx = html.indexOf('id="view-my-bookings"');
+    assert.ok(mbIdx > -1, `${rel} must contain #view-my-bookings`);
+    const mbSlice = html.slice(mbIdx, mbIdx + 1200);
+    assert.equal(mbSlice.includes('+ Book New Repair'), false, `${rel} My Bookings header must NOT contain duplicate "+ Book New Repair" button`);
+    assert.ok(html.includes('/fixfly-app.js?v=20261208a'), `${rel} must load cache-busted /fixfly-app.js?v=20261208a`);
+  }
+  assert.equal(appJs.includes('+ Book Now</button>'), false, 'My Bookings customer bar must NOT contain duplicate "+ Book Now" button');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
+});

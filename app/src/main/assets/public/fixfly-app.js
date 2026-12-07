@@ -7,10 +7,11 @@
     customer: null,
     bookings: [],
     focusedBookingId: null,
-    activeTab: 'all',
+    activeTab: 'new',
     loading: false,
     lookupError: '',
     tokenError: '',
+    loadError: '',
     claimModalBooking: null,
     claimPhotos: [],
     publicSettings: null,
@@ -174,12 +175,34 @@
   async function apiFetch(url, options) {
     const opts = Object.assign({ credentials: 'include' }, options || {});
     opts.headers = getAuthHeaders(opts.headers);
-    const resp = await fetch(resolveApiUrl(url), opts);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data.error || ('Request failed (' + resp.status + ')'));
+    const timeoutMs = Number(opts.timeoutMs || 18000);
+    delete opts.timeoutMs;
+
+    let controller = null;
+    let timer = null;
+    if (typeof AbortController !== 'undefined' && !opts.signal && timeoutMs > 0) {
+      controller = new AbortController();
+      opts.signal = controller.signal;
+      timer = setTimeout(() => {
+        try { controller.abort(); } catch (e) {}
+      }, timeoutMs);
     }
-    return data;
+
+    try {
+      const resp = await fetch(resolveApiUrl(url), opts);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || ('Request failed (' + resp.status + ')'));
+      }
+      return data;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Request timed out. Please tap Refresh to try again.');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   function fileToDataUrl(file) {
@@ -224,10 +247,15 @@
       '</svg>';
   }
 
+  function isNewOrActiveStatus(status) {
+    const s = String(status || '').trim();
+    return s !== 'Completed' && s !== 'Cancelled';
+  }
+
   function updateBottomNavBookingDot() {
     const dot = document.getElementById('bnav-booking-dot');
     if (!dot) return;
-    const hasOpen = STATE.bookings.some(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status));
+    const hasOpen = STATE.bookings.some(b => isNewOrActiveStatus(b.status));
     dot.classList.toggle('hidden', !hasOpen);
   }
 
@@ -463,6 +491,7 @@
       if (STATE.customer) {
         saveCustomerCache(STATE.customer, STATE.bookings);
       }
+      STATE.activeTab = 'new';
       updateBottomNavBookingDot();
       renderMyBookings();
 
@@ -536,6 +565,8 @@
 
   // ==================== MY BOOKING (NO LOGIN/SIGNUP — DIRECT VIEW TASK & INSTANT TRACK) ====================
   let pendingRedeemPromise = null;
+  let redeemInFlight = false;
+  let loadInFlightPromise = null;
 
   function extractUrlTrackToken() {
     try {
@@ -555,21 +586,49 @@
     }
   }
 
+  // IMPORTANT: Pure DOM visibility helper — NEVER call window.navigate() here,
+  // because navigate('my-bookings') invokes loadMyBookingsView() and caused infinite recursion!
   function ensureMyBookingsViewVisible() {
-    if (typeof window.navigate === 'function') {
-      try {
-        window.navigate('my-bookings', false);
-      } catch (e) {}
-    }
     const mbView = document.getElementById('view-my-bookings');
-    if (mbView && mbView.classList.contains('hidden')) {
+    if (mbView) {
       document.querySelectorAll('.spa-view').forEach(v => {
-        v.classList.add('hidden');
-        v.classList.remove('block');
+        if (v !== mbView) {
+          v.classList.add('hidden');
+          v.classList.remove('block');
+        }
       });
       mbView.classList.remove('hidden');
       mbView.classList.add('block');
     }
+    const nav = document.getElementById('fixfly-mobile-bottom-nav');
+    if (nav) {
+      nav.querySelectorAll('.fixfly-bnav-btn').forEach(btn => {
+        const isMatch = btn.getAttribute('data-bnav') === 'my-bookings';
+        btn.classList.toggle('is-active', isMatch);
+        btn.setAttribute('aria-current', isMatch ? 'page' : 'false');
+      });
+    }
+  }
+
+  function pickTabForBooking(booking) {
+    if (!booking) return 'new';
+    if (booking.status === 'Completed') return 'completed';
+    if (booking.status === 'Cancelled') return 'cancelled';
+    return 'new';
+  }
+
+  function resolveTabForFocusedBooking(tokenHint) {
+    const list = Array.isArray(STATE.bookings) ? STATE.bookings : [];
+    let target = null;
+    if (STATE.focusedBookingId) {
+      target = list.find(b => b && b.id === STATE.focusedBookingId) || null;
+    }
+    if (!target && tokenHint && /^FF-\d{4}-\d+/i.test(tokenHint)) {
+      const code = tokenHint.toUpperCase();
+      target = list.find(b => b && String(b.bookingCode || '').toUpperCase() === code) || null;
+      if (target) STATE.focusedBookingId = target.id;
+    }
+    STATE.activeTab = target ? pickTabForBooking(target) : 'new';
   }
 
   function scrollToFocusedBooking() {
@@ -577,7 +636,7 @@
     setTimeout(() => {
       const card = document.getElementById('booking-card-' + STATE.focusedBookingId);
       if (card && typeof card.scrollIntoView === 'function') {
-        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }, 120);
   }
@@ -586,13 +645,17 @@
     const token = extractUrlTrackToken();
     if (!token) return false;
     if (pendingRedeemPromise) return pendingRedeemPromise;
+    if (redeemInFlight) return false;
 
-    pendingRedeemPromise = (async () => {
+    redeemInFlight = true;
+    ensureMyBookingsViewVisible();
+    STATE.loading = true;
+    STATE.tokenError = '';
+    STATE.loadError = '';
+    renderMyBookings();
+
+    const p = (async () => {
       try {
-        ensureMyBookingsViewVisible();
-        STATE.loading = true;
-        renderMyBookings();
-
         const data = await apiFetch('/api/auth', {
           method: 'POST',
           body: JSON.stringify({ action: 'redeem_link', token })
@@ -602,12 +665,24 @@
         }
         STATE.customer = data.customer || null;
         STATE.focusedBookingId = data.bookingId || null;
-        STATE.activeTab = 'all';
-        if (Array.isArray(data.bookings) && data.bookings.length > 0) {
-          STATE.bookings = mergeBookingsLists(data.bookings, STATE.bookings);
+
+        let loadedList = Array.isArray(data.bookings) ? data.bookings : [];
+        if (STATE.customer && loadedList.length === 0) {
+          try {
+            const bRes = await apiFetch('/api/bookings?scope=customer');
+            if (Array.isArray(bRes.bookings) && bRes.bookings.length > 0) {
+              loadedList = bRes.bookings;
+            }
+          } catch (e) {}
+        }
+
+        if (loadedList.length > 0) {
+          STATE.bookings = mergeBookingsLists(loadedList, STATE.bookings);
           if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
         }
+        resolveTabForFocusedBooking(token);
         STATE.tokenError = '';
+        STATE.loadError = '';
         STATE.loading = false;
 
         try {
@@ -615,81 +690,136 @@
         } catch (e) {}
 
         ensureMyBookingsViewVisible();
+        updateBottomNavBookingDot();
         renderMyBookings();
         scrollToFocusedBooking();
         return true;
       } catch (err) {
-        STATE.tokenError = err.message || 'Tracking link is invalid or expired.';
+        // Fallback: /t/FF-XXXX 302 redirect already sets the HttpOnly customer session cookie.
+        // If POST redeem_link failed transiently, load directly via the active session cookie!
+        try {
+          const sessionRes = await apiFetch('/api/auth?scope=customer');
+          if (sessionRes && sessionRes.authenticated && sessionRes.customer) {
+            STATE.customer = sessionRes.customer;
+            const bRes = await apiFetch('/api/bookings?scope=customer');
+            const serverList = Array.isArray(bRes.bookings) ? bRes.bookings : [];
+            if (serverList.length > 0) {
+              STATE.bookings = mergeBookingsLists(serverList, STATE.bookings);
+              saveCustomerCache(STATE.customer, STATE.bookings);
+              resolveTabForFocusedBooking(token);
+              STATE.tokenError = '';
+              STATE.loadError = '';
+              STATE.loading = false;
+              try { window.history.replaceState({ view: 'my-bookings' }, '', '/my-bookings'); } catch (e) {}
+              ensureMyBookingsViewVisible();
+              updateBottomNavBookingDot();
+              renderMyBookings();
+              scrollToFocusedBooking();
+              return true;
+            }
+          }
+        } catch (fallbackErr) {}
+
+        STATE.tokenError = (err && err.message) || 'Tracking link could not be loaded. Please enter your mobile number or email below.';
         STATE.loading = false;
         ensureMyBookingsViewVisible();
         renderMyBookings();
         return false;
       } finally {
+        redeemInFlight = false;
         pendingRedeemPromise = null;
       }
     })();
 
-    return pendingRedeemPromise;
+    pendingRedeemPromise = p;
+    return p;
   }
 
   async function loadMyBookingsData(opts) {
     const silent = Boolean(opts && opts.silent);
+    const resetToNew = Boolean(opts && opts.resetTab);
+
     if (extractUrlTrackToken() || pendingRedeemPromise) {
-      await redeemUrlTokenIfPresent();
-      if (STATE.customer && STATE.bookings.length > 0 && !silent) {
-        updateBottomNavBookingDot();
-        renderMyBookings();
-        scrollToFocusedBooking();
+      const ok = await redeemUrlTokenIfPresent();
+      if (ok && STATE.customer) {
+        return;
+      }
+      if (!STATE.customer && STATE.tokenError) {
         return;
       }
     }
 
-    const cached = readCustomerCache();
-    if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
-      STATE.customer = cached.customer;
-      STATE.bookings = mergeBookingsLists(STATE.bookings, cached.bookings);
+    if (loadInFlightPromise && !silent) {
+      return loadInFlightPromise;
     }
 
-    if (!silent) {
-      STATE.loading = !STATE.customer || STATE.bookings.length === 0;
-      renderMyBookings();
-    }
-
-    try {
-      const sessionRes = await apiFetch('/api/auth?scope=customer');
-      if (!sessionRes.authenticated || !sessionRes.customer) {
-        if (!readCustomerToken()) {
-          STATE.customer = null;
-          STATE.bookings = [];
-        }
-      } else {
-        STATE.customer = sessionRes.customer;
-        const bRes = await apiFetch('/api/bookings?scope=customer');
-        const serverList = Array.isArray(bRes.bookings) ? bRes.bookings : [];
-        // Keep any cached records belonging to this exact customer merged with live server data
-        const cachedForSameCustomer = (cached && cached.customer && cached.customer.id === STATE.customer.id)
-          ? cached.bookings
-          : [];
-        const prevForSameCustomer = STATE.bookings.filter(b =>
-          b.customerId === STATE.customer.id ||
-          (STATE.customer.phoneE164 && b.customerPhoneE164 === STATE.customer.phoneE164) ||
-          (STATE.customer.email && b.customerEmail && String(b.customerEmail).toLowerCase() === String(STATE.customer.email).toLowerCase())
-        );
-        STATE.bookings = mergeBookingsLists(serverList, mergeBookingsLists(prevForSameCustomer, cachedForSameCustomer));
-        saveCustomerCache(STATE.customer, STATE.bookings);
+    const runner = (async () => {
+      if (resetToNew && !STATE.focusedBookingId) {
+        STATE.activeTab = 'new';
       }
-    } catch (err) {
-      // Preserve already loaded bookings during transient network hiccups
+
+      const cached = readCustomerCache();
       if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
         STATE.customer = cached.customer;
         STATE.bookings = mergeBookingsLists(STATE.bookings, cached.bookings);
       }
-    } finally {
-      STATE.loading = false;
-      updateBottomNavBookingDot();
-      renderMyBookings();
-      scrollToFocusedBooking();
+
+      if (!silent) {
+        STATE.loadError = '';
+        STATE.loading = !STATE.customer || STATE.bookings.length === 0;
+        renderMyBookings();
+      }
+
+      try {
+        const sessionRes = await apiFetch('/api/auth?scope=customer');
+        if (!sessionRes.authenticated || !sessionRes.customer) {
+          if (!readCustomerToken()) {
+            STATE.customer = null;
+            STATE.bookings = [];
+          }
+        } else {
+          STATE.customer = sessionRes.customer;
+          const bRes = await apiFetch('/api/bookings?scope=customer');
+          const serverList = Array.isArray(bRes.bookings) ? bRes.bookings : [];
+          const cachedForSameCustomer = (cached && cached.customer && cached.customer.id === STATE.customer.id)
+            ? cached.bookings
+            : [];
+          const prevForSameCustomer = STATE.bookings.filter(b =>
+            b.customerId === STATE.customer.id ||
+            (STATE.customer.phoneE164 && b.customerPhoneE164 === STATE.customer.phoneE164) ||
+            (STATE.customer.email && b.customerEmail && String(b.customerEmail).toLowerCase() === String(STATE.customer.email).toLowerCase())
+          );
+          STATE.bookings = mergeBookingsLists(serverList, mergeBookingsLists(prevForSameCustomer, cachedForSameCustomer));
+          saveCustomerCache(STATE.customer, STATE.bookings);
+          STATE.loadError = '';
+        }
+      } catch (err) {
+        if (!STATE.customer && cached && cached.customer && readCustomerToken()) {
+          STATE.customer = cached.customer;
+          STATE.bookings = mergeBookingsLists(STATE.bookings, cached.bookings);
+        } else if (!silent && !STATE.customer) {
+          STATE.loadError = (err && err.message) || 'Could not load bookings right now. Please try again.';
+        }
+      } finally {
+        STATE.loading = false;
+        if (!['new', 'completed', 'cancelled'].includes(STATE.activeTab)) {
+          STATE.activeTab = 'new';
+        }
+        updateBottomNavBookingDot();
+        renderMyBookings();
+        if (STATE.focusedBookingId) {
+          scrollToFocusedBooking();
+        }
+      }
+    })();
+
+    if (!silent) {
+      loadInFlightPromise = runner.finally(() => {
+        loadInFlightPromise = null;
+      });
+      return loadInFlightPromise;
     }
+    return runner;
   }
 
   async function trackBookingsDirect(event) {
@@ -703,7 +833,7 @@
     if (!contact) {
       if (msgEl) {
         msgEl.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold';
-        msgEl.textContent = 'Please enter your WhatsApp number or email ID.';
+        msgEl.textContent = 'Please enter your WhatsApp number, email ID, or Booking ID.';
       }
       return;
     }
@@ -717,18 +847,23 @@
       if (res.found && res.token) {
         saveCustomerToken(res.token);
         STATE.customer = res.customer || null;
-        if (res.bookingId) STATE.focusedBookingId = res.bookingId;
+        STATE.focusedBookingId = res.bookingId || null;
         const foundList = Array.isArray(res.bookings) ? res.bookings : [];
         STATE.bookings = mergeBookingsLists(foundList, []);
         if (STATE.customer) saveCustomerCache(STATE.customer, STATE.bookings);
         STATE.tokenError = '';
+        STATE.loadError = '';
+        if (/^FF-\d{4}-\d+/i.test(contact)) {
+          resolveTabForFocusedBooking(contact);
+        } else {
+          STATE.activeTab = 'new';
+        }
         updateBottomNavBookingDot();
         renderMyBookings();
-        // Also perform background sync
         loadMyBookingsData({ silent: true }).catch(() => {});
       } else if (msgEl) {
         msgEl.className = 'p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold';
-        msgEl.textContent = 'No bookings found for this WhatsApp number or email ID. Tap Book Now to schedule a service!';
+        msgEl.textContent = 'No bookings found for this WhatsApp number, email, or Booking ID.';
       }
     } catch (err) {
       if (msgEl) {
@@ -751,13 +886,34 @@
     STATE.customer = null;
     STATE.bookings = [];
     STATE.focusedBookingId = null;
+    STATE.activeTab = 'new';
+    STATE.tokenError = '';
+    STATE.loadError = '';
     updateBottomNavBookingDot();
     renderMyBookings();
   }
 
   function setMyBookingsTab(tab) {
-    STATE.activeTab = tab;
+    const normalized = (tab === 'completed' || tab === 'cancelled') ? tab : 'new';
+    STATE.activeTab = normalized;
     renderMyBookings();
+  }
+
+  function deviceIconEmoji(category) {
+    const c = String(category || '').toLowerCase();
+    if (c.includes('gaming')) return '🎮';
+    if (c.includes('desktop') || c.includes('all-in-one')) return '🖥️';
+    if (c.includes('mac')) return '🍎';
+    if (c.includes('printer')) return '🖨️';
+    return '💻';
+  }
+
+  function statusAccentBarClass(status) {
+    if (status === 'Completed') return 'from-emerald-500 to-teal-400';
+    if (status === 'Cancelled') return 'from-rose-500 to-red-400';
+    if (status === 'Rescheduled') return 'from-amber-400 to-orange-400';
+    if (status === 'In Progress') return 'from-indigo-500 to-brandBlue';
+    return 'from-brandBlue to-brandSky';
   }
 
   function renderBookingCard(b) {
@@ -766,23 +922,25 @@
     const rescheduleEvents = (b.events || []).filter(e => e.type === 'rescheduled');
     const items = Array.isArray(b.items) ? b.items : [];
     const claims = Array.isArray(b.warrantyClaims) ? b.warrantyClaims : [];
-    const displayDate = b.preferredDate ? formatDate(b.preferredDate) : (b.preferredDateLabel || 'Flexible / Earliest Available');
+    const displayDate = b.preferredDate ? formatDate(b.preferredDate) : (b.preferredDateLabel || 'Same Day / Earliest');
+    const isFocused = Boolean(STATE.focusedBookingId && STATE.focusedBookingId === b.id);
+    const workSectionClass = isFocused ? '' : 'hidden';
 
     const rescheduleHtml = rescheduleEvents.length > 0
-      ? `<div class="mt-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
-          <div class="text-xs font-extrabold text-amber-900">Reschedule History (${rescheduleEvents.length})</div>
+      ? `<div class="mt-3 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/90 space-y-2">
+          <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">Reschedule History (${rescheduleEvents.length})</div>
           ${rescheduleEvents.map(ev => `
             <div class="text-xs text-amber-950/90 space-y-1 border-t border-amber-200/70 pt-2 first:border-0 first:pt-0 min-w-0">
-              <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>New Slot:</strong> ${esc(formatDate(ev.newDate))} • ${esc(ev.newTime)} <span class="text-amber-700">(Previously: ${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)})</span></div>
+              <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>New Slot:</strong> ${esc(formatDate(ev.newDate))} • ${esc(ev.newTime)} <span class="text-amber-700">(Prev: ${esc(formatDate(ev.oldDate))} ${esc(ev.oldTime)})</span></div>
               <div class="break-words whitespace-pre-wrap" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Reason:</strong> ${esc(ev.reason)}</div>
               ${Array.isArray(ev.images) && ev.images.length > 0 ? `
-                <div class="flex flex-wrap gap-2.5 pt-1.5">
+                <div class="flex flex-wrap gap-2 pt-1.5">
                   ${ev.images.map((img, idx) => {
                     const imgSrc = resolveApiUrl(img.signedUrl || img.url);
                     const caption = img.fileName || ('Photo ' + (idx + 1));
                     return `
                       <button type="button" onclick="FixflyPlatform.openImageLightbox('${esc(imgSrc)}', '${esc(caption)}')" class="group relative block border border-amber-300 rounded-xl overflow-hidden bg-white shadow-xs hover:shadow-md transition cursor-pointer focus:outline-none">
-                        <img src="${esc(imgSrc)}" alt="${esc(caption)}" loading="lazy" class="w-28 h-24 object-cover group-hover:scale-105 transition duration-200">
+                        <img src="${esc(imgSrc)}" alt="${esc(caption)}" loading="lazy" class="w-24 h-20 object-cover group-hover:scale-105 transition duration-200">
                         <span class="absolute bottom-1 right-1 bg-brandNavy/80 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-md">View</span>
                       </button>`;
                   }).join('')}
@@ -793,15 +951,15 @@
       : '';
 
     const completedDetailsHtml = isCompleted
-      ? `<div class="mt-4 pt-4 border-t border-slate-100 space-y-3">
+      ? `<div class="mt-3.5 pt-3.5 border-t border-slate-100 space-y-3">
           <div class="flex flex-wrap gap-2">
-            ${b.invoice ? `<a href="${esc(resolveApiUrl(b.invoice.pdfUrl))}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-bold transition">📄 Invoice PDF</a>` : ''}
-            <button type="button" onclick="FixflyPlatform.toggleSection('work-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">🔧 Work Details</button>
-            <button type="button" onclick="FixflyPlatform.toggleSection('warranty-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue text-xs font-bold transition">🛡️ Warranty</button>
-            ${b.hasEligibleWarranty ? `<button type="button" onclick="FixflyPlatform.openClaimModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition">✓ Claim Warranty</button>` : ''}
+            ${b.invoice ? `<a href="${esc(resolveApiUrl(b.invoice.pdfUrl))}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition">📄 Invoice PDF</a>` : ''}
+            <button type="button" onclick="FixflyPlatform.toggleSection('work-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer">🔧 Work Details</button>
+            <button type="button" onclick="FixflyPlatform.toggleSection('warranty-${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue text-xs font-bold transition cursor-pointer">🛡️ Warranty</button>
+            ${b.hasEligibleWarranty ? `<button type="button" onclick="FixflyPlatform.openClaimModal('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition cursor-pointer">✓ Claim Warranty</button>` : ''}
           </div>
 
-          <div id="work-${esc(b.id)}" class="hidden p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-2.5 text-slate-700 overflow-hidden min-w-0">
+          <div id="work-${esc(b.id)}" class="${workSectionClass} p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 text-xs space-y-2.5 text-slate-700 overflow-hidden min-w-0">
             <div class="font-extrabold text-brandNavy">Work Performed &amp; Billing Summary</div>
             <div class="space-y-1 min-w-0">
               <div class="font-bold text-slate-800">Resolution Note:</div>
@@ -810,21 +968,21 @@
             <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Technician:</strong> ${esc(b.assignedEngineerName || 'Fixfly Engineer')}${b.assignedEngineerPhoneShared ? ' (' + esc(b.assignedEngineerPhoneShared) + ')' : ''}</div>
             <div><strong>Completed On:</strong> ${esc(formatDate(b.completedAt))}</div>
             <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200">
-              <div class="min-w-0"><span class="text-slate-500 block">Grand Total</span><strong>${esc(formatInr(b.grandTotal))}</strong></div>
-              <div class="min-w-0"><span class="text-slate-500 block">Paid (${esc(b.paymentStatus)})</span><strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></div>
-              <div class="min-w-0"><span class="text-slate-500 block">Balance Due</span><strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block text-[11px]">Grand Total</span><strong class="text-brandNavy">${esc(formatInr(b.grandTotal))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block text-[11px]">Paid (${esc(b.paymentStatus)})</span><strong class="text-emerald-700">${esc(formatInr(b.amountPaid))}</strong></div>
+              <div class="min-w-0"><span class="text-slate-500 block text-[11px]">Balance Due</span><strong class="${Number(b.balanceDue || 0) > 0 ? 'text-rose-600' : 'text-brandNavy'}">${esc(formatInr(b.balanceDue))}</strong></div>
             </div>
           </div>
 
-          <div id="warranty-${esc(b.id)}" class="hidden p-4 rounded-2xl bg-blue-50/50 border border-blue-200 text-xs space-y-2.5 text-slate-700">
-            <div class="font-extrabold text-brandNavy">Spare Parts &amp; Individual Warranty Coverage</div>
+          <div id="warranty-${esc(b.id)}" class="${workSectionClass} p-3.5 rounded-2xl bg-blue-50/50 border border-blue-200/80 text-xs space-y-2.5 text-slate-700">
+            <div class="font-extrabold text-brandNavy">Spare Parts &amp; Warranty Coverage</div>
             ${items.length === 0 ? '<div class="text-slate-500">No replacement spare parts were billed on this service.</div>' : `
               <div class="space-y-2">
                 ${items.map(it => `
                   <div class="bg-white rounded-xl p-3 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <div class="font-bold text-brandNavy">${esc(it.partName)} <span class="text-slate-500 font-normal">× ${esc(it.quantity)}</span></div>
-                      <div class="text-[11px] text-slate-500">Rate: ${esc(formatInr(it.unitPrice))} • Line Total: <strong>${esc(formatInr(it.lineTotal))}</strong></div>
+                      <div class="text-[11px] text-slate-500">Rate: ${esc(formatInr(it.unitPrice))} • Total: <strong>${esc(formatInr(it.lineTotal))}</strong></div>
                     </div>
                     <div class="text-left sm:text-right">
                       <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${it.warrantyValid ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}">
@@ -857,7 +1015,7 @@
                   <div>
                     <div class="font-bold text-brandNavy">${esc(c.claimCode)} — ${esc(c.coveredItemName)}</div>
                     <div class="text-slate-600">${esc(c.claimReason)}</div>
-                    ${c.supportBookingCode ? `<div class="text-emerald-700 font-bold mt-1">🛡️ Support Booking Created: <span class="font-mono">${esc(c.supportBookingCode)}</span></div>` : ''}
+                    ${c.supportBookingCode ? `<div class="text-emerald-700 font-bold mt-1">🛡️ Support Booking: <span class="font-mono">${esc(c.supportBookingCode)}</span></div>` : ''}
                     ${c.adminDecisionNote ? `<div class="text-brandBlue font-medium mt-0.5">Fixfly Update: ${esc(c.adminDecisionNote)}</div>` : ''}
                   </div>
                   <span class="self-start sm:self-center px-2.5 py-1 rounded-full text-[11px] font-bold border ${statusBadgeClass(c.status)}">${esc(c.status)}</span>
@@ -868,41 +1026,58 @@
       : '';
 
     const cancelledHtml = isCancelled
-      ? `<div class="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
-          <div><strong>Cancellation Reason:</strong> ${esc(b.cancellationReason || 'Cancelled')}</div>
-          ${b.cancellationCustomerNote ? `<div><strong>Note:</strong> ${esc(b.cancellationCustomerNote)}</div>` : ''}
+      ? `<div class="mt-3 p-3 rounded-2xl bg-rose-50/90 border border-rose-200 text-xs text-rose-800 space-y-1">
+          <div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Reason:</strong> ${esc(b.cancellationReason || 'Cancelled')}</div>
+          ${b.cancellationCustomerNote ? `<div class="break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong>Note:</strong> ${esc(b.cancellationCustomerNote)}</div>` : ''}
         </div>`
       : '';
 
-    const isFocused = Boolean(STATE.focusedBookingId && STATE.focusedBookingId === b.id);
-    const workSectionClass = isFocused ? '' : 'hidden';
+    const engineerText = b.assignedEngineerName
+      ? esc(b.assignedEngineerName) + (b.assignedEngineerPhoneShared ? ' • ' + esc(b.assignedEngineerPhoneShared) : '')
+      : (isCancelled ? 'Not Assigned' : 'Assigning Engineer...');
 
     return `
-      <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl p-4 sm:p-5 shadow-xs hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/90'} transition space-y-2.5 overflow-hidden min-w-0">
-        ${isFocused ? `<div class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-brandBlue bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">✓ Selected Booking Details</div>` : ''}
-        <div class="flex flex-wrap items-start justify-between gap-2 min-w-0">
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100 px-2.5 py-1 rounded-lg">${esc(b.bookingCode)}</span>
-              <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
-              ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support${b.originalBookingCode ? ' • Ref ' + esc(b.originalBookingCode) : ''}</span>` : ''}
-              ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-500">${esc(b.invoiceNumber)}</span>` : ''}
+      <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl shadow-sm hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/80'} transition overflow-hidden min-w-0">
+        <div class="h-1.5 w-full bg-gradient-to-r ${statusAccentBarClass(b.status)}"></div>
+        <div class="p-4 sm:p-5 space-y-3.5 min-w-0">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-mono text-xs font-extrabold text-brandNavy bg-slate-100/90 px-2.5 py-1 rounded-lg border border-slate-200/70">${esc(b.bookingCode)}</span>
+              ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support</span>` : ''}
+              ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-400">${esc(b.invoiceNumber)}</span>` : ''}
             </div>
-            <h3 class="text-base font-extrabold text-brandNavy font-heading mt-2 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''} <span class="text-slate-400 font-normal">•</span> ${esc(b.serviceTitle || 'Doorstep Repair')}</h3>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
           </div>
-          <div class="text-left sm:text-right text-xs text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-100 shrink-0">
-            <div class="font-bold text-slate-700">${esc(displayDate)}</div>
-            ${b.preferredTime ? `<div class="text-[11px]">${esc(b.preferredTime)}</div>` : ''}
+
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-50 to-sky-100/80 border border-blue-100 flex items-center justify-center text-lg shrink-0">${deviceIconEmoji(b.deviceCategory)}</div>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-[15px] sm:text-base font-extrabold text-brandNavy font-heading leading-snug break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''}</h3>
+              <div class="text-xs font-semibold text-slate-500 mt-0.5 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.serviceTitle || 'Doorstep Repair')}</div>
+            </div>
           </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="rounded-2xl bg-slate-50/90 border border-slate-100 px-3 py-2.5 min-w-0">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Visit Schedule</div>
+              <div class="text-xs font-extrabold text-brandNavy mt-0.5 truncate">${esc(displayDate)}</div>
+              ${b.preferredTime ? `<div class="text-[11px] text-slate-500 truncate">${esc(b.preferredTime)}</div>` : ''}
+            </div>
+            <div class="rounded-2xl bg-slate-50/90 border border-slate-100 px-3 py-2.5 min-w-0">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Engineer</div>
+              <div class="text-xs font-extrabold ${b.assignedEngineerName ? 'text-brandBlue' : 'text-slate-600'} mt-0.5 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${engineerText}</div>
+            </div>
+          </div>
+
+          <div class="rounded-2xl bg-slate-50/60 border border-slate-100 px-3.5 py-2.5 space-y-1.5 text-xs text-slate-600 min-w-0">
+            <div class="break-words whitespace-pre-wrap" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-800">Issue:</strong> ${esc(b.issueSummary)}</div>
+            ${b.serviceAddress ? `<div class="break-words text-slate-500" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</div>` : ''}
+          </div>
+
+          ${rescheduleHtml}
+          ${cancelledHtml}
+          ${completedDetailsHtml}
         </div>
-        <p class="text-xs sm:text-sm text-slate-600 break-words whitespace-pre-wrap" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-800">Issue:</strong> ${esc(b.issueSummary)}</p>
-        ${b.serviceAddress ? `<p class="text-xs text-slate-500 break-words" style="overflow-wrap:anywhere;word-break:break-word;"><strong class="text-slate-700">Address:</strong> ${esc(b.serviceAddress)}</p>` : ''}
-        ${b.assignedEngineerName ? `<p class="text-xs text-brandBlue font-semibold break-words" style="overflow-wrap:anywhere;word-break:break-word;">Engineer: ${esc(b.assignedEngineerName)}${b.assignedEngineerPhoneShared ? ' • ' + esc(b.assignedEngineerPhoneShared) : ''}</p>` : ''}
-        ${rescheduleHtml}
-        ${cancelledHtml}
-        ${completedDetailsHtml
-          .replace('id="work-' + esc(b.id) + '" class="hidden ', 'id="work-' + esc(b.id) + '" class="' + workSectionClass + ' ')
-          .replace('id="warranty-' + esc(b.id) + '" class="hidden ', 'id="warranty-' + esc(b.id) + '" class="' + workSectionClass + ' ')}
       </div>`;
   }
 
@@ -912,36 +1087,34 @@
 
     if (STATE.loading) {
       root.innerHTML = `
-        <div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-3">
-          <div class="w-8 h-8 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <div class="text-sm text-slate-500 font-semibold">Loading your bookings...</div>
+        <div class="bg-white rounded-3xl p-10 text-center border border-slate-200/80 shadow-xs space-y-3 max-w-md mx-auto">
+          <div class="w-8 h-8 border-[3px] border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <div class="text-sm text-slate-600 font-semibold">Loading your bookings...</div>
         </div>`;
       return;
     }
 
     if (!STATE.customer) {
       root.innerHTML = `
-        <div class="space-y-5 max-w-md mx-auto">
-          <div class="bg-white rounded-3xl p-8 text-center border border-slate-200 shadow-xs space-y-4">
-            <div class="w-14 h-14 rounded-2xl bg-blue-50 text-brandBlue flex items-center justify-center mx-auto fixfly-empty-anim">
-              <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+        <div class="max-w-md mx-auto">
+          <div class="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/90 shadow-sm space-y-4">
+            <div class="text-center space-y-2">
+              <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-50 to-sky-100 text-brandBlue flex items-center justify-center mx-auto fixfly-empty-anim border border-blue-100">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+              </div>
+              <p class="fixfly-empty-anim text-base font-extrabold text-brandNavy font-heading">Track Your Booking</p>
+              <p class="text-xs text-slate-500">Enter your WhatsApp number, email, or Booking ID. <span class="sr-only">Not booked any service yet..</span></p>
             </div>
-            <div class="space-y-1">
-              <p class="fixfly-empty-anim text-lg font-extrabold text-brandNavy font-heading">Not booked any service yet..</p>
-              <p class="text-xs text-slate-500">Book a doorstep engineer in 30 seconds — no login or signup needed.</p>
-            </div>
-            ${STATE.tokenError ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold text-left">${esc(STATE.tokenError)}</div>` : ''}
-            <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="fixfly-book-cta w-full bg-gradient-to-r from-brandBlue to-brandSky text-white font-extrabold text-sm py-3.5 px-5 rounded-2xl shadow-md transition">
-              Book Now →
-            </button>
-          </div>
-
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
-            <div class="text-xs font-extrabold text-brandNavy">Already booked? Track your booking</div>
-            <form onsubmit="FixflyPlatform.trackBookingsDirect(event)" class="space-y-2.5">
-              <input type="text" id="mb-track-contact" placeholder="Enter Your WhatsApp Number or Email ID" autocomplete="tel email" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 focus:border-brandBlue focus:outline-none rounded-xl px-3.5 py-3 text-slate-800">
+            ${STATE.tokenError ? `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">${esc(STATE.tokenError)}</div>` : ''}
+            ${STATE.loadError ? `
+              <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold flex items-center justify-between gap-2">
+                <span>${esc(STATE.loadError)}</span>
+                <button type="button" onclick="FixflyPlatform.loadMyBookingsData()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold shrink-0 cursor-pointer">Retry</button>
+              </div>` : ''}
+            <form onsubmit="FixflyPlatform.trackBookingsDirect(event)" class="space-y-3">
+              <input type="text" id="mb-track-contact" placeholder="Enter Your WhatsApp Number or Email ID" autocomplete="tel email" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 focus:border-brandBlue focus:bg-white focus:outline-none rounded-2xl px-4 py-3 text-slate-800 transition">
               <div id="mb-track-msg" class="hidden"></div>
-              <button type="submit" id="mb-track-btn" class="w-full bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs py-3 px-4 rounded-xl transition cursor-pointer">
+              <button type="submit" id="mb-track-btn" class="w-full bg-gradient-to-r from-brandBlue to-brandSky hover:opacity-95 text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-2xl shadow-sm transition cursor-pointer">
                 View My Bookings
               </button>
             </form>
@@ -950,91 +1123,68 @@
       return;
     }
 
-    const totalCount = STATE.bookings.length;
-    const upcoming = STATE.bookings.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status));
+    const activeTab = ['new', 'completed', 'cancelled'].includes(STATE.activeTab) ? STATE.activeTab : 'new';
+    const newBookings = STATE.bookings.filter(b => isNewOrActiveStatus(b.status));
     const completed = STATE.bookings.filter(b => b.status === 'Completed');
     const cancelled = STATE.bookings.filter(b => b.status === 'Cancelled');
+    const tabIndex = activeTab === 'completed' ? 1 : (activeTab === 'cancelled' ? 2 : 0);
 
-    const avatar = '<div class="w-10 h-10 rounded-full bg-brandBlue text-white font-extrabold text-sm flex items-center justify-center">' + esc((STATE.customer.name || 'C').charAt(0).toUpperCase()) + '</div>';
-
-    if (totalCount === 0) {
-      root.innerHTML = `
-        <div class="space-y-5">
-          <div class="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              ${avatar}
-              <div class="min-w-0">
-                <div class="text-sm font-extrabold text-brandNavy truncate">${esc(STATE.customer.name || 'Fixfly Customer')}</div>
-                <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.phoneDisplay || STATE.customer.email || '')}</div>
-              </div>
-            </div>
-            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex-shrink-0 transition">Change</button>
-          </div>
-
-          <div class="bg-white rounded-3xl p-10 sm:p-14 text-center border border-slate-200 shadow-xs space-y-5">
-            <div class="w-16 h-16 rounded-2xl bg-blue-50 text-brandBlue flex items-center justify-center mx-auto fixfly-empty-anim">
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-            </div>
-            <div class="space-y-1.5">
-              <p class="fixfly-empty-anim text-lg sm:text-xl font-extrabold text-brandNavy font-heading">Not booked any service yet..</p>
-              <p class="text-xs sm:text-sm text-slate-500 max-w-sm mx-auto">Book a doorstep technician in 30 seconds and track every update right here.</p>
-            </div>
-            <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="fixfly-book-cta inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-2xl bg-gradient-to-r from-brandBlue to-brandSky text-white text-sm font-extrabold shadow-lg hover:shadow-xl active:scale-95 transition">
-              <span>Book Now</span>
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
-            </button>
-          </div>
-        </div>`;
-      return;
-    }
-
-    let shown = STATE.bookings.slice();
-    if (STATE.activeTab === 'upcoming') shown = upcoming.slice();
-    if (STATE.activeTab === 'completed') shown = completed.slice();
-    if (STATE.activeTab === 'cancelled') shown = cancelled.slice();
+    let shown = newBookings.slice();
+    if (activeTab === 'completed') shown = completed.slice();
+    if (activeTab === 'cancelled') shown = cancelled.slice();
     if (STATE.focusedBookingId) {
       shown.sort((a, b) => (a.id === STATE.focusedBookingId ? -1 : b.id === STATE.focusedBookingId ? 1 : 0));
     }
 
+    const avatar = '<div class="w-9 h-9 rounded-full bg-gradient-to-br from-brandBlue to-brandSky text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs">' + esc((STATE.customer.name || 'C').charAt(0).toUpperCase()) + '</div>';
+
+    const emptyCopy = activeTab === 'completed'
+      ? { icon: '📄', title: 'No completed bookings yet', desc: 'Your finished repairs, invoices, and warranty cards will appear here.' }
+      : (activeTab === 'cancelled'
+        ? { icon: '✕', title: 'No cancelled bookings', desc: 'You do not have any cancelled service requests.' }
+        : { icon: '✨', title: 'Not booked any service yet..', desc: 'No active booking right now. Check Completed or Cancelled tabs for past visits.' });
+
     root.innerHTML = `
-      <div class="space-y-5">
-        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            ${avatar}
-            <div class="min-w-0">
-              <div class="text-sm sm:text-base font-extrabold text-brandNavy truncate">${esc(STATE.customer.name || 'Fixfly Customer')}</div>
-              <div class="text-xs text-slate-500 truncate">${esc(STATE.customer.phoneDisplay || STATE.customer.email || '')}</div>
-            </div>
-          </div>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="px-3.5 py-2 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-bold shadow-xs transition">+ Book Now</button>
-            <button type="button" onclick="FixflyPlatform.loadMyBookingsData()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">↻</button>
-            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">Switch</button>
-          </div>
+      <div class="space-y-4 max-w-2xl mx-auto">
+        <!-- 3 Small Slider Tabs: New Booking | Completed | Cancelled -->
+        <div id="mb-slider-tabs" role="tablist" aria-label="Booking status filter" class="relative grid grid-cols-3 p-1 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-inner">
+          <div id="mb-slider-pill" class="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-white shadow-sm border border-slate-200/70 transition-transform duration-300 ease-out" style="width:calc((100% - 8px) / 3); transform:translateX(${tabIndex * 100}%);"></div>
+          <button type="button" role="tab" aria-selected="${activeTab === 'new' ? 'true' : 'false'}" data-mb-tab="new" onclick="FixflyPlatform.setMyBookingsTab('new')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'new' ? 'text-brandBlue' : 'text-slate-500 hover:text-slate-700'}">
+            <span class="truncate">New Booking</span>
+            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'new' ? 'bg-blue-50 text-brandBlue' : 'bg-slate-200/80 text-slate-600'}">${newBookings.length}</span>
+          </button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'completed' ? 'true' : 'false'}" data-mb-tab="completed" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'completed' ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-700'}">
+            <span class="truncate">Completed</span>
+            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/80 text-slate-600'}">${completed.length}</span>
+          </button>
+          <button type="button" role="tab" aria-selected="${activeTab === 'cancelled' ? 'true' : 'false'}" data-mb-tab="cancelled" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'cancelled' ? 'text-rose-600' : 'text-slate-500 hover:text-slate-700'}">
+            <span class="truncate">Cancelled</span>
+            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'cancelled' ? 'bg-rose-50 text-rose-600' : 'bg-slate-200/80 text-slate-600'}">${cancelled.length}</span>
+          </button>
         </div>
 
-        <div class="flex flex-wrap gap-2">
-          <button type="button" onclick="FixflyPlatform.setMyBookingsTab('all')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition ${STATE.activeTab === 'all' ? 'bg-brandBlue text-white shadow' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'}">
-            All (${totalCount})
-          </button>
-          <button type="button" onclick="FixflyPlatform.setMyBookingsTab('upcoming')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition ${STATE.activeTab === 'upcoming' ? 'bg-brandBlue text-white shadow' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'}">
-            Active (${upcoming.length})
-          </button>
-          <button type="button" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition ${STATE.activeTab === 'completed' ? 'bg-brandBlue text-white shadow' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'}">
-            Completed (${completed.length})
-          </button>
-          ${cancelled.length > 0 ? `
-            <button type="button" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="px-3.5 py-2 rounded-xl text-xs font-bold transition ${STATE.activeTab === 'cancelled' ? 'bg-brandBlue text-white shadow' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'}">
-              Cancelled (${cancelled.length})
-            </button>` : ''}
+        <!-- Compact Customer Strip (No Duplicate Book Now Button) -->
+        <div class="bg-white/95 rounded-2xl px-3.5 py-2.5 border border-slate-200/80 flex items-center justify-between gap-2.5 shadow-2xs">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${avatar}
+            <div class="min-w-0">
+              <div class="text-xs sm:text-sm font-extrabold text-brandNavy truncate">${esc(STATE.customer.name || 'Fixfly Customer')}</div>
+              <div class="text-[11px] text-slate-500 truncate">${esc(STATE.customer.phoneDisplay || STATE.customer.email || '')}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="FixflyPlatform.loadMyBookingsData()" title="Refresh bookings" aria-label="Refresh bookings" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center transition cursor-pointer">↻</button>
+            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-2.5 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer">Switch</button>
+          </div>
         </div>
 
         ${shown.length === 0
-          ? `<div class="bg-white rounded-3xl p-10 text-center border border-slate-200 space-y-3">
-               <div class="text-sm font-bold text-slate-700">No bookings in this filter.</div>
-               <button type="button" onclick="FixflyPlatform.openBookingModal('Doorstep Laptop & Computer Repair', '₹249', 'laptop-repair', 'Laptop')" class="px-5 py-2.5 rounded-xl bg-brandBlue text-white text-xs font-bold shadow">Book Now</button>
+          ? `<div class="bg-white rounded-3xl p-8 text-center border border-slate-200/80 shadow-xs space-y-2">
+               <div class="w-11 h-11 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center text-lg mx-auto">${emptyCopy.icon}</div>
+               <div class="text-sm font-extrabold text-brandNavy">${esc(emptyCopy.title)}</div>
+               <p class="text-xs text-slate-500 max-w-xs mx-auto">${esc(emptyCopy.desc)}</p>
              </div>`
-          : `<div class="space-y-4">${shown.map(renderBookingCard).join('')}</div>`}
+          : `<div class="space-y-3.5">${shown.map(renderBookingCard).join('')}</div>`}
       </div>`;
   }
 
@@ -1174,10 +1324,11 @@
       });
       if (res && res.supportBooking && res.supportBooking.id) {
         STATE.focusedBookingId = res.supportBooking.id;
+        STATE.activeTab = 'new';
       }
       closeClaimModal();
       await loadMyBookingsData();
-      focusSelectedBookingCard();
+      scrollToFocusedBooking();
     } catch (e) {
       if (err) {
         err.textContent = e.message || 'Could not submit warranty claim.';
@@ -1284,9 +1435,9 @@
     if (redeemed) {
       ensureMyBookingsViewVisible();
       updateBottomNavBookingDot();
-    } else if (isMyBookingsPath) {
-      await loadMyBookingsData();
-    } else if (readCustomerToken()) {
+    } else if (isMyBookingsPath && !hasTrackToken) {
+      await loadMyBookingsData({ resetTab: true });
+    } else if (!hasTrackToken && readCustomerToken()) {
       await loadMyBookingsData({ silent: true });
     }
     prefillBookingFormFromCustomer();
@@ -1327,7 +1478,13 @@
     resetHeroBookingForm,
     submitBookingForm,
     loadMyBookingsData,
-    loadMyBookingsView: loadMyBookingsData,
+    loadMyBookingsView: function () {
+      if (!extractUrlTrackToken() && !pendingRedeemPromise) {
+        STATE.focusedBookingId = null;
+        STATE.activeTab = 'new';
+      }
+      return loadMyBookingsData({ resetTab: true });
+    },
     loadAmcView: hydratePublicSettings,
     initMyBookings: loadMyBookingsData,
     trackBookingsDirect,
