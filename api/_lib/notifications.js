@@ -145,22 +145,24 @@ function resolveOrderedTemplateVariables(templateCfg, variableContext = {}, fall
     ? templateCfg.buttonUrlParam
     : ((templateCfg && templateCfg.defaultButtonUrlParam) || 'bookingTrackCode');
 
+  const hasDynamicButton = buttonKey !== 'none';
+
   // Official Fast2SMS variables_values ordering: Header -> Body -> Dynamic URL Button Suffix (always last).
-  // Avoid duplicating the button param if already listed as the final entry of bodyKeys.
+  // When buttonKey === 'none', send ONLY the configured Body Variables (so static URL / no-button templates match Meta's exact parameter count).
   const effectiveKeys = bodyKeys.slice();
   const lastBodyKey = effectiveKeys.length > 0 ? effectiveKeys[effectiveKeys.length - 1] : '';
-  const buttonAlreadyAtEnd = lastBodyKey === buttonKey || WHATSAPP_BUTTON_URL_PARAM_KEYS.has(lastBodyKey);
-  if (!buttonAlreadyAtEnd) {
+  const buttonAlreadyAtEnd = hasDynamicButton && (lastBodyKey === buttonKey || (WHATSAPP_BUTTON_URL_PARAM_KEYS.has(lastBodyKey) && lastBodyKey !== 'none'));
+  if (hasDynamicButton && !buttonAlreadyAtEnd) {
     effectiveKeys.push(buttonKey);
   }
-  const actualButtonKey = buttonAlreadyAtEnd ? lastBodyKey : buttonKey;
+  const actualButtonKey = hasDynamicButton ? (buttonAlreadyAtEnd ? lastBodyKey : buttonKey) : 'none';
 
   if (effectiveKeys.length === 0) {
     if (Array.isArray(fallbackParams) && fallbackParams.length > 0) {
       const vals = fallbackParams.map(v => sanitizeFast2smsParamValue(v));
-      return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: vals, buttonUrlParamKey: '', buttonUrlParamValue: '', values: vals, variablesValuesStr: vals.join('|') };
+      return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: vals, buttonUrlParamKey: hasDynamicButton ? '' : 'none', buttonUrlParamValue: '', values: vals, variablesValuesStr: vals.join('|') };
     }
-    return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: [], buttonUrlParamKey: '', buttonUrlParamValue: '', values: [], variablesValuesStr: '' };
+    return { ok: true, orderedKeys: [], bodyKeys: [], bodyValues: [], buttonUrlParamKey: hasDynamicButton ? '' : 'none', buttonUrlParamValue: '', values: [], variablesValuesStr: '' };
   }
 
   const missing = [];
@@ -183,6 +185,19 @@ function resolveOrderedTemplateVariables(templateCfg, variableContext = {}, fall
       orderedKeys: effectiveKeys,
       missingVariables: missing,
       error: `Missing required WhatsApp template variable(s) for "${(templateCfg && (templateCfg.label || templateCfg.key)) || 'template'}": ${missing.join(', ')}.`
+    };
+  }
+
+  if (!hasDynamicButton) {
+    return {
+      ok: true,
+      orderedKeys: effectiveKeys,
+      bodyKeys: effectiveKeys,
+      bodyValues: values,
+      buttonUrlParamKey: 'none',
+      buttonUrlParamValue: '',
+      values,
+      variablesValuesStr: values.join('|')
     };
   }
 
@@ -457,6 +472,7 @@ async function sendWhatsAppViaProvider({
       httpStatus: resp.status,
       canonicalKey,
       messageId,
+      phoneNumberIdUsed: cfg.fast2smsPhoneNumberId || '',
       providerMessageId: requestId,
       orderedKeys: resolvedVars.orderedKeys,
       variablesSent: resolvedVars.values,
@@ -475,6 +491,7 @@ async function sendWhatsAppViaProvider({
     httpStatus: resp.status,
     canonicalKey,
     messageId,
+    phoneNumberIdUsed: cfg.fast2smsPhoneNumberId || '',
     providerMessageId: requestId,
     orderedKeys: resolvedVars.orderedKeys,
     variablesSent: resolvedVars.values,
@@ -697,6 +714,7 @@ async function dispatchWhatsApp({
   let provider = 'fast2sms';
   let providerMessageId = '';
   let messageId = '';
+  let phoneNumberIdUsed = '';
   let httpStatus = null;
   let apiResponse = null;
   let orderedKeys = [];
@@ -716,6 +734,7 @@ async function dispatchWhatsApp({
     });
     provider = res.provider || 'fast2sms';
     messageId = res.messageId || '';
+    phoneNumberIdUsed = res.phoneNumberIdUsed || '';
     httpStatus = res.httpStatus || null;
     apiResponse = res.apiResponse || null;
     orderedKeys = Array.isArray(res.orderedKeys) ? res.orderedKeys : [];
@@ -763,6 +782,7 @@ async function dispatchWhatsApp({
     templateKey: canonicalKey,
     templateName,
     messageId,
+    phoneNumberIdUsed,
     recipient: recipientE164,
     recipientDigits10,
     bookingId,

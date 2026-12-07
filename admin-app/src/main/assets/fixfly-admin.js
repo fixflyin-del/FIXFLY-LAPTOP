@@ -2873,7 +2873,8 @@
     const badgeCls = isSent
       ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
       : 'bg-rose-100 text-rose-800 border-rose-300';
-    const badgeLabel = isSent ? 'DELIVERED TO FAST2SMS ✓' : (res.status === 'pending_config' ? 'PENDING CONFIG' : 'FAILED ✕');
+    const badgeLabel = isSent ? 'ACCEPTED BY FAST2SMS QUEUE ✓' : (res.status === 'pending_config' ? 'PENDING CONFIG' : 'FAILED ✕');
+    const varsCount = Array.isArray(res.variablesSent) ? res.variablesSent.length : 0;
     const jsonPreview = res.apiResponse
       ? JSON.stringify(res.apiResponse, null, 2)
       : JSON.stringify({ status: res.status, messageId: res.messageId || '', error: res.error || '' }, null, 2);
@@ -2886,9 +2887,10 @@
             ${res.httpStatus ? ('HTTP ' + esc(res.httpStatus)) : ''}${res.providerMessageId ? (' • Req ID: ' + esc(res.providerMessageId)) : ''}${res.messageId ? (' • Msg ID: ' + esc(res.messageId)) : ''}
           </span>
         </div>
-        ${res.error ? `<div class="font-bold text-rose-800">${esc(res.error)}</div>` : `<div class="font-bold text-emerald-800">Fast2SMS accepted template "${esc(res.templateKey || '')}" for ${esc(res.recipient || '')}.</div>`}
-        ${Array.isArray(res.variablesSent) && res.variablesSent.length ? `<div class="text-[10px] text-slate-600 break-all"><span class="font-bold">variables_values Sent:</span> <span class="font-mono">${esc(res.variablesSent.join(' | '))}</span></div>` : ''}
+        ${res.error ? `<div class="font-bold text-rose-800">${esc(res.error)}</div>` : `<div class="font-bold text-emerald-800">Fast2SMS accepted template "${esc(res.templateKey || '')}" for ${esc(res.recipient || '')} (${varsCount} variable${varsCount === 1 ? '' : 's'} sent • Phone Number ID: ${esc(res.phoneNumberIdUsed || 'Default')}).</div>`}
+        ${varsCount ? `<div class="text-[10px] text-slate-600 break-all"><span class="font-bold">variables_values Sent (${varsCount}):</span> <span class="font-mono">${esc(res.variablesSent.join(' | '))}</span></div>` : '<div class="text-[10px] text-slate-600"><span class="font-bold">variables_values Sent:</span> None (0 variables)</div>'}
         ${res.buttonUrlParamValue ? `<div class="text-[10px] text-emerald-900 break-all"><span class="font-bold">View My Booking Button Param (${esc(res.buttonUrlParam || 'bookingTrackCode')}):</span> <span class="font-mono">${esc(res.buttonUrlParamValue)}</span>${res.buttonResolvedUrl ? ` → <span class="underline">${esc(res.buttonResolvedUrl)}</span>` : ''}</div>` : ''}
+        ${isSent ? `<div class="p-2 rounded-xl bg-amber-50 border border-amber-200 text-[10px] text-amber-900 leading-relaxed"><strong>If Fast2SMS Delivery Report shows "Failed / Unknown API error: ([])":</strong><br>1) Match exact count of <code class="font-mono">{{1}}..{{N}}</code> in your approved Fast2SMS template (currently sending <strong>${varsCount}</strong>). If your button URL is static or has no <code class="font-mono">{{1}}</code>, set URL Button Parameter to <strong>None</strong>.<br>2) Add your <strong>Fast2SMS Phone Number ID</strong> above (from Fast2SMS → WhatsApp → Numbers).<br>3) Confirm Meta Business Manager has an active payment method &amp; your Fast2SMS WhatsApp number status is <strong>Connected</strong>.</div>` : ''}
         <pre class="bg-brandNavy text-emerald-200 rounded-xl p-2.5 text-[10px] overflow-x-auto max-h-40 font-mono leading-relaxed">${esc(jsonPreview)}</pre>
       </div>`;
   }
@@ -2906,7 +2908,8 @@
           { key: 'bookingTrackCode', label: 'Booking Track Code (Recommended — e.g. FF-2026-0001 for https://fixfly.in/t/{{1}})' },
           { key: 'bookingTrackPath', label: 'Relative Track Path (e.g. t/FF-2026-0001 for https://fixfly.in/{{1}})' },
           { key: 'bookingAccessToken', label: 'Signed Direct Access Token (e.g. trk.<hmac> for https://fixfly.in/my-bookings?booking_token={{1}})' },
-          { key: 'taskLink', label: 'Full Direct Booking Access URL (https://fixfly.in/t/FF-2026-0001)' }
+          { key: 'taskLink', label: 'Full Direct Booking Access URL (https://fixfly.in/t/FF-2026-0001)' },
+          { key: 'none', label: 'None — Static URL Button or No Dynamic Button Variable' }
         ];
     const varLabelByKey = Object.fromEntries(availVars.map(v => [v.key, v.label]));
     const configuredTplCount = templates.filter(t => {
@@ -2973,6 +2976,11 @@
                   <div>
                     <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">WhatsApp Business Sender Number</label>
                     <input type="text" id="int-fast2sms-sender" value="${esc(ic.fast2smsSenderNumber || '')}" placeholder="e.g. +91 9931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Fast2SMS WABA Phone Number ID (Recommended)</label>
+                    <input type="text" id="int-fast2sms-phone-id" value="${esc(ic.fast2smsPhoneNumberId || '')}" placeholder="Copy from Fast2SMS → WhatsApp → Numbers (e.g. 579519398574288)" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2 font-mono">
+                    <p class="text-[10px] text-emerald-800/80 mt-0.5">Sent as <code class="font-mono">phone_number_id</code> to Fast2SMS <code class="font-mono">/dev/whatsapp</code> API.</p>
                   </div>
                   <div>
                     <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Vendor App Login OTP Template ID (Fast2SMS)</label>
@@ -3062,8 +3070,9 @@
               const d = STATE.waTemplatesDraft[tpl.key] || tpl;
               const vars = Array.isArray(d.variables) ? d.variables : [];
               const btnParam = d.buttonUrlParam || tpl.defaultButtonUrlParam || 'bookingTrackCode';
+              const hasDynBtn = btnParam !== 'none';
               const fullPreviewVars = vars.slice();
-              if (!fullPreviewVars.length || fullPreviewVars[fullPreviewVars.length - 1] !== btnParam) {
+              if (hasDynBtn && (!fullPreviewVars.length || fullPreviewVars[fullPreviewVars.length - 1] !== btnParam)) {
                 fullPreviewVars.push(btnParam + ' [View My Booking Button]');
               }
               return `
@@ -3073,6 +3082,7 @@
                       <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-extrabold text-brandNavy text-sm">${esc(tpl.label)}</span>
                         <span class="font-mono px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">${esc(tpl.key)}</span>
+                        <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">${fullPreviewVars.length} param${fullPreviewVars.length === 1 ? '' : 's'} sent</span>
                       </div>
                       <div class="text-[11px] text-slate-500 mt-0.5">${esc(tpl.description || '')}</div>
                     </div>
@@ -3089,7 +3099,7 @@
 
                   <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-[11px] font-extrabold text-emerald-900">🔗 View My Booking URL Button Parameter (Auto-Appended Last)</span>
+                      <span class="text-[11px] font-extrabold text-emerald-900">🔗 Dynamic URL Button Parameter (Select "None" if Static URL / No Button)</span>
                     </div>
                     <select id="wa-tpl-btnparam-${esc(tpl.key)}" onchange="FixflyAdmin.setWaTemplateButtonParam('${esc(tpl.key)}', this.value)" class="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-brandNavy">
                       ${btnUrlOpts.map(opt => `<option value="${esc(opt.key)}" ${btnParam === opt.key ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
@@ -3103,7 +3113,7 @@
                     </div>
                     <div class="flex flex-wrap gap-1.5">
                       ${vars.length === 0
-                        ? '<span class="text-[11px] text-slate-400 italic">No body variables (only View My Booking button parameter will be sent)</span>'
+                        ? `<span class="text-[11px] text-slate-400 italic">${hasDynBtn ? 'No body variables (only View My Booking button parameter will be sent)' : 'No variables will be sent (static template)'}</span>`
                         : vars.map((vKey, idx) => `
                             <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-brandNavy">
                               <span class="text-[10px] font-mono font-extrabold text-brandBlue">{{${idx + 1}}}</span>
@@ -3161,6 +3171,7 @@
             emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
             fast2smsApiKey: ((document.getElementById('int-fast2sms-key') || {}).value || '').trim(),
             fast2smsSenderNumber: ((document.getElementById('int-fast2sms-sender') || {}).value || '').trim(),
+            fast2smsPhoneNumberId: ((document.getElementById('int-fast2sms-phone-id') || {}).value || '').trim(),
             fast2smsVendorOtpTemplateId: ((document.getElementById('int-fast2sms-vendor-otp-tpl') || {}).value || '').trim(),
             whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim(),
             whatsappTemplates: STATE.waTemplatesDraft || {}

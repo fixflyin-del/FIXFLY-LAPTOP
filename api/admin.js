@@ -535,6 +535,7 @@ module.exports = async function handler(req, res) {
             fast2smsEndpoint: FAST2SMS_WHATSAPP_ENDPOINT,
             hasFast2smsApiKey: Boolean(cfg.fast2smsApiKey),
             fast2smsSenderNumber: cfg.fast2smsSenderNumber,
+            fast2smsPhoneNumberId: cfg.fast2smsPhoneNumberId,
             fast2smsVendorOtpTemplateId: cfg.fast2smsVendorOtpTemplateId,
             whatsappAdminRecipients: cfg.whatsappAdminRecipients,
             whatsappTemplates: cfg.whatsappTemplatesList,
@@ -890,6 +891,7 @@ module.exports = async function handler(req, res) {
         setStr('emailReplyTo');
         setSecret('fast2smsApiKey');
         setStr('fast2smsSenderNumber');
+        setStr('fast2smsPhoneNumberId');
         setStr('fast2smsVendorOtpTemplateId');
         setStr('whatsappAdminRecipients');
         setStr('adminAlertEmails');

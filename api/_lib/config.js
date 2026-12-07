@@ -182,6 +182,12 @@ const WHATSAPP_BUTTON_URL_PARAM_OPTIONS = [
     label: 'Full Direct Booking Access URL',
     urlPrefix: '',
     example: 'https://fixfly.in/t/FF-2026-0001'
+  },
+  {
+    key: 'none',
+    label: 'None — Static URL Button or No Dynamic Button Variable',
+    urlPrefix: '',
+    example: ''
   }
 ];
 
