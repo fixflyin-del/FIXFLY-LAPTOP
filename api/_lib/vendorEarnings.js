@@ -354,7 +354,9 @@ function projectVendorTask(booking, options = {}) {
     visitDateLabel: String(b.preferredDateLabel || b.preferredDate || 'Flexible / Earliest Available').trim(),
     visitTime: String(b.preferredTime || '').trim(),
     adminAssignmentNote: String(b.adminAssignmentNote || '').trim(),
+    rescheduleNote: String(b.rescheduleNote || '').trim(),
     cancellationReason: b.status === 'Cancelled' ? String(b.cancellationReason || '').trim() : '',
+    cancellationCustomerNote: b.status === 'Cancelled' ? String(b.cancellationCustomerNote || '').trim() : '',
     resolutionNote: isCompleted ? String(b.resolutionNote || '').trim() : '',
     reopenCount: Number(b.reopenCount || 0),
     createdAt: String(b.createdAt || ''),
@@ -367,13 +369,20 @@ function projectVendorTask(booking, options = {}) {
   if (isCompleted && options.includeCompletedFinancials !== false) {
     const billing = resolveBookingBillingParts(b);
     const payInfo = deriveCollectionFields(b);
+    projected.invoiceNumber = String(b.invoiceNumber || '').trim();
     projected.serviceCharge = billing.serviceCharge;
     projected.sparePartsCharge = billing.sparePartsCharge;
+    projected.otherCharges = roundMoney(b.otherCharges || 0);
+    projected.discount = roundMoney(b.discount || 0);
     projected.finalBillingAmount = billing.finalBillingAmount;
+    projected.amountPaid = roundMoney(b.amountPaid != null ? b.amountPaid : billing.finalBillingAmount);
+    projected.balanceDue = roundMoney(b.balanceDue != null ? b.balanceDue : 0);
     projected.earningPercent = ENGINEER_SHARE_PERCENT;
     projected.engineerEarning = computeEngineerEarning(billing.finalBillingAmount);
     projected.collectionMode = payInfo.collectionMode;
     projected.paymentStatus = payInfo.paymentStatus;
+    projected.serviceWarrantyLabel = String(b.serviceWarrantyLabel || 'No Warranty').trim();
+    projected.serviceWarrantyExpiry = String(b.serviceWarrantyExpiry || '').trim();
   }
 
   return projected;

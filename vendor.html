@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Fixfly Vendor | Service Engineer Portal</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0B1F3A">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brandNavy: '#0B1F3A',
+            brandNavyMid: '#132E52',
+            brandBlue: '#087CD6',
+            brandSky: '#36BDF5'
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      background-color: #F4F7FB;
+      color: #0F172A;
+      overscroll-behavior-y: contain;
+    }
+    .font-heading { font-family: 'Outfit', sans-serif; }
+    @keyframes vendorSheetUp {
+      from { opacity: 0; transform: translateY(18px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .vendor-sheet-in { animation: vendorSheetUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    @keyframes ringPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }
+      50% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
+    }
+    .ring-pulse { animation: ringPulse 1.4s infinite; }
+    .vendor-card-tap { transition: transform 0.14s ease, box-shadow 0.18s ease; }
+    .vendor-card-tap:active { transform: scale(0.985); }
+    .safe-top { padding-top: env(safe-area-inset-top, 0px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 16px); }
+  </style>
+</head>
+<body class="bg-[#F4F7FB] text-slate-900 antialiased min-h-screen flex flex-col">
+
+  <!-- Main App Shell -->
+  <div id="vendor-app-root" class="flex-1 flex flex-col min-h-screen">
+    <div class="flex-1 flex items-center justify-center p-6">
+      <div class="text-center space-y-3">
+        <div class="w-10 h-10 border-4 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+        <p class="text-xs font-bold text-slate-500">Loading Fixfly Vendor...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="vendor-toast-root" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-md pointer-events-none space-y-2"></div>
+
+  <!-- Modal Root (100% Admin-Parity Complete / Reschedule / Cancel Sheets) -->
+  <div id="vendor-modal-root" class="hidden fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
+    <div id="vendor-modal-card" class="vendor-sheet-in bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-white sticky top-0 z-10">
+        <h3 id="vendor-modal-title" class="text-base sm:text-lg font-extrabold text-brandNavy font-heading truncate">Task Action</h3>
+        <button type="button" id="vendor-modal-close-btn" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0" aria-label="Close modal">✕</button>
+      </div>
+      <div id="vendor-modal-body" class="p-5 overflow-y-auto flex-1 space-y-4"></div>
+    </div>
+  </div>
+
+  <script src="/cloudinary-config.js?v=20261207a"></script>
+  <script src="/fixfly-vendor.js?v=20261207a"></script>
+</body>
+</html>

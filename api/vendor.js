@@ -3,8 +3,20 @@
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
-const { getAppBaseUrl, getTodayIstYmd, computeWarrantyDates } = require('./_lib/config');
-const { readJsonBody, parseQuery, sendJson, sendError, setCommonHeaders } = require('./_lib/http');
+const {
+  WARRANTY_BY_CODE,
+  getAppBaseUrl,
+  getTodayIstYmd,
+  computeWarrantyDates
+} = require('./_lib/config');
+const {
+  readJsonBody,
+  parseQuery,
+  sendJson,
+  sendError,
+  setCommonHeaders,
+  getIdempotencyKey
+} = require('./_lib/http');
 const { generateStandardInvoicePdfBuffer } = require('./_lib/pdf');
 const { notifyBookingEvent } = require('./_lib/notifications');
 const {
@@ -46,6 +58,224 @@ function buildCustomerRecordForNotify(booking, dbCust) {
   });
 }
 
+/**
+ * Exact parity with Admin's validateAndComputeBilling in api/bookings.js,
+ * while remaining backwards compatible with legacy simple vendor completion payloads
+ * (sparePartsCharge + collectionMode).
+ */
+function validateAndComputeVendorBilling(body, todayYmd = getTodayIstYmd()) {
+  const isAdminParityPayload =
+    Array.isArray(body.spares) ||
+    body.markPaidInFull !== undefined ||
+    body.serviceWarrantyCode !== undefined ||
+    body.discount !== undefined ||
+    body.otherCharges !== undefined ||
+    !body.collectionMode;
+
+  if (isAdminParityPayload) {
+    const sparesInput = Array.isArray(body.spares) ? body.spares : [];
+    const items = [];
+    let sparesTotal = 0;
+
+    for (let i = 0; i < sparesInput.length; i++) {
+      const row = sparesInput[i] || {};
+      const partName = String(row.partName || '').trim();
+      if (!partName) continue;
+      const quantity = Math.max(1, Math.round(Number(row.quantity || 1)));
+      const unitPrice = roundMoney(row.unitPrice);
+      if (unitPrice < 0 || unitPrice > 500000) {
+        throw new Error('Spare part unit price must be between ₹0 and ₹5,00,000.');
+      }
+      const warrantyCode = String(row.warrantyCode || 'none');
+      if (!WARRANTY_BY_CODE[warrantyCode]) {
+        throw new Error(`Invalid warranty option "${warrantyCode}" for "${partName}". Allowed: No Warranty, 30 days, 90 days, 180 days, 1 year, 5 years.`);
+      }
+      const w = computeWarrantyDates(warrantyCode, todayYmd);
+      const lineTotal = roundMoney(quantity * unitPrice);
+      sparesTotal = roundMoney(sparesTotal + lineTotal);
+      items.push({
+        sortOrder: i + 1,
+        partName,
+        quantity,
+        unitPrice,
+        lineTotal,
+        warrantyCode: w.warrantyCode,
+        warrantyLabel: w.warrantyLabel,
+        warrantyStart: w.warrantyStart,
+        warrantyExpiry: w.warrantyExpiry
+      });
+    }
+
+    // If caller didn't send spares rows but sent numeric sparePartsCharge > 0
+    if (items.length === 0 && Number(body.sparePartsCharge || 0) > 0) {
+      const spareAmt = roundMoney(body.sparePartsCharge);
+      if (spareAmt < 0 || spareAmt > 500000) {
+        throw new Error('Please enter a valid non-negative spare parts charge.');
+      }
+      const w = computeWarrantyDates('30_days', todayYmd);
+      sparesTotal = spareAmt;
+      items.push({
+        sortOrder: 1,
+        partName: String(body.sparePartsNote || '').trim() || 'Spare Parts / Hardware Replacement',
+        quantity: 1,
+        unitPrice: spareAmt,
+        lineTotal: spareAmt,
+        warrantyCode: w.warrantyCode,
+        warrantyLabel: w.warrantyLabel,
+        warrantyStart: w.warrantyStart,
+        warrantyExpiry: w.warrantyExpiry
+      });
+    }
+
+    const serviceCharge = roundMoney(body.serviceCharge || 0);
+    const otherCharges = roundMoney(body.otherCharges || 0);
+    const discount = roundMoney(body.discount || 0);
+    if (serviceCharge < 0 || otherCharges < 0 || discount < 0) {
+      throw new Error('Billing amounts cannot be negative.');
+    }
+    if (serviceCharge > 500000 || otherCharges > 500000) {
+      throw new Error('Billing amount exceeds allowed maximum.');
+    }
+
+    const serviceWarrantyCode = String(body.serviceWarrantyCode || 'none');
+    if (!WARRANTY_BY_CODE[serviceWarrantyCode]) {
+      throw new Error(`Invalid service warranty option "${serviceWarrantyCode}". Allowed: No Warranty, 30 days, 90 days, 180 days, 1 year, 5 years.`);
+    }
+    const sw = computeWarrantyDates(serviceWarrantyCode, todayYmd);
+
+    const subtotal = roundMoney(sparesTotal + serviceCharge + otherCharges);
+    const grandTotal = roundMoney(Math.max(0, subtotal - discount));
+    const hasExplicitPaid = body.amountPaid !== undefined && body.amountPaid !== null && body.amountPaid !== '';
+    const amountPaid = (body.markPaidInFull === true || !hasExplicitPaid)
+      ? grandTotal
+      : roundMoney(Math.max(0, Number(body.amountPaid || 0)));
+    const balanceDue = roundMoney(Math.max(0, grandTotal - amountPaid));
+
+    let paymentStatus = 'Paid';
+    if (grandTotal > 0 && amountPaid === 0) paymentStatus = 'Unpaid';
+    else if (grandTotal > 0 && amountPaid < grandTotal) paymentStatus = 'Partially Paid';
+
+    const paymentMethod = String(body.paymentMethod || (paymentStatus === 'Paid' ? 'Paid' : 'Unpaid')).trim();
+    const engineerCollectionMode = paymentStatus === 'Paid'
+      ? (paymentMethod.toLowerCase() === 'upi' ? 'UPI' : 'Cash')
+      : 'Payment Pending';
+    const engineerPaymentStatus = paymentStatus === 'Paid' ? 'Collected' : 'Pending';
+
+    return {
+      isAdminParityPayload: true,
+      items,
+      sparesTotal,
+      serviceCharge,
+      otherCharges,
+      subtotal,
+      discount,
+      grandTotal,
+      amountPaid,
+      balanceDue,
+      paymentStatus,
+      paymentMethod,
+      engineerCollectionMode,
+      engineerPaymentStatus,
+      serviceWarrantyCode: sw.warrantyCode,
+      serviceWarrantyLabel: sw.warrantyLabel,
+      serviceWarrantyStart: sw.warrantyStart,
+      serviceWarrantyExpiry: sw.warrantyExpiry
+    };
+  }
+
+  // Legacy simple vendor completion payload (sparePartsCharge + collectionMode)
+  const serviceCharge = roundMoney(body.serviceCharge);
+  const sparePartsCharge = roundMoney(body.sparePartsCharge != null ? body.sparePartsCharge : 0);
+  if (!Number.isFinite(serviceCharge) || serviceCharge < 0 || serviceCharge > 500000) {
+    throw new Error('Please enter a valid non-negative service charge.');
+  }
+  if (!Number.isFinite(sparePartsCharge) || sparePartsCharge < 0 || sparePartsCharge > 500000) {
+    throw new Error('Please enter a valid non-negative spare parts charge.');
+  }
+  const paymentModeInfo = normalizeCollectionMode(body.collectionMode || body.paymentMethod);
+  if (!paymentModeInfo) {
+    throw new Error('Please select a valid payment collection mode: Cash, UPI, or Payment Pending.');
+  }
+
+  const grandTotal = roundMoney(serviceCharge + sparePartsCharge);
+  const amountPaid = paymentModeInfo.paymentStatus === 'Collected' ? grandTotal : 0;
+  const balanceDue = roundMoney(Math.max(0, grandTotal - amountPaid));
+  const sw = computeWarrantyDates('30_days', todayYmd);
+
+  const items = [];
+  if (sparePartsCharge > 0) {
+    items.push({
+      sortOrder: 1,
+      partName: String(body.sparePartsNote || '').trim() || 'Spare Parts / Hardware Replacement',
+      quantity: 1,
+      unitPrice: sparePartsCharge,
+      lineTotal: sparePartsCharge,
+      warrantyCode: sw.warrantyCode,
+      warrantyLabel: sw.warrantyLabel,
+      warrantyStart: sw.warrantyStart,
+      warrantyExpiry: sw.warrantyExpiry
+    });
+  }
+
+  return {
+    isAdminParityPayload: false,
+    items,
+    sparesTotal: sparePartsCharge,
+    serviceCharge,
+    otherCharges: 0,
+    subtotal: grandTotal,
+    discount: 0,
+    grandTotal,
+    amountPaid,
+    balanceDue,
+    paymentStatus: paymentModeInfo.invoicePaymentStatus,
+    paymentMethod: paymentModeInfo.collectionMode,
+    engineerCollectionMode: paymentModeInfo.collectionMode,
+    engineerPaymentStatus: paymentModeInfo.paymentStatus,
+    serviceWarrantyCode: sw.warrantyCode,
+    serviceWarrantyLabel: sw.warrantyLabel,
+    serviceWarrantyStart: sw.warrantyStart,
+    serviceWarrantyExpiry: sw.warrantyExpiry
+  };
+}
+
+function sanitizeInvoiceForVendor(invoice, itemsCount = 0) {
+  if (!invoice || typeof invoice !== 'object') return null;
+  return {
+    id: String(invoice.id || ''),
+    invoiceNumber: String(invoice.invoiceNumber || ''),
+    invoiceType: String(invoice.invoiceType || 'Standard Service Invoice'),
+    currency: String(invoice.currency || 'INR'),
+    bookingId: String(invoice.bookingId || ''),
+    bookingCode: String(invoice.bookingCode || ''),
+    serviceCharge: roundMoney(invoice.serviceCharge || 0),
+    otherCharges: roundMoney(invoice.otherCharges || 0),
+    sparesTotal: roundMoney(invoice.sparesTotal || 0),
+    subtotal: roundMoney(invoice.subtotal || 0),
+    discount: roundMoney(invoice.discount || 0),
+    grandTotal: roundMoney(invoice.grandTotal || 0),
+    amountPaid: roundMoney(invoice.amountPaid || 0),
+    balanceDue: roundMoney(invoice.balanceDue || 0),
+    paymentStatus: String(invoice.paymentStatus || 'Paid'),
+    paymentMethod: String(invoice.paymentMethod || 'Paid'),
+    serviceWarrantyCode: String(invoice.serviceWarrantyCode || 'none'),
+    serviceWarrantyLabel: String(invoice.serviceWarrantyLabel || 'No Warranty'),
+    serviceWarrantyStart: String(invoice.serviceWarrantyStart || ''),
+    serviceWarrantyExpiry: String(invoice.serviceWarrantyExpiry || ''),
+    itemsCount,
+    issuedAt: String(invoice.issuedAt || '')
+  };
+}
+
+function sanitizeNotificationResultForVendor(notifications) {
+  const wa = (notifications && notifications.whatsapp) || {};
+  const em = (notifications && notifications.email) || {};
+  return {
+    whatsappStatus: wa.status || 'skipped',
+    emailStatus: em.status || 'skipped'
+  };
+}
+
 module.exports = async function vendorHandler(req, res) {
   if (req.method === 'OPTIONS') {
     setCommonHeaders(res);
@@ -56,6 +286,7 @@ module.exports = async function vendorHandler(req, res) {
 
   try {
     const q = parseQuery(req);
+    const idemKey = getIdempotencyKey(req);
 
     // ==================== POST (LOGIN / LOGOUT / COMPLETE TASK) ====================
     if (req.method === 'POST') {
@@ -94,6 +325,13 @@ module.exports = async function vendorHandler(req, res) {
       }
 
       if (action === 'complete') {
+        if (idemKey) {
+          const cached = await db.getIdempotencyRecord('complete:' + idemKey);
+          if (cached && cached.response) {
+            return sendJson(res, 200, Object.assign({}, cached.response, { idempotentReplay: true }));
+          }
+        }
+
         const bookingId = String(body.bookingId || '').trim();
         if (!bookingId) return sendError(res, 400, 'Booking ID is required.');
 
@@ -109,53 +347,45 @@ module.exports = async function vendorHandler(req, res) {
           return sendError(res, 400, 'Cancelled tasks cannot be completed until reopened by Admin.');
         }
 
-        const serviceCharge = roundMoney(body.serviceCharge);
-        const sparePartsCharge = roundMoney(body.sparePartsCharge != null ? body.sparePartsCharge : 0);
-        if (!Number.isFinite(serviceCharge) || serviceCharge < 0 || serviceCharge > 500000) {
-          return sendError(res, 400, 'Please enter a valid non-negative service charge.');
-        }
-        if (!Number.isFinite(sparePartsCharge) || sparePartsCharge < 0 || sparePartsCharge > 500000) {
-          return sendError(res, 400, 'Please enter a valid non-negative spare parts charge.');
+        let calc;
+        try {
+          calc = validateAndComputeVendorBilling(body, getTodayIstYmd());
+        } catch (err) {
+          return sendError(res, 400, err.message);
         }
 
-        const paymentModeInfo = normalizeCollectionMode(body.collectionMode || body.paymentMethod);
-        if (!paymentModeInfo) {
-          return sendError(res, 400, 'Please select a valid payment collection mode: Cash, UPI, or Payment Pending.');
+        const rawResolution = String(body.resolutionNote || body.workNote || '').trim();
+        if (calc.isAdminParityPayload && !rawResolution) {
+          return sendError(res, 400, 'Resolution note (work performed) is required.');
         }
-
-        // Server-side authoritative calculation (never trust client-computed totals or earning %)
-        const finalBillingAmount = roundMoney(serviceCharge + sparePartsCharge);
-        const engineerEarning = computeEngineerEarning(finalBillingAmount);
-        const amountPaid = paymentModeInfo.paymentStatus === 'Collected' ? finalBillingAmount : 0;
-        const balanceDue = roundMoney(Math.max(0, finalBillingAmount - amountPaid));
-        const resolutionNote = String(body.workNote || body.resolutionNote || '').trim()
-          || 'Doorstep laptop service completed by Fixfly Engineer.';
+        const resolutionNote = rawResolution || 'Doorstep laptop service completed by Fixfly Engineer.';
 
         const now = new Date().toISOString();
-        const warrantyInfo = computeWarrantyDates('30_days', getTodayIstYmd());
+        const engineerName = String(body.engineerName || vendorCtx.engineer.name || booking.assignedEngineerName || 'Fixfly Engineer').trim();
+        const paymentReference = String(body.paymentReference || '').trim();
         const settings = await db.getPublicSettings();
 
-        // Save spare parts item if sparePartsCharge > 0
+        // Save all spare part items in bookings/{id}/items (100% identical to Admin)
         const savedItems = [];
-        if (sparePartsCharge > 0) {
-          const spareDesc = String(body.sparePartsNote || '').trim() || 'Spare Parts / Hardware Replacement';
-          const savedItem = await db.setSubDoc('bookings', booking.id, 'items', db.newId('itm'), {
+        for (const it of calc.items) {
+          const savedItem = await db.setSubDoc('bookings', booking.id, 'items', db.newId('itm'), Object.assign({}, it, {
             bookingId: booking.id,
             customerId: booking.customerId,
-            partName: spareDesc,
-            quantity: 1,
-            unitPrice: sparePartsCharge,
-            lineTotal: sparePartsCharge,
-            warrantyCode: warrantyInfo.warrantyCode,
-            warrantyLabel: warrantyInfo.warrantyLabel,
-            warrantyStart: warrantyInfo.warrantyStart,
-            warrantyExpiry: warrantyInfo.warrantyExpiry,
             createdAt: now
-          });
+          }));
           savedItems.push(savedItem);
         }
 
-        // Reuse existing invoice number if task was previously reopened, else issue a fresh invoice
+        // Save optional internal notes strictly in privateAdmin subcollection (identical to Admin)
+        if (body.internalNotes && String(body.internalNotes).trim()) {
+          await db.setSubDoc('bookings', booking.id, 'privateAdmin', db.newId('note'), {
+            note: String(body.internalNotes).trim(),
+            createdBy: `Engineer: ${engineerName}`,
+            createdAt: now
+          });
+        }
+
+        // Reuse existing invoice number if task was previously reopened, else issue a fresh sequential invoice
         const year = getTodayIstYmd().slice(0, 4);
         const prefix = String(settings.invoicePrefix || 'FF-INV').replace(/[^A-Za-z0-9-]/g, '') || 'FF-INV';
         const invoiceId = booking.invoiceId || db.newId('inv');
@@ -165,6 +395,8 @@ module.exports = async function vendorHandler(req, res) {
           invoiceNumber = `${prefix}-${year}-${String(invSeq).padStart(4, '0')}`;
         }
 
+        const engineerEarning = computeEngineerEarning(calc.grandTotal);
+
         const updatedBooking = await db.setDoc('bookings', booking.id, {
           status: 'Completed',
           completedAt: now,
@@ -172,27 +404,28 @@ module.exports = async function vendorHandler(req, res) {
           completedByEngineerId: vendorCtx.engineer.id,
           resolutionNote,
           assignedEngineerId: vendorCtx.engineer.id,
-          assignedEngineerName: vendorCtx.engineer.name,
+          assignedEngineerName: engineerName,
           invoiceId,
           invoiceNumber,
-          serviceCharge,
-          sparePartsCharge,
-          otherCharges: 0,
-          subtotal: finalBillingAmount,
-          discount: 0,
-          grandTotal: finalBillingAmount,
-          amountPaid,
-          balanceDue,
-          paymentStatus: paymentModeInfo.invoicePaymentStatus,
-          paymentMethod: paymentModeInfo.collectionMode,
-          engineerCollectionMode: paymentModeInfo.collectionMode,
-          engineerPaymentStatus: paymentModeInfo.paymentStatus,
+          serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
+          otherCharges: calc.otherCharges,
+          subtotal: calc.subtotal,
+          discount: calc.discount,
+          grandTotal: calc.grandTotal,
+          amountPaid: calc.amountPaid,
+          balanceDue: calc.balanceDue,
+          paymentStatus: calc.paymentStatus,
+          paymentMethod: calc.paymentMethod,
+          paymentReference,
+          engineerCollectionMode: calc.engineerCollectionMode,
+          engineerPaymentStatus: calc.engineerPaymentStatus,
           engineerSharePercent: ENGINEER_SHARE_PERCENT,
           engineerEarningAmount: engineerEarning,
-          serviceWarrantyCode: warrantyInfo.warrantyCode,
-          serviceWarrantyLabel: warrantyInfo.warrantyLabel,
-          serviceWarrantyStart: warrantyInfo.warrantyStart,
-          serviceWarrantyExpiry: warrantyInfo.warrantyExpiry,
+          serviceWarrantyCode: calc.serviceWarrantyCode,
+          serviceWarrantyLabel: calc.serviceWarrantyLabel,
+          serviceWarrantyStart: calc.serviceWarrantyStart,
+          serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
           updatedAt: now
         }, true);
 
@@ -208,22 +441,22 @@ module.exports = async function vendorHandler(req, res) {
           customerName: booking.customerName,
           customerPhone: booking.customerPhone,
           customerEmail: booking.customerEmail || '',
-          engineerName: vendorCtx.engineer.name,
-          serviceCharge,
-          otherCharges: 0,
-          sparesTotal: sparePartsCharge,
-          subtotal: finalBillingAmount,
-          discount: 0,
-          grandTotal: finalBillingAmount,
-          amountPaid,
-          balanceDue,
-          paymentStatus: paymentModeInfo.invoicePaymentStatus,
-          paymentMethod: paymentModeInfo.collectionMode,
-          paymentReference: '',
-          serviceWarrantyCode: warrantyInfo.warrantyCode,
-          serviceWarrantyLabel: warrantyInfo.warrantyLabel,
-          serviceWarrantyStart: warrantyInfo.warrantyStart,
-          serviceWarrantyExpiry: warrantyInfo.warrantyExpiry,
+          engineerName,
+          serviceCharge: calc.serviceCharge,
+          otherCharges: calc.otherCharges,
+          sparesTotal: calc.sparesTotal,
+          subtotal: calc.subtotal,
+          discount: calc.discount,
+          grandTotal: calc.grandTotal,
+          amountPaid: calc.amountPaid,
+          balanceDue: calc.balanceDue,
+          paymentStatus: calc.paymentStatus,
+          paymentMethod: calc.paymentMethod,
+          paymentReference,
+          serviceWarrantyCode: calc.serviceWarrantyCode,
+          serviceWarrantyLabel: calc.serviceWarrantyLabel,
+          serviceWarrantyStart: calc.serviceWarrantyStart,
+          serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
           issuedAt: now,
           updatedAt: now
         };
@@ -260,7 +493,7 @@ module.exports = async function vendorHandler(req, res) {
           invoice = await db.setDoc('invoices', invoiceId, invoiceDraft, true);
         }
 
-        if (amountPaid > 0) {
+        if (calc.amountPaid > 0) {
           await db.setDoc('payments', db.newId('pay'), {
             invoiceId: invoice.id,
             invoiceNumber: invoice.invoiceNumber,
@@ -268,12 +501,12 @@ module.exports = async function vendorHandler(req, res) {
             bookingCode: booking.bookingCode,
             customerId: booking.customerId,
             customerName: booking.customerName,
-            amount: amountPaid,
-            method: paymentModeInfo.collectionMode,
+            amount: calc.amountPaid,
+            method: calc.paymentMethod,
             status: 'Received',
-            referenceNo: '',
-            notes: `Collected by engineer ${vendorCtx.engineer.name} via ${paymentModeInfo.collectionMode}.`,
-            recordedBy: `Engineer: ${vendorCtx.engineer.name}`,
+            referenceNo: paymentReference,
+            notes: 'Initial payment recorded on task completion.',
+            recordedBy: `Engineer: ${engineerName}`,
             paidAt: now,
             createdAt: now
           });
@@ -281,10 +514,10 @@ module.exports = async function vendorHandler(req, res) {
 
         // Write deterministic 1-to-1 earning ledger document (keyed by booking.id)
         const earningEntry = await upsertEngineerEarningLedger(updatedBooking, {
-          serviceCharge,
-          sparePartsCharge,
-          finalBillingAmount,
-          collectionMode: paymentModeInfo.collectionMode,
+          serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
+          finalBillingAmount: calc.grandTotal,
+          collectionMode: calc.engineerCollectionMode,
           resolutionNote,
           completedAt: now
         });
@@ -292,22 +525,24 @@ module.exports = async function vendorHandler(req, res) {
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'completed',
           visibility: 'customer',
-          actorLabel: `Engineer: ${vendorCtx.engineer.name}`,
-          note: `Task completed by ${vendorCtx.engineer.name}. Final Billing: Rs. ${finalBillingAmount} (Service Rs. ${serviceCharge} + Parts Rs. ${sparePartsCharge}). Payment: ${paymentModeInfo.collectionMode}.`,
+          actorLabel: `Engineer: ${engineerName}`,
+          note: `Task completed. Standard Service Invoice ${invoiceNumber} issued (Total Rs. ${calc.grandTotal}, Paid Rs. ${calc.amountPaid}).`,
           createdAt: now
         });
 
         await db.setDoc('adminNotifications', db.newId('anotif'), {
           type: 'vendor_task_completed',
-          title: `Task Completed by ${vendorCtx.engineer.name}`,
-          message: `${booking.bookingCode} • Final Bill Rs. ${finalBillingAmount} (Engineer 50%: Rs. ${engineerEarning}) • ${paymentModeInfo.collectionMode}`,
+          title: `Task Completed by ${engineerName}`,
+          message: `${booking.bookingCode} • Invoice ${invoiceNumber} • Final Bill Rs. ${calc.grandTotal} (Engineer 50%: Rs. ${engineerEarning})`,
           bookingId: booking.id,
           bookingCode: booking.bookingCode || '',
           read: false,
           createdAt: now
         });
 
-        // Fire customer completion email / WhatsApp notification (best-effort, non-blocking error)
+        // Fire EXACT same customer completion Email (with PDF invoice) & Fast2SMS WhatsApp (booking_completed) as Admin
+        let notifications = { email: { status: 'skipped' }, whatsapp: { status: 'skipped' } };
+        let updatedWithNotif = updatedBooking;
         try {
           const dbCust = booking.customerId ? await db.getDoc('customers', booking.customerId) : null;
           const customer = buildCustomerRecordForNotify(booking, dbCust);
@@ -315,7 +550,7 @@ module.exports = async function vendorHandler(req, res) {
           const absoluteInvoiceLink = invoice && invoice.pdfUrl
             ? `${getAppBaseUrl(req)}${invoice.pdfUrl}`
             : accessLink.url;
-          await notifyBookingEvent('booking_completed', {
+          notifications = await notifyBookingEvent('booking_completed', {
             booking: updatedBooking,
             customer,
             invoice,
@@ -325,14 +560,28 @@ module.exports = async function vendorHandler(req, res) {
             pdfBuffer,
             req
           });
+
+          updatedWithNotif = await db.setDoc('bookings', booking.id, {
+            notificationSummary: {
+              whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+              whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+              whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+              emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+              emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+              trackingUrl: accessLink.url,
+              updatedAt: now
+            }
+          }, true);
         } catch (notifErr) {
           console.error('[Fixfly Vendor] Completion notify warning:', notifErr.message);
         }
 
         const earningsReport = await getEngineerEarningsReport(vendorCtx.engineer.id);
-        return sendJson(res, 200, {
+        const payload = {
           ok: true,
-          task: projectVendorTask(updatedBooking),
+          task: projectVendorTask(updatedWithNotif),
+          invoice: sanitizeInvoiceForVendor(invoice, savedItems.length),
+          notifications: sanitizeNotificationResultForVendor(notifications),
           earningEntry,
           earningsSummary: {
             totalBillingAmount: earningsReport.totalBillingAmount,
@@ -340,7 +589,12 @@ module.exports = async function vendorHandler(req, res) {
             completedTasksCount: earningsReport.completedTasksCount,
             earningPercent: ENGINEER_SHARE_PERCENT
           }
-        });
+        };
+
+        if (idemKey) {
+          await db.saveIdempotencyRecord('complete:' + idemKey, payload);
+        }
+        return sendJson(res, 200, payload);
       }
 
       return sendError(res, 400, 'Unsupported vendor POST action.');
@@ -434,9 +688,24 @@ module.exports = async function vendorHandler(req, res) {
         if (!booking || booking.assignedEngineerId !== vendorCtx.engineer.id) {
           return sendError(res, 404, 'Assigned task not found.');
         }
+        const task = projectVendorTask(booking);
+        // Include PII-free spare part items for Completed tasks so breakdown matches Admin
+        if (booking.status === 'Completed') {
+          const rawItems = await db.listSubCollection('bookings', booking.id, 'items');
+          task.items = (rawItems || [])
+            .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0))
+            .map(it => ({
+              partName: String(it.partName || ''),
+              quantity: Number(it.quantity || 1),
+              unitPrice: roundMoney(it.unitPrice || 0),
+              lineTotal: roundMoney(it.lineTotal || 0),
+              warrantyLabel: String(it.warrantyLabel || 'No Warranty'),
+              warrantyExpiry: String(it.warrantyExpiry || '')
+            }));
+        }
         return sendJson(res, 200, {
           ok: true,
-          task: projectVendorTask(booking)
+          task
         });
       }
 
@@ -476,9 +745,75 @@ module.exports = async function vendorHandler(req, res) {
         }
         const newDate = String(body.newDate || '').trim();
         const newTime = String(body.newTime || '').trim();
-        const reason = String(body.note || body.reason || '').trim() || `Rescheduled by engineer ${vendorCtx.engineer.name}`;
-        if (!newDate || !newTime) {
-          return sendError(res, 400, 'Please select a new visit date and time slot.');
+        const reason = String(body.reason || body.note || '').trim();
+        if (!reason || !newDate || !newTime) {
+          return sendError(res, 400, 'Reschedule reason, new date, and new time slot are required.');
+        }
+
+        const rawImages = Array.isArray(body.images) ? body.images : [];
+        if (rawImages.length > 2) {
+          return sendError(res, 400, 'Maximum 2 optional images can be attached to a reschedule event.');
+        }
+
+        // Exact same Cloudinary + private buffer image handling as Admin (api/bookings.js)
+        const storedImages = [];
+        const preferServerCloudinary = Boolean(
+          process.env.VERCEL === '1' ||
+          (process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)
+        );
+        for (let i = 0; i < rawImages.length; i++) {
+          const rawItem = rawImages[i];
+          const directUrl = rawItem && typeof rawItem === 'object' ? String(rawItem.url || '').trim() : '';
+          if (directUrl && storage.isValidCloudinaryImageUrl(directUrl)) {
+            const safeName = String(rawItem.fileName || `reschedule_${i + 1}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+            storedImages.push({
+              fileId: String(rawItem.publicId || rawItem.fileId || db.newId('cld')),
+              url: directUrl,
+              fileName: safeName,
+              provider: 'cloudinary'
+            });
+            continue;
+          }
+
+          let parsed;
+          try {
+            parsed = storage.parseDataUrlImage(rawItem, `reschedule_${i + 1}.png`);
+          } catch (err) {
+            return sendError(res, 400, err.message);
+          }
+
+          let uploadedCloud = null;
+          if (preferServerCloudinary) {
+            try {
+              const rawDataUrl = typeof rawItem === 'string' ? rawItem : rawItem.dataUrl;
+              uploadedCloud = await storage.uploadDataUrlToCloudinary({
+                dataUrl: rawDataUrl,
+                fileName: parsed.fileName,
+                folder: 'fixfly/reschedules'
+              });
+            } catch (cloudErr) {
+              console.warn('[Fixfly Vendor Reschedule] Server Cloudinary upload fallback:', cloudErr.message);
+            }
+          }
+
+          if (uploadedCloud && uploadedCloud.url) {
+            storedImages.push({
+              fileId: uploadedCloud.fileId,
+              url: uploadedCloud.url,
+              fileName: uploadedCloud.fileName,
+              provider: 'cloudinary'
+            });
+          } else {
+            const saved = await storage.savePrivateBuffer({
+              buffer: parsed.buffer,
+              mime: parsed.mime,
+              fileName: parsed.fileName,
+              ownerCustomerId: booking.customerId,
+              bookingId: booking.id,
+              purpose: 'reschedule'
+            });
+            storedImages.push({ fileId: saved.id, url: saved.url, fileName: saved.fileName });
+          }
         }
 
         const oldDate = booking.preferredDate || '';
@@ -502,9 +837,18 @@ module.exports = async function vendorHandler(req, res) {
           newDate,
           newTime,
           reason,
+          images: storedImages,
           actorLabel: `Engineer: ${vendorCtx.engineer.name}`,
           createdAt: now
         });
+
+        if (body.internalNotes && String(body.internalNotes).trim()) {
+          await db.setSubDoc('bookings', booking.id, 'privateAdmin', db.newId('note'), {
+            note: String(body.internalNotes).trim(),
+            createdBy: `Engineer: ${vendorCtx.engineer.name}`,
+            createdAt: now
+          });
+        }
 
         await db.setDoc('adminNotifications', db.newId('anotif'), {
           type: 'vendor_task_rescheduled',
@@ -516,25 +860,42 @@ module.exports = async function vendorHandler(req, res) {
           createdAt: now
         });
 
+        let notifications = { email: { status: 'skipped' }, whatsapp: { status: 'skipped' } };
+        let updatedWithNotif = updated;
         try {
           const dbCust = booking.customerId ? await db.getDoc('customers', booking.customerId) : null;
           const customer = buildCustomerRecordForNotify(booking, dbCust);
           const accessLink = auth.createDirectBookingTrackLink(customer, updated, req);
-          await notifyBookingEvent('booking_rescheduled', {
+          notifications = await notifyBookingEvent('booking_rescheduled', {
             booking: updated,
             customer,
             accessLink,
             accessUrl: accessLink.url,
             extraNote: reason,
+            rescheduleImages: storedImages,
             req
           });
+
+          updatedWithNotif = await db.setDoc('bookings', booking.id, {
+            notificationSummary: {
+              whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+              whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+              whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+              emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+              emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+              trackingUrl: accessLink.url,
+              updatedAt: now
+            }
+          }, true);
         } catch (notifErr) {
           console.error('[Fixfly Vendor] Reschedule notify warning:', notifErr.message);
         }
 
         return sendJson(res, 200, {
           ok: true,
-          task: projectVendorTask(updated)
+          task: projectVendorTask(updatedWithNotif),
+          imagesCount: storedImages.length,
+          notifications: sanitizeNotificationResultForVendor(notifications)
         });
       }
 
@@ -545,14 +906,16 @@ module.exports = async function vendorHandler(req, res) {
         if (booking.status === 'Cancelled') {
           return sendError(res, 400, 'This task is already cancelled.');
         }
-        const cancellationReason = String(body.reason || body.cancellationReason || '').trim();
+        const cancellationReason = String(body.cancellationReason || body.reason || '').trim();
         if (cancellationReason.length < 3) {
           return sendError(res, 400, 'Please enter a cancellation reason (at least 3 characters).');
         }
+        const customerNote = String(body.customerNote || '').trim();
 
         const updated = await db.setDoc('bookings', booking.id, {
           status: 'Cancelled',
           cancellationReason,
+          cancellationCustomerNote: customerNote,
           cancelledAt: now,
           cancelledByActor: 'engineer',
           updatedAt: now
@@ -568,6 +931,14 @@ module.exports = async function vendorHandler(req, res) {
           createdAt: now
         });
 
+        if (body.internalNotes && String(body.internalNotes).trim()) {
+          await db.setSubDoc('bookings', booking.id, 'privateAdmin', db.newId('note'), {
+            note: String(body.internalNotes).trim(),
+            createdBy: `Engineer: ${vendorCtx.engineer.name}`,
+            createdAt: now
+          });
+        }
+
         await db.setDoc('adminNotifications', db.newId('anotif'), {
           type: 'vendor_task_cancelled',
           title: `Task Cancelled by ${vendorCtx.engineer.name}`,
@@ -578,25 +949,40 @@ module.exports = async function vendorHandler(req, res) {
           createdAt: now
         });
 
+        let notifications = { email: { status: 'skipped' }, whatsapp: { status: 'skipped' } };
+        let updatedWithNotif = updated;
         try {
           const dbCust = booking.customerId ? await db.getDoc('customers', booking.customerId) : null;
           const customer = buildCustomerRecordForNotify(booking, dbCust);
-          const accessLink = auth.createDirectBookingTrackLink(customer, updated, req);
-          await notifyBookingEvent('booking_cancelled', {
+          const cancelTrackLink = auth.createDirectBookingTrackLink(customer, updated, req);
+          notifications = await notifyBookingEvent('booking_cancelled', {
             booking: updated,
             customer,
-            accessLink,
-            accessUrl: accessLink.url,
+            accessLink: cancelTrackLink,
+            accessUrl: cancelTrackLink.url,
             extraNote: cancellationReason,
             req
           });
+
+          updatedWithNotif = await db.setDoc('bookings', booking.id, {
+            notificationSummary: {
+              whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+              whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+              whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+              emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+              emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+              trackingUrl: cancelTrackLink.url,
+              updatedAt: now
+            }
+          }, true);
         } catch (notifErr) {
           console.error('[Fixfly Vendor] Cancel notify warning:', notifErr.message);
         }
 
         return sendJson(res, 200, {
           ok: true,
-          task: projectVendorTask(updated)
+          task: projectVendorTask(updatedWithNotif),
+          notifications: sanitizeNotificationResultForVendor(notifications)
         });
       }
 

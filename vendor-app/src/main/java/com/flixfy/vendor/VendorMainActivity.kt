@@ -1,47 +1,92 @@
 package com.flixfy.vendor
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.flixfy.vendor.alert.VendorAlertMonitorService
-import com.flixfy.vendor.ui.dashboard.VendorDashboardScreen
-import com.flixfy.vendor.ui.earnings.VendorEarningsScreen
-import com.flixfy.vendor.ui.login.VendorLoginScreen
+import com.flixfy.vendor.alert.VendorRingManager
+import com.flixfy.vendor.data.VendorAlertSignal
+import com.flixfy.vendor.data.VendorSessionStore
 import com.flixfy.vendor.ui.splash.VendorSplashScreen
-import com.flixfy.vendor.ui.tasks.VendorTaskDetailScreen
-import com.flixfy.vendor.ui.tasks.VendorTaskListScreen
+import com.flixfy.vendor.ui.theme.FixflyBrand
 import com.flixfy.vendor.ui.theme.FixflyVendorTheme
-import com.flixfy.vendor.ui.viewmodel.VendorScreen
-import com.flixfy.vendor.ui.viewmodel.VendorViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private data class LaunchNotificationAction(
   val seq: Long,
@@ -50,18 +95,88 @@ private data class LaunchNotificationAction(
   val openNewTasks: Boolean
 )
 
+/**
+ * Fixfly Vendor — Live WebView Android App (`com.flixfy.vendor`).
+ *
+ * Loads the live Fixfly Vendor portal directly from `https://fixfly.in/vendor` so any
+ * UI, billing, or workflow change deployed to the server reflects immediately in every
+ * installed engineer app without needing a new APK release.
+ *
+ * Bridges engineer authentication to native Android `VendorAlertMonitorService` +
+ * `VendorRingManager` so the engineer's phone rings automatically in the background
+ * whenever Fixfly Admin assigns a new task.
+ */
 class VendorMainActivity : ComponentActivity() {
   private val _pendingAction = MutableStateFlow<LaunchNotificationAction?>(null)
   private val pendingAction = _pendingAction.asStateFlow()
 
+  private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+
+  private val singlePhotoPickerLauncher =
+    registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+      deliverFileChooserResult(if (uri != null) arrayOf(uri) else null)
+    }
+
+  private val multiPhotoPickerLauncher =
+    registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(2)) { uris ->
+      deliverFileChooserResult(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+  private val documentPickerLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      deliverFileChooserResult(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
+
+  private fun deliverFileChooserResult(uris: Array<Uri>?) {
+    pendingFilePathCallback?.onReceiveValue(uris)
+    pendingFilePathCallback = null
+  }
+
+  internal fun launchFileChooser(
+    callback: ValueCallback<Array<Uri>>,
+    params: WebChromeClient.FileChooserParams?
+  ): Boolean {
+    pendingFilePathCallback?.onReceiveValue(null)
+    pendingFilePathCallback = callback
+
+    val acceptTypes = params?.acceptTypes?.filter { it.isNotBlank() }.orEmpty()
+    val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+    val wantsOnlyImages =
+      acceptTypes.isEmpty() || acceptTypes.all { it.startsWith("image/") || it == "*/*" }
+
+    return try {
+      if (wantsOnlyImages) {
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        if (allowMultiple) {
+          multiPhotoPickerLauncher.launch(request)
+        } else {
+          singlePhotoPickerLauncher.launch(request)
+        }
+      } else {
+        val mimes = acceptTypes.ifEmpty { listOf("*/*") }.toTypedArray()
+        documentPickerLauncher.launch(mimes)
+      }
+      true
+    } catch (_: Exception) {
+      deliverFileChooserResult(null)
+      false
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    WindowCompat.getInsetsController(window, window.decorView)?.apply {
+      isAppearanceLightStatusBars = false
+      isAppearanceLightNavigationBars = true
+    }
     dispatchIntentExtras(intent)
+
     setContent {
       FixflyVendorTheme {
         val action by pendingAction.collectAsStateWithLifecycle()
-        FixflyVendorApp(
+        FixflyVendorLiveWebViewApp(
+          activity = this,
           launchAction = action,
           onConsumedLaunchAction = { _pendingAction.value = null }
         )
@@ -73,6 +188,11 @@ class VendorMainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     dispatchIntentExtras(intent)
+  }
+
+  override fun onDestroy() {
+    deliverFileChooserResult(null)
+    super.onDestroy()
   }
 
   private fun dispatchIntentExtras(intent: Intent?) {
@@ -94,161 +214,455 @@ class VendorMainActivity : ComponentActivity() {
   }
 }
 
+/**
+ * Native JS bridge exposed to `https://fixfly.in/vendor` as `window.FixflyVendorNative`.
+ */
+private class FixflyVendorNativeBridge(
+  private val appContext: Context,
+  private val sessionStore: VendorSessionStore,
+  private val onRequestNotificationPermission: () -> Unit
+) {
+  private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  @JavascriptInterface
+  fun onSessionActive(token: String, loginId: String, engineerName: String) {
+    val cleanToken = token.trim()
+    if (cleanToken.isBlank()) return
+    bridgeScope.launch {
+      sessionStore.saveSession(cleanToken, loginId.trim(), engineerName.trim())
+      VendorAlertMonitorService.start(appContext)
+    }
+    onRequestNotificationPermission()
+  }
+
+  @JavascriptInterface
+  fun onSessionCleared() {
+    bridgeScope.launch {
+      VendorAlertMonitorService.stop(appContext)
+      VendorRingManager.dismissBanner(appContext)
+      sessionStore.clearSession()
+    }
+  }
+
+  @JavascriptInterface
+  fun silenceRing() {
+    VendorRingManager.dismissBanner(appContext)
+  }
+
+  @JavascriptInterface
+  fun testRing() {
+    if (VendorRingManager.isRinging.value) {
+      VendorRingManager.dismissBanner(appContext)
+    } else {
+      VendorRingManager.startRinging(
+        context = appContext,
+        signal = VendorAlertSignal(
+          latestTaskId = "",
+          latestBookingCode = "TEST-RING",
+          customerName = "Fixfly Ring Test",
+          deviceSummary = "Incoming Task Alert Preview",
+          issueSummary = "Tap Silence Ring to stop. Background ringing is working!",
+          reason = "test",
+          assignedAt = "",
+          signalVersion = 0L
+        ),
+        durationMs = 12_000L
+      )
+    }
+  }
+
+  @JavascriptInterface
+  fun isBackgroundMonitorActive(): Boolean {
+    return VendorAlertMonitorService.isRunning.value
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun FixflyVendorApp(
+private fun FixflyVendorLiveWebViewApp(
+  activity: VendorMainActivity,
   launchAction: LaunchNotificationAction?,
-  onConsumedLaunchAction: () -> Unit,
-  viewModel: VendorViewModel = viewModel()
+  onConsumedLaunchAction: () -> Unit
 ) {
   val context = LocalContext.current
-  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  val activeRingingAlert by viewModel.activeRingingAlert.collectAsStateWithLifecycle()
-  val isRinging by viewModel.isRinging.collectAsStateWithLifecycle()
-  val isBackgroundMonitorActive by viewModel.isBackgroundMonitorActive.collectAsStateWithLifecycle()
-  val snackbarHostState = remember { SnackbarHostState() }
+  val appContext = remember(context) { context.applicationContext }
+  val sessionStore = remember(appContext) { VendorSessionStore(appContext) }
+  val coroutineScope = rememberCoroutineScope()
+
+  val liveVendorUrl = remember { "${BuildConfig.API_BASE_URL.trimEnd('/')}/vendor" }
+  var showSplash by remember { mutableStateOf(true) }
+  var pageLoaded by remember { mutableStateOf(false) }
+  var loadProgress by remember { mutableIntStateOf(0) }
+  var loadError by remember { mutableStateOf<String?>(null) }
+  var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var requestedNotifPerm by remember { mutableStateOf(false) }
+
+  val isRinging by VendorRingManager.isRinging.collectAsStateWithLifecycle()
+  val activeAlert by VendorRingManager.activeAlert.collectAsStateWithLifecycle()
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
   ) { _ ->
-    viewModel.ensureBackgroundMonitorStarted()
-  }
-
-  LaunchedEffect(launchAction?.seq) {
-    if (launchAction != null) {
-      viewModel.handleNotificationLaunch(
-        silenceRing = launchAction.silenceRing,
-        taskId = launchAction.taskId,
-        openNewTasks = launchAction.openNewTasks
-      )
-      onConsumedLaunchAction()
-    }
-  }
-
-  // Request Android 13+ notification permission once signed in so background ring notifications always appear
-  LaunchedEffect(uiState.screen, uiState.showSplash) {
-    if (uiState.screen is VendorScreen.Dashboard && !uiState.showSplash && !requestedNotifPerm) {
-      requestedNotifPerm = true
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val granted = ContextCompat.checkSelfPermission(
-          context,
-          Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-          notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-          viewModel.ensureBackgroundMonitorStarted()
-        }
-      } else {
-        viewModel.ensureBackgroundMonitorStarted()
+    coroutineScope.launch {
+      if (!sessionStore.getToken().isNullOrBlank()) {
+        VendorAlertMonitorService.start(appContext)
       }
     }
   }
 
-  LaunchedEffect(uiState.snackbarMessage) {
-    val msg = uiState.snackbarMessage
-    if (!msg.isNullOrBlank()) {
-      snackbarHostState.showSnackbar(msg)
-      viewModel.consumeSnackbar()
+  val ensureNotificationPermission: () -> Unit = remember(appContext) {
+    {
+      if (!requestedNotifPerm) {
+        requestedNotifPerm = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          val granted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.POST_NOTIFICATIONS
+          ) == PackageManager.PERMISSION_GRANTED
+          if (!granted) {
+            activity.runOnUiThread {
+              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+          }
+        }
+      }
     }
   }
 
-  val canGoBack = uiState.screen !is VendorScreen.Login && uiState.screen !is VendorScreen.Dashboard
-  BackHandler(enabled = canGoBack) {
-    viewModel.navigateBack()
+  // Resume background monitoring immediately if an engineer session is already stored
+  LaunchedEffect(Unit) {
+    val existingToken = sessionStore.getToken()
+    if (!existingToken.isNullOrBlank()) {
+      ensureNotificationPermission()
+      VendorAlertMonitorService.start(appContext)
+    }
   }
 
-  Box(modifier = Modifier.fillMaxSize()) {
-    Scaffold(
-      snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-    ) { innerPadding ->
+  // Push native ringing state into the live web portal whenever it changes
+  LaunchedEffect(isRinging, activeAlert, pageLoaded) {
+    val wv = webViewRef ?: return@LaunchedEffect
+    if (!pageLoaded) return@LaunchedEffect
+    val alertJsonArg = if (activeAlert != null) {
+      val obj = JSONObject().apply {
+        put("latestTaskId", activeAlert?.latestTaskId.orEmpty())
+        put("latestBookingCode", activeAlert?.latestBookingCode.orEmpty())
+        put("customerName", activeAlert?.customerName.orEmpty())
+        put("deviceSummary", activeAlert?.deviceSummary.orEmpty())
+        put("issueSummary", activeAlert?.issueSummary.orEmpty())
+      }
+      JSONObject.quote(obj.toString())
+    } else {
+      "null"
+    }
+    wv.evaluateJavascript(
+      "window.FixflyVendor && window.FixflyVendor.onNativeRingStateChanged(${isRinging}, $alertJsonArg);",
+      null
+    )
+  }
+
+  // Handle tapping "View Task" or "Silence Ring" from the background ring notification
+  LaunchedEffect(launchAction?.seq, pageLoaded) {
+    val action = launchAction ?: return@LaunchedEffect
+    if (action.silenceRing) {
+      VendorRingManager.dismissBanner(appContext)
+    }
+    if (!pageLoaded) return@LaunchedEffect
+    val wv = webViewRef
+    if (wv != null && (!action.taskId.isNullOrBlank() || action.openNewTasks)) {
+      val taskIdArg = if (!action.taskId.isNullOrBlank()) JSONObject.quote(action.taskId) else "''"
+      wv.evaluateJavascript(
+        "window.FixflyVendor && window.FixflyVendor.onNativeTaskAlert($taskIdArg, ${action.openNewTasks});",
+        null
+      )
+    }
+    onConsumedLaunchAction()
+  }
+
+  BackHandler(enabled = true) {
+    val wv = webViewRef
+    if (wv != null) {
+      wv.evaluateJavascript("window.FixflyVendor && window.FixflyVendor.handleBack ? window.FixflyVendor.handleBack() : 'root'") { result ->
+        val clean = result?.trim('"')
+        if (clean != "handled") {
+          if (wv.canGoBack()) {
+            wv.goBack()
+          } else {
+            activity.finish()
+          }
+        }
+      }
+    } else {
+      activity.finish()
+    }
+  }
+
+  val nativeBridge = remember(appContext, sessionStore) {
+    FixflyVendorNativeBridge(
+      appContext = appContext,
+      sessionStore = sessionStore,
+      onRequestNotificationPermission = ensureNotificationPermission
+    )
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      webViewRef?.let { wv ->
+        wv.removeJavascriptInterface("FixflyVendorNative")
+        wv.destroy()
+      }
+      webViewRef = null
+    }
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(FixflyBrand.NavyDeep)
+      .systemBarsPadding()
+  ) {
+    AndroidView(
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("vendor_live_webview"),
+      factory = { ctx ->
+        WebView(ctx).apply {
+          layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+          )
+          setBackgroundColor(AndroidColor.parseColor("#F4F7FB"))
+
+          val cookieManager = CookieManager.getInstance()
+          cookieManager.setAcceptCookie(true)
+          cookieManager.setAcceptThirdPartyCookies(this, true)
+
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            allowFileAccess = false
+            allowContentAccess = true
+            loadsImagesAutomatically = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = "$userAgentString FixflyVendorApp/2.0"
+          }
+
+          addJavascriptInterface(nativeBridge, "FixflyVendorNative")
+
+          webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): Boolean {
+              val uri = request?.url ?: return false
+              val scheme = uri.scheme?.lowercase().orEmpty()
+              val host = uri.host?.lowercase().orEmpty()
+
+              if (scheme == "http" || scheme == "https") {
+                val isFixflyHost = host == "fixfly.in" || host.endsWith(".fixfly.in")
+                if (isFixflyHost) return false
+                return try {
+                  ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                  true
+                } catch (_: Exception) {
+                  false
+                }
+              }
+
+              return try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                true
+              } catch (_: Exception) {
+                true
+              }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+              super.onPageFinished(view, url)
+              pageLoaded = true
+              loadProgress = 100
+              cookieManager.flush()
+            }
+
+            override fun onReceivedError(
+              view: WebView?,
+              request: WebResourceRequest?,
+              error: WebResourceError?
+            ) {
+              super.onReceivedError(view, request, error)
+              if (request?.isForMainFrame == true) {
+                loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                  ?: "Unable to connect to Fixfly Vendor server."
+              }
+            }
+          }
+
+          webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+              loadProgress = newProgress
+            }
+
+            override fun onShowFileChooser(
+              webView: WebView?,
+              filePathCallback: ValueCallback<Array<Uri>>,
+              fileChooserParams: FileChooserParams?
+            ): Boolean {
+              return activity.launchFileChooser(filePathCallback, fileChooserParams)
+            }
+          }
+
+          setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            try {
+              val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+              val dmRequest = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                addRequestHeader("User-Agent", userAgent)
+                val cookies = CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) {
+                  addRequestHeader("Cookie", cookies)
+                }
+                setTitle(fileName)
+                setDescription("Downloading from Fixfly Vendor")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+              }
+              val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+              dm?.enqueue(dmRequest)
+              Toast.makeText(ctx, "Downloading $fileName", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+              try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+              } catch (_: Exception) {
+              }
+            }
+          }
+
+          webViewRef = this
+          loadUrl(liveVendorUrl)
+        }
+      }
+    )
+
+    // Subtle top progress bar while live portal loads
+    if (loadProgress in 1..99 && loadError == null) {
+      LinearProgressIndicator(
+        progress = { loadProgress / 100f },
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(3.dp)
+          .align(Alignment.TopCenter),
+        color = FixflyBrand.Blue,
+        trackColor = Color.Transparent
+      )
+    }
+
+    // Native safety Silence Ring bar if phone rings while WebView is loading or offline
+    if (isRinging && !pageLoaded) {
+      Card(
+        modifier = Modifier
+          .fillMaxWidth()
+          .statusBarsPadding()
+          .padding(16.dp)
+          .align(Alignment.TopCenter),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = FixflyBrand.Rose)
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "New Task Assigned!",
+              color = Color.White,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 14.sp
+            )
+            Text(
+              text = activeAlert?.latestBookingCode?.ifBlank { "Incoming service task" } ?: "Incoming service task",
+              color = Color.White.copy(alpha = 0.9f),
+              fontSize = 12.sp
+            )
+          }
+          Button(
+            onClick = { VendorRingManager.dismissBanner(appContext) },
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = FixflyBrand.Rose),
+            modifier = Modifier.testTag("native_silence_ring_button")
+          ) {
+            Text("Silence", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          }
+        }
+      }
+    }
+
+    // Offline / Connection Error Retry Card
+    if (loadError != null) {
       Box(
         modifier = Modifier
           .fillMaxSize()
-          .padding(bottom = innerPadding.calculateBottomPadding())
+          .background(FixflyBrand.CanvasBg)
+          .padding(24.dp),
+        contentAlignment = Alignment.Center
       ) {
-        when (val current = uiState.screen) {
-          VendorScreen.Login -> {
-            VendorLoginScreen(
-              initialLoginId = uiState.savedLoginId,
-              isSubmitting = uiState.isSubmitting,
-              errorMessage = uiState.errorMessage,
-              onLogin = viewModel::login
+        Card(
+          shape = RoundedCornerShape(24.dp),
+          colors = CardDefaults.cardColors(containerColor = Color.White),
+          elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+          ) {
+            Text(
+              text = "Connection Issue",
+              color = FixflyBrand.NavyDeep,
+              fontSize = 18.sp,
+              fontWeight = FontWeight.ExtraBold
             )
-          }
-
-          VendorScreen.Dashboard -> {
-            VendorDashboardScreen(
-              engineer = uiState.engineer,
-              earningsSummary = uiState.earningsSummary,
-              taskCounts = uiState.taskCounts,
-              isLoading = uiState.isLoading,
-              errorMessage = uiState.errorMessage,
-              activeRingingAlert = activeRingingAlert,
-              isRinging = isRinging,
-              isBackgroundMonitorActive = isBackgroundMonitorActive,
-              onRefresh = viewModel::refreshDashboard,
-              onOpenEarnings = viewModel::openEarnings,
-              onOpenBucket = viewModel::openTaskBucket,
-              onSilenceRing = viewModel::silenceRing,
-              onOpenRingingTask = viewModel::openRingingTask,
-              onTestRing = viewModel::testRingAlert,
-              onLogout = viewModel::logout
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              text = loadError ?: "Please check your internet connection and try again.",
+              color = FixflyBrand.SlateMuted,
+              fontSize = 13.sp,
+              textAlign = TextAlign.Center
             )
-          }
-
-          VendorScreen.Earnings -> {
-            VendorEarningsScreen(
-              report = uiState.earningsReport,
-              selectedItem = uiState.selectedEarningItem,
-              isLoading = uiState.isLoading,
-              errorMessage = uiState.errorMessage,
-              onBack = viewModel::navigateBack,
-              onRefresh = viewModel::refreshEarnings,
-              onSelectItem = viewModel::selectEarningItem
-            )
-          }
-
-          is VendorScreen.TaskList -> {
-            VendorTaskListScreen(
-              bucket = current.bucket,
-              tasks = uiState.currentTasks,
-              isLoading = uiState.isLoading,
-              errorMessage = uiState.errorMessage,
-              onBack = viewModel::navigateBack,
-              onRefresh = { viewModel.refreshTaskBucket(current.bucket) },
-              onOpenTask = { task -> viewModel.openTaskDetail(task, current.bucket) }
-            )
-          }
-
-          is VendorScreen.TaskDetail -> {
-            VendorTaskDetailScreen(
-              task = uiState.selectedTask,
-              isLoading = uiState.isLoading,
-              isSubmitting = uiState.isSubmitting,
-              errorMessage = uiState.errorMessage,
-              onBack = viewModel::navigateBack,
-              onRefresh = { viewModel.refreshTaskDetail(current.bookingId) },
-              onComplete = { svc, spares, note, mode, onDone ->
-                viewModel.completeTask(current.bookingId, svc, spares, note, mode, onDone)
+            Spacer(modifier = Modifier.height(18.dp))
+            Button(
+              onClick = {
+                loadError = null
+                pageLoaded = false
+                webViewRef?.loadUrl(liveVendorUrl)
               },
-              onReschedule = { date, time, note, onDone ->
-                viewModel.rescheduleTask(current.bookingId, date, time, note, onDone)
-              },
-              onCancel = { reason, onDone ->
-                viewModel.cancelTask(current.bookingId, reason, onDone)
-              }
-            )
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = FixflyBrand.Blue),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("vendor_retry_button")
+            ) {
+              Text("Retry Connection", fontWeight = FontWeight.Bold)
+            }
           }
         }
       }
     }
 
     AnimatedVisibility(
-      visible = uiState.showSplash,
+      visible = showSplash,
       exit = fadeOut()
     ) {
-      VendorSplashScreen(onFinished = viewModel::dismissSplash)
+      VendorSplashScreen(onFinished = { showSplash = false })
     }
   }
 }

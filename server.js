@@ -446,6 +446,7 @@ const server = http.createServer((req, res) => {
   // Clean static route aliases
   if (urlPath === '/' || urlPath === '') urlPath = '/index.html';
   if (urlPath === '/admin' || urlPath === '/admin/') urlPath = '/admin.html';
+  if (urlPath === '/vendor' || urlPath === '/vendor/' || urlPath.startsWith('/vendor/')) urlPath = '/vendor.html';
   if (urlPath === '/download' || urlPath === '/download/') urlPath = '/download.html';
   if (urlPath === '/download-zip') urlPath = '/fixfly-netlify-ready.zip';
   if (urlPath === '/download-aab' || urlPath === '/aab') urlPath = '/fixfly-app.aab';
@@ -476,7 +477,7 @@ const server = http.createServer((req, res) => {
 
   const isDirectStaticHtml = (file) => {
     const base = path.basename(file);
-    return ['admin.html', 'download.html', '404.html'].includes(base) || /^google[a-f0-9]+\.html$/i.test(base);
+    return ['admin.html', 'vendor.html', 'download.html', '404.html'].includes(base) || /^google[a-f0-9]+\.html$/i.test(base);
   };
 
   let isSpaHtmlFallback = false;

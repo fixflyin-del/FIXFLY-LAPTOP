@@ -3049,6 +3049,285 @@ test('34. Fixfly Vendor Vercel challenge transport & background task-assignment 
   assert.ok(rulesText.includes('match /engineerAlertSignal/{engId}'), 'firestore.rules must secure engineerAlertSignal');
 });
 
+test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Complete / Reschedule / Cancel (Invoice + WhatsApp + Cloudinary + PII Isolation)', async () => {
+  const http = require('http');
+  const receivedCalls = [];
+  const testApiKey = 'f2s_vendor_parity_secret_9900';
+
+  const mockFast2SmsServer = http.createServer((req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    receivedCalls.push({
+      messageId: parsedUrl.searchParams.get('message_id') || '',
+      numbers: parsedUrl.searchParams.get('numbers') || '',
+      variablesValues: parsedUrl.searchParams.get('variables_values') || ''
+    });
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ status: true, message: 'OK', request_id: `f2s_vp_${receivedCalls.length}` }));
+  });
+
+  await new Promise(resolve => mockFast2SmsServer.listen(0, '127.0.0.1', resolve));
+  const mockAddr = mockFast2SmsServer.address();
+  const prevEndpointOverride = process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+  process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = `http://127.0.0.1:${mockAddr.port}/dev/whatsapp`;
+
+  try {
+    // 1) Verify /vendor route serves live vendor.html directly (not index.html) & synced public assets
+    const vendorPageRes = await fetch(`${baseUrl}/vendor`);
+    assert.equal(vendorPageRes.status, 200);
+    const vendorPageHtml = await vendorPageRes.text();
+    assert.ok(vendorPageHtml.includes('Fixfly Vendor') && vendorPageHtml.includes('/fixfly-vendor.js'), '/vendor must serve live vendor.html');
+    assert.equal(
+      fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8'),
+      fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'),
+      'vendor.html and public/vendor.html must stay 100% synced'
+    );
+    assert.equal(
+      fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8'),
+      fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'),
+      'fixfly-vendor.js and public/fixfly-vendor.js must stay 100% synced'
+    );
+    const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+    assert.ok(vercelJson.includes('"/vendor"') && vercelJson.includes('"/fixfly-vendor.js"'), 'vercel.json must route /vendor and disable caching for fixfly-vendor.js');
+
+    // 2) Configure Fast2SMS templates
+    await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_integrations',
+        integrations: {
+          fast2smsApiKey: testApiKey,
+          fast2smsSenderNumber: '+919931354354',
+          whatsappTemplates: {
+            newbooking: { enabled: true, messageId: '80001', variables: ['customerName', 'bookingId', 'deviceModel', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+            engineer_assigned: { enabled: true, messageId: '80002', variables: ['customerName', 'bookingId', 'engineerName', 'bookingDate'], buttonUrlParam: 'bookingTrackCode' },
+            booking_cancelled: { enabled: true, messageId: '80003', variables: ['customerName', 'bookingId', 'reason'], buttonUrlParam: 'bookingTrackCode' },
+            booking_rescheduled: { enabled: true, messageId: '80004', variables: ['customerName', 'bookingId', 'bookingDate', 'bookingTime'], buttonUrlParam: 'bookingTrackCode' },
+            booking_completed: { enabled: true, messageId: '80005', variables: ['customerName', 'bookingId', 'paymentAmount'], buttonUrlParam: 'bookingTrackCode' },
+            warranty_support_booking: { enabled: true, messageId: '80006', variables: ['customerName', 'bookingId', 'originalBookingId', 'deviceModel'], buttonUrlParam: 'bookingTrackCode' }
+          }
+        }
+      }
+    });
+
+    // 3) Create engineer & sign in
+    const engSave = await reqJson('/api/admin', {
+      method: 'POST',
+      headers: { 'X-Fixfly-Admin': '1' },
+      body: {
+        action: 'save_engineer',
+        name: 'Parity Test Engineer',
+        phone: '9833112200',
+        password: 'ParityPass#123',
+        city: 'Mumbai',
+        specialty: 'MacBook & Laptop Repair',
+        active: true
+      }
+    });
+    assert.equal(engSave.status, 200, JSON.stringify(engSave.data));
+    const eng = engSave.data.engineer;
+
+    const engLogin = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'login', loginId: '9833112200', password: 'ParityPass#123' }
+    });
+    assert.equal(engLogin.status, 200);
+    const vToken = engLogin.data.token;
+
+    // 4) Create Booking 1 & assign to engineer -> Complete via Admin-identical payload
+    const b1Res = await reqJson('/api/bookings', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        source: 'customer_web',
+        customerName: 'Neha Sharma',
+        customerPhone: '9820445566',
+        customerEmail: 'neha.parity@example.com',
+        serviceAddress: 'Andheri West, Mumbai',
+        deviceCategory: 'Laptop',
+        deviceModel: 'Lenovo Yoga 7i',
+        issueSummary: 'SSD upgrade and fan servicing',
+        preferredDate: '2026-12-27',
+        preferredTime: '11:00 AM - 01:00 PM',
+        whatsappOptIn: true
+      }
+    });
+    assert.equal(b1Res.status, 201);
+    const b1 = b1Res.data.booking;
+
+    await reqJson('/api/bookings', {
+      method: 'PATCH',
+      headers: { 'X-Fixfly-Admin': '1' },
+      body: { action: 'update_status', bookingId: b1.id, assignedEngineerId: eng.id }
+    });
+
+    const callsBeforeComplete = receivedCalls.length;
+    const idemKey = `vendor_parity_complete_${b1.id}`;
+    const vComplete = await reqJson('/api/vendor', {
+      method: 'POST',
+      token: vToken,
+      headers: { 'X-Idempotency-Key': idemKey },
+      body: {
+        action: 'complete',
+        bookingId: b1.id,
+        resolutionNote: 'Replaced 512GB NVMe SSD, cleaned thermal module, applied fresh paste.',
+        engineerName: 'Parity Test Engineer',
+        spares: [
+          { partName: '512GB NVMe SSD', quantity: 1, unitPrice: 3200, warrantyCode: '1_year' },
+          { partName: 'Thermal Paste & Pads', quantity: 2, unitPrice: 300, warrantyCode: '90_days' }
+        ],
+        serviceCharge: 600,
+        serviceWarrantyCode: '180_days',
+        discount: 200,
+        markPaidInFull: true,
+        paymentMethod: 'Paid'
+      }
+    });
+    assert.equal(vComplete.status, 200, JSON.stringify(vComplete.data));
+    // Subtotal = 3200 + 600 + 600 = 4400; Discount = 200 -> Grand Total = 4200; 50% Earning = 2100
+    assert.equal(vComplete.data.task.status, 'Completed');
+    assert.equal(vComplete.data.task.finalBillingAmount, 4200);
+    assert.equal(vComplete.data.task.discount, 200);
+    assert.equal(vComplete.data.task.engineerEarning, 2100);
+    assert.equal(vComplete.data.invoice.grandTotal, 4200);
+    assert.equal(vComplete.data.invoice.paymentStatus, 'Paid');
+    assert.equal(vComplete.data.invoice.itemsCount, 2);
+    assert.equal(vComplete.data.invoice.serviceWarrantyLabel, '180 days');
+    // Strict PII isolation on Vendor response
+    const vCompleteRaw = JSON.stringify(vComplete.data);
+    assert.equal(vCompleteRaw.includes('neha.parity@example.com'), false, 'Vendor complete response must NEVER leak customer email');
+    assert.equal(vCompleteRaw.includes('9820445566'), false, 'Vendor complete response must NEVER leak customer phone');
+    assert.equal('whatsappFallbackUrl' in (vComplete.data.notifications || {}), false);
+
+    // Verify WhatsApp booking_completed (80005) fired identically to Admin
+    const compWa = receivedCalls.slice(callsBeforeComplete);
+    assert.equal(compWa.length, 1);
+    assert.equal(compWa[0].messageId, '80005');
+    assert.equal(compWa[0].numbers, '9820445566');
+    assert.ok(compWa[0].variablesValues.endsWith('|' + b1.bookingCode), 'Vendor completion must send exact View My Booking button URL parameter');
+
+    // Verify Admin view sees exact same invoice, spare items with warranties, and notificationSummary
+    const adminCheckB1 = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(b1.id)}`, { token: adminToken });
+    assert.equal(adminCheckB1.status, 200);
+    assert.equal(adminCheckB1.data.booking.items.length, 2);
+    assert.equal(adminCheckB1.data.booking.items[0].warrantyLabel, '1 year');
+    assert.equal(adminCheckB1.data.booking.items[1].warrantyLabel, '90 days');
+    assert.equal(adminCheckB1.data.booking.notificationSummary.whatsappStatus, 'sent');
+    assert.ok(adminCheckB1.data.booking.invoice && adminCheckB1.data.booking.invoice.pdfUrl, 'Standard Service Invoice PDF must be generated identically to Admin');
+
+    // Verify idempotent replay does not duplicate invoice or earning
+    const replayRes = await reqJson('/api/vendor', {
+      method: 'POST',
+      token: vToken,
+      headers: { 'X-Idempotency-Key': idemKey },
+      body: { action: 'complete', bookingId: b1.id, resolutionNote: 'Replay', serviceCharge: 100 }
+    });
+    assert.equal(replayRes.status, 200);
+    assert.equal(replayRes.data.idempotentReplay, true);
+
+    // 5) Create Booking 2 -> Reschedule with 2 Cloudinary Photos + internalNotes, then Cancel with customerNote + internalNotes
+    const b2Res = await reqJson('/api/bookings', {
+      method: 'POST',
+      body: {
+        action: 'create',
+        source: 'customer_web',
+        customerName: 'Vikram Nair',
+        customerPhone: '9820778899',
+        customerEmail: 'vikram.parity@example.com',
+        serviceAddress: 'Juhu, Mumbai',
+        deviceCategory: 'Laptop',
+        deviceModel: 'HP Envy 15',
+        issueSummary: 'Hinge repair',
+        preferredDate: '2026-12-28',
+        preferredTime: '02:00 PM - 05:00 PM',
+        whatsappOptIn: true
+      }
+    });
+    assert.equal(b2Res.status, 201);
+    const b2 = b2Res.data.booking;
+
+    await reqJson('/api/bookings', {
+      method: 'PATCH',
+      headers: { 'X-Fixfly-Admin': '1' },
+      body: { action: 'update_status', bookingId: b2.id, assignedEngineerId: eng.id }
+    });
+
+    const callsBeforeResched = receivedCalls.length;
+    const vResched = await reqJson('/api/vendor', {
+      method: 'PATCH',
+      token: vToken,
+      body: {
+        action: 'reschedule',
+        bookingId: b2.id,
+        reason: 'Customer requested next day after hinge part arrives',
+        newDate: '2026-12-29',
+        newTime: '03:00 PM - 06:00 PM',
+        images: [
+          { url: 'https://res.cloudinary.com/demo/image/upload/v1/fixfly/hinge_1.jpg', fileName: 'hinge_1.jpg' },
+          { url: 'https://res.cloudinary.com/demo/image/upload/v1/fixfly/hinge_2.jpg', fileName: 'hinge_2.jpg' }
+        ],
+        internalNotes: 'Order HP Envy left hinge bracket from Lamington stock'
+      }
+    });
+    assert.equal(vResched.status, 200, JSON.stringify(vResched.data));
+    assert.equal(vResched.data.task.status, 'Rescheduled');
+    assert.equal(vResched.data.imagesCount, 2);
+    assert.equal(JSON.stringify(vResched.data).includes('vikram.parity@example.com'), false);
+
+    const reschedWa = receivedCalls.slice(callsBeforeResched);
+    assert.equal(reschedWa.length, 1);
+    assert.equal(reschedWa[0].messageId, '80004');
+    assert.ok(reschedWa[0].variablesValues.endsWith('|' + b2.bookingCode));
+
+    const adminCheckB2Resched = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(b2.id)}`, { token: adminToken });
+    const reschedEvent = adminCheckB2Resched.data.booking.events.find(e => e.type === 'rescheduled');
+    assert.ok(reschedEvent && reschedEvent.images.length === 2, 'Reschedule event must preserve both Cloudinary photos');
+    assert.ok(adminCheckB2Resched.data.booking.privateAdminNotes.some(n => n.note.includes('left hinge bracket')), 'Internal note must be saved privately for Admin');
+    assert.equal(adminCheckB2Resched.data.booking.notificationSummary.whatsappStatus, 'sent');
+
+    // Cancel Booking 2 with customerNote + internalNotes
+    const callsBeforeCancel = receivedCalls.length;
+    const vCancel = await reqJson('/api/vendor', {
+      method: 'PATCH',
+      token: vToken,
+      body: {
+        action: 'cancel',
+        bookingId: b2.id,
+        cancellationReason: 'Customer decided to buy a new laptop',
+        customerNote: 'No visit charges applied. Feel free to book anytime.',
+        internalNotes: 'Verified with customer at doorstep'
+      }
+    });
+    assert.equal(vCancel.status, 200, JSON.stringify(vCancel.data));
+    assert.equal(vCancel.data.task.status, 'Cancelled');
+    assert.equal(vCancel.data.task.cancellationCustomerNote, 'No visit charges applied. Feel free to book anytime.');
+
+    const cancelWa = receivedCalls.slice(callsBeforeCancel);
+    assert.equal(cancelWa.length, 1);
+    assert.equal(cancelWa[0].messageId, '80003');
+    assert.ok(cancelWa[0].variablesValues.endsWith('|' + b2.bookingCode));
+
+    const adminCheckB2Cancel = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(b2.id)}`, { token: adminToken });
+    assert.equal(adminCheckB2Cancel.data.booking.cancellationCustomerNote, 'No visit charges applied. Feel free to book anytime.');
+    assert.equal(adminCheckB2Cancel.data.booking.notificationSummary.whatsappStatus, 'sent');
+
+    // 6) Verify Android :vendor-app VendorMainActivity.kt is Live WebView with native ring bridge & zero-permission Photo Picker
+    const vendorMainKt = fs.readFileSync(
+      path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'),
+      'utf8'
+    );
+    assert.ok(vendorMainKt.includes('/vendor"') && vendorMainKt.includes('WebSettings.LOAD_NO_CACHE'), 'VendorMainActivity must load live /vendor with LOAD_NO_CACHE');
+    assert.ok(vendorMainKt.includes('FixflyVendorNative') && vendorMainKt.includes('VendorAlertMonitorService.start'), 'VendorMainActivity must bridge live WebView session to background ringing service');
+    assert.ok(vendorMainKt.includes('PickMultipleVisualMedia') && vendorMainKt.includes('onShowFileChooser'), 'VendorMainActivity must use zero-permission Android Photo Picker for reschedule photos');
+  } finally {
+    if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+    else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;
+    await new Promise(resolve => mockFast2SmsServer.close(resolve));
+  }
+});
+
+
 
 
 
