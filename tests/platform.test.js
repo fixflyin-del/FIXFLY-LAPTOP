@@ -3363,6 +3363,186 @@ test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Comple
   }
 });
 
+test('36. Fixfly Vendor 10-Digit Fast2SMS WhatsApp OTP Login (Auto-Verify UI, Hashed Single-Use OTP, 10-Year Persistent Session & Native Token Restore)', async () => {
+  const http = require('http');
+  const otpCalls = [];
+  const testApiKey = 'f2s_vendor_otp_secret_9911';
+  const otpTemplateId = '910099';
+
+  const mockFast2SmsServer = http.createServer((req, res) => {
+    const parsedUrl = new URL(req.url, 'http://127.0.0.1');
+    otpCalls.push({
+      authHeader: req.headers['authorization'] || '',
+      messageId: parsedUrl.searchParams.get('message_id') || '',
+      numbers: parsedUrl.searchParams.get('numbers') || '',
+      variablesValues: parsedUrl.searchParams.get('variables_values') || ''
+    });
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ status: true, message: 'OTP Dispatched', request_id: `f2s_otp_${otpCalls.length}` }));
+  });
+
+  await new Promise(resolve => mockFast2SmsServer.listen(0, '127.0.0.1', resolve));
+  const mockAddr = mockFast2SmsServer.address();
+  const prevEndpointOverride = process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+  const prevCooldownOverride = process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE;
+  process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = `http://127.0.0.1:${mockAddr.port}/dev/whatsapp`;
+  process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE = '20000';
+
+  try {
+    // 1) Admin configures Fast2SMS API Key + Vendor Login WhatsApp OTP Template Message ID (without altering the 6 booking templates)
+    const saveInt = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_integrations',
+        integrations: {
+          fast2smsApiKey: testApiKey,
+          fast2smsVendorOtpTemplateId: otpTemplateId
+        }
+      }
+    });
+    assert.equal(saveInt.status, 200, JSON.stringify(saveInt.data));
+    assert.equal(saveInt.data.vendorOtpConfigured, true);
+
+    const getSettings = await reqJson('/api/admin?view=settings', { token: adminToken });
+    assert.equal(getSettings.status, 200);
+    assert.equal(getSettings.data.integrationConfig.fast2smsVendorOtpTemplateId, otpTemplateId);
+    assert.equal(getSettings.data.integrationConfig.whatsappTemplates.length, 6, 'Existing 6 approved booking templates must stay untouched');
+
+    // 2) Admin creates an active engineer with a 10-digit mobile number
+    const engPhone = '9867554433';
+    const engRes = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_engineer',
+        name: 'Aarav WhatsApp OTP Engineer',
+        phone: engPhone,
+        loginId: engPhone,
+        password: 'FallbackPassword123',
+        city: 'Mumbai',
+        active: true
+      }
+    });
+    assert.equal(engRes.status, 200, JSON.stringify(engRes.data));
+
+    // 3) Reject non-10-digit phone numbers & unregistered 10-digit numbers
+    const badShort = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'request_otp', phone: '98112' }
+    });
+    assert.equal(badShort.status, 400);
+
+    const badPrefix = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'request_otp', phone: '+919811223344' }
+    });
+    assert.equal(badPrefix.status, 400, 'request_otp must require strict 10-digit phone number');
+
+    const unregRes = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'request_otp', phone: '9999888877' }
+    });
+    assert.equal(unregRes.status, 404);
+
+    // 4) Request WhatsApp OTP for registered 10-digit engineer
+    const reqOtp = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'request_otp', phone: engPhone }
+    });
+    assert.equal(reqOtp.status, 200, JSON.stringify(reqOtp.data));
+    assert.equal(reqOtp.data.ok, true);
+    assert.equal(reqOtp.data.phone10, engPhone);
+    assert.equal(reqOtp.data.otp, undefined, 'OTP must NEVER be leaked in HTTP response');
+    assert.equal(otpCalls.length, 1);
+    assert.equal(otpCalls[0].authHeader, testApiKey);
+    assert.equal(otpCalls[0].messageId, otpTemplateId);
+    assert.equal(otpCalls[0].numbers, engPhone);
+    const deliveredOtp = otpCalls[0].variablesValues;
+    assert.match(deliveredOtp, /^\d{6}$/, 'Fast2SMS must receive a 6-digit OTP');
+
+    // 5) Resend cooldown enforced (429 within 20s)
+    const fastResend = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'request_otp', phone: engPhone }
+    });
+    assert.equal(fastResend.status, 429);
+
+    // 6) Wrong OTP rejected with remaining attempt counter
+    const wrongOtp = deliveredOtp === '123456' ? '654321' : '123456';
+    const badVerify = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'verify_otp', phone: engPhone, otp: wrongOtp }
+    });
+    assert.equal(badVerify.status, 401);
+    assert.ok(String(badVerify.data.error || '').includes('remaining'), 'Wrong OTP must report remaining attempts');
+
+    // 7) Correct 6-digit OTP verifies and returns a 10-year persistent token + long-lived cookie
+    const goodVerify = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'verify_otp', phone: engPhone, otp: deliveredOtp }
+    });
+    assert.equal(goodVerify.status, 200, JSON.stringify(goodVerify.data));
+    assert.equal(goodVerify.data.ok, true);
+    assert.equal(goodVerify.data.sessionPersistent, true);
+    assert.ok(goodVerify.data.token && goodVerify.data.token.includes('.'));
+    assert.equal(goodVerify.data.engineer.loginId, engPhone);
+
+    const authLib = require('../api/_lib/auth');
+    const decoded = authLib.verifySessionToken(goodVerify.data.token);
+    assert.ok(decoded && decoded.exp, 'Issued vendor token must decode cleanly');
+    const daysValid = (decoded.exp - Date.now()) / (1000 * 60 * 60 * 24);
+    assert.ok(daysValid > 3600, `Vendor session must stay logged in for ~10 years (got ${daysValid.toFixed(1)} days)`);
+
+    // 8) Replaying the same OTP must be rejected (single-use)
+    const replayVerify = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'verify_otp', phone: engPhone, otp: deliveredOtp }
+    });
+    assert.equal(replayVerify.status, 400);
+
+    // 9) Verified token works immediately on /api/vendor?view=dashboard
+    const dash = await reqJson('/api/vendor?view=dashboard', { token: goodVerify.data.token });
+    assert.equal(dash.status, 200, JSON.stringify(dash.data));
+    assert.equal(dash.data.engineer.name, 'Aarav WhatsApp OTP Engineer');
+
+    // 10) Verify UI, synced files, Admin Settings field, and native Android persistent token bridge
+    const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+    const publicVendorHtml = fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8');
+    const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+    const publicVendorJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8');
+    const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+    const publicAdminJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8');
+    const androidAdminJs = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8');
+    const vendorMainKt = fs.readFileSync(
+      path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'),
+      'utf8'
+    );
+    const vendorStoreKt = fs.readFileSync(
+      path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'data', 'VendorSessionStore.kt'),
+      'utf8'
+    );
+
+    assert.equal(vendorHtml, publicVendorHtml);
+    assert.equal(vendorJs, publicVendorJs);
+    assert.equal(adminJs, publicAdminJs);
+    assert.equal(adminJs, androidAdminJs);
+
+    assert.ok(vendorJs.includes('id="vl-phone-input"') && vendorJs.includes('maxlength="10"'), 'Vendor login must enforce strict 10-digit mobile number input');
+    assert.ok(vendorJs.includes('verifyVendorOtpAuto') && vendorJs.includes('vl-otp-box') && vendorJs.includes('if (fullCode.length === 6)'), 'Vendor login must auto-verify immediately when 6 OTP digits are entered');
+    assert.ok(vendorJs.includes('getStoredSessionToken') && vendorMainKt.includes('fun getStoredSessionToken()') && vendorStoreKt.includes('getTokenSync'), 'Native Android bridge must persist and restore vendor session token so engineers never get signed out automatically');
+    assert.ok(adminJs.includes('int-fast2sms-vendor-otp-tpl') && adminJs.includes('fast2smsVendorOtpTemplateId'), 'Admin Settings must expose Fast2SMS Vendor Login OTP Template ID input');
+  } finally {
+    if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
+    else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;
+    if (prevCooldownOverride === undefined) delete process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE;
+    else process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE = prevCooldownOverride;
+    await new Promise(resolve => mockFast2SmsServer.close(resolve));
+  }
+});
+
+
 
 
 

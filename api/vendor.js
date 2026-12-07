@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
@@ -18,7 +19,7 @@ const {
   getIdempotencyKey
 } = require('./_lib/http');
 const { generateStandardInvoicePdfBuffer } = require('./_lib/pdf');
-const { notifyBookingEvent } = require('./_lib/notifications');
+const { notifyBookingEvent, sendVendorLoginOtpWhatsapp } = require('./_lib/notifications');
 const {
   ENGINEER_SHARE_PERCENT,
   roundMoney,
@@ -32,6 +33,29 @@ const {
   projectVendorTask,
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
+
+const VENDOR_PORTAL_VERSION = '20261207e';
+const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
+const VENDOR_OTP_MAX_ATTEMPTS = 5;
+
+function extractStrictPhone10(raw) {
+  const s = String(raw || '').trim();
+  if (!/^\d{10}$/.test(s) || /^0{10}$/.test(s)) return '';
+  return s;
+}
+
+function hashVendorOtp(otp, saltHex) {
+  return crypto.createHmac('sha256', String(saltHex)).update(String(otp)).digest('hex');
+}
+
+function verifyVendorOtpHash(otp, saltHex, expectedHex) {
+  if (!saltHex || !expectedHex) return false;
+  const actualHex = hashVendorOtp(otp, saltHex);
+  const a = Buffer.from(actualHex, 'hex');
+  const b = Buffer.from(expectedHex, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 async function requireActiveVendor(req) {
   const session = auth.getVendorSession(req);
@@ -293,6 +317,128 @@ module.exports = async function vendorHandler(req, res) {
       const body = await readJsonBody(req);
       const action = String(body.action || q.action || '').trim();
 
+      if (action === 'request_otp') {
+        const phone10 = extractStrictPhone10(body.phone || body.loginId || '');
+        if (!phone10) {
+          return sendError(res, 400, 'Please enter a valid 10-digit registered mobile number.');
+        }
+
+        const engineer = await auth.findActiveEngineerByPhone10(phone10);
+        if (!engineer) {
+          return sendError(res, 404, 'This 10-digit mobile number is not registered as an active Fixfly Engineer. Contact Fixfly Admin.');
+        }
+
+        const nowMs = Date.now();
+        const existingChallenge = await db.getDoc('vendorOtpChallenges', engineer.id);
+        const cooldownMs = process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE !== undefined
+          ? Math.max(0, Number(process.env.VENDOR_OTP_COOLDOWN_MS_OVERRIDE) || 0)
+          : VENDOR_OTP_RESEND_COOLDOWN_MS;
+        if (existingChallenge && !existingChallenge.usedAt && existingChallenge.createdAtMs) {
+          const elapsed = nowMs - Number(existingChallenge.createdAtMs);
+          if (elapsed >= 0 && elapsed < cooldownMs) {
+            const waitSec = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000));
+            return sendError(res, 429, `Please wait ${waitSec}s before requesting another WhatsApp OTP.`);
+          }
+        }
+
+        const otp = String(crypto.randomInt(100000, 1000000));
+        const delivery = await sendVendorLoginOtpWhatsapp({ phone10, otp });
+        if (!delivery.ok) {
+          return sendError(res, delivery.pendingConfig ? 503 : 502, delivery.error || 'Could not send WhatsApp OTP. Please try again.');
+        }
+
+        const otpSalt = crypto.randomBytes(16).toString('hex');
+        const otpHash = hashVendorOtp(otp, otpSalt);
+        await db.setDoc('vendorOtpChallenges', engineer.id, {
+          engineerId: engineer.id,
+          phone10,
+          otpSalt,
+          otpHash,
+          attempts: 0,
+          maxAttempts: VENDOR_OTP_MAX_ATTEMPTS,
+          usedAt: null,
+          providerMessageId: delivery.providerMessageId || '',
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + VENDOR_OTP_TTL_MS,
+          createdAt: new Date(nowMs).toISOString()
+        });
+
+        const firstName = String(engineer.name || 'Engineer').trim().split(/\s+/)[0] || 'Engineer';
+        return sendJson(res, 200, {
+          ok: true,
+          phone10,
+          maskedPhone: `+91 ${phone10.slice(0, 2)}••••${phone10.slice(-4)}`,
+          engineerFirstName: firstName,
+          expiresInSeconds: Math.floor(VENDOR_OTP_TTL_MS / 1000),
+          resendAfterSeconds: Math.ceil(cooldownMs / 1000)
+        });
+      }
+
+      if (action === 'verify_otp') {
+        const phone10 = extractStrictPhone10(body.phone || body.loginId || '');
+        const otp = String(body.otp || '').replace(/\D+/g, '');
+        if (!phone10) {
+          return sendError(res, 400, 'Please enter a valid 10-digit registered mobile number.');
+        }
+        if (!/^\d{6}$/.test(otp)) {
+          return sendError(res, 400, 'Please enter the 6-digit WhatsApp OTP.');
+        }
+
+        const engineer = await auth.findActiveEngineerByPhone10(phone10);
+        if (!engineer) {
+          return sendError(res, 401, 'Engineer account is inactive or not found.');
+        }
+
+        const challenge = await db.getDoc('vendorOtpChallenges', engineer.id);
+        if (!challenge || challenge.usedAt || !challenge.otpHash) {
+          return sendError(res, 400, 'OTP not found or already used. Please request a fresh WhatsApp OTP.');
+        }
+        if (String(challenge.phone10 || '') !== phone10) {
+          return sendError(res, 401, 'Mobile number does not match the OTP request.');
+        }
+        if (Date.now() > Number(challenge.expiresAtMs || 0)) {
+          return sendError(res, 400, 'This OTP has expired. Please tap Resend OTP on WhatsApp.');
+        }
+        const prevAttempts = Number(challenge.attempts || 0);
+        const maxAttempts = Number(challenge.maxAttempts || VENDOR_OTP_MAX_ATTEMPTS);
+        if (prevAttempts >= maxAttempts) {
+          return sendError(res, 429, 'Too many wrong OTP attempts. Please request a new WhatsApp OTP.');
+        }
+
+        const valid = verifyVendorOtpHash(otp, challenge.otpSalt, challenge.otpHash);
+        if (!valid) {
+          const nextAttempts = prevAttempts + 1;
+          await db.setDoc('vendorOtpChallenges', engineer.id, {
+            attempts: nextAttempts,
+            lastFailedAt: new Date().toISOString()
+          }, true);
+          const remaining = Math.max(0, maxAttempts - nextAttempts);
+          return sendError(
+            res,
+            401,
+            remaining > 0
+              ? `Incorrect OTP. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`
+              : 'Too many wrong OTP attempts. Please request a new WhatsApp OTP.'
+          );
+        }
+
+        // Single-use invalidation immediately on success
+        await db.setDoc('vendorOtpChallenges', engineer.id, {
+          usedAt: new Date().toISOString(),
+          otpHash: '',
+          otpSalt: ''
+        }, true);
+
+        const token = auth.signVendorSessionToken(engineer, auth.VENDOR_SESSION_TTL_MS);
+        auth.setSessionCookie(res, auth.VENDOR_COOKIE_NAME, token, req, auth.VENDOR_SESSION_TTL_MS);
+        return sendJson(res, 200, {
+          ok: true,
+          token,
+          engineer,
+          sessionPersistent: true
+        });
+      }
+
       if (action === 'login') {
         const loginId = String(body.loginId || body.phone || '').trim();
         const password = String(body.password || '');
@@ -305,12 +451,13 @@ module.exports = async function vendorHandler(req, res) {
           return sendError(res, 401, 'Invalid mobile number or password, or your engineer account is inactive.');
         }
 
-        const token = auth.signVendorSessionToken(engineer);
-        auth.setSessionCookie(res, auth.VENDOR_COOKIE_NAME, token, req);
+        const token = auth.signVendorSessionToken(engineer, auth.VENDOR_SESSION_TTL_MS);
+        auth.setSessionCookie(res, auth.VENDOR_COOKIE_NAME, token, req, auth.VENDOR_SESSION_TTL_MS);
         return sendJson(res, 200, {
           ok: true,
           token,
-          engineer
+          engineer,
+          sessionPersistent: true
         });
       }
 
@@ -622,6 +769,7 @@ module.exports = async function vendorHandler(req, res) {
         const signal = await getEngineerAssignmentSignal(vendorCtx.engineer.id);
         return sendJson(res, 200, {
           ok: true,
+          portalVersion: VENDOR_PORTAL_VERSION,
           engineerId: vendorCtx.engineer.id,
           signal: signal || null
         });
@@ -637,18 +785,35 @@ module.exports = async function vendorHandler(req, res) {
         let completedTasks = 0;
         let rescheduledTasks = 0;
         let cancelledTasks = 0;
+        const newTaskRows = [];
 
         for (const b of assignedBookings) {
           const bucket = getTaskBucket(b.status);
-          if (bucket === 'new') newTasks += 1;
-          else if (bucket === 'completed') completedTasks += 1;
+          if (bucket === 'new') {
+            newTasks += 1;
+            newTaskRows.push(b);
+          } else if (bucket === 'completed') completedTasks += 1;
           else if (bucket === 'rescheduled') rescheduledTasks += 1;
           else if (bucket === 'cancelled') cancelledTasks += 1;
         }
 
+        const projectedNewTasks = newTaskRows
+          .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))
+          .map(b => projectVendorTask(b));
+
+        // Auto-upgrade any existing shorter-TTL engineer session to a 10-year persistent session
+        const oneYearMs = 1000 * 60 * 60 * 24 * 365;
+        let refreshedToken = null;
+        if (!vendorCtx.session.exp || (Number(vendorCtx.session.exp) - Date.now()) < oneYearMs) {
+          refreshedToken = auth.signVendorSessionToken(vendorCtx.engineer, auth.VENDOR_SESSION_TTL_MS);
+          auth.setSessionCookie(res, auth.VENDOR_COOKIE_NAME, refreshedToken, req, auth.VENDOR_SESSION_TTL_MS);
+        }
+
         return sendJson(res, 200, {
           ok: true,
+          portalVersion: VENDOR_PORTAL_VERSION,
           engineer: vendorCtx.engineer,
+          refreshedToken,
           earningsSummary: {
             totalBillingAmount: earningsReport.totalBillingAmount,
             totalEngineerEarning: earningsReport.totalEngineerEarning,
@@ -660,7 +825,8 @@ module.exports = async function vendorHandler(req, res) {
             completedTasks,
             rescheduledTasks,
             cancelledTasks
-          }
+          },
+          newTasks: projectedNewTasks
         });
       }
 

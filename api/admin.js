@@ -535,6 +535,7 @@ module.exports = async function handler(req, res) {
             fast2smsEndpoint: FAST2SMS_WHATSAPP_ENDPOINT,
             hasFast2smsApiKey: Boolean(cfg.fast2smsApiKey),
             fast2smsSenderNumber: cfg.fast2smsSenderNumber,
+            fast2smsVendorOtpTemplateId: cfg.fast2smsVendorOtpTemplateId,
             whatsappAdminRecipients: cfg.whatsappAdminRecipients,
             whatsappTemplates: cfg.whatsappTemplatesList,
             whatsappButtonUrlParamOptions: WHATSAPP_BUTTON_URL_PARAM_OPTIONS,
@@ -889,6 +890,7 @@ module.exports = async function handler(req, res) {
         setStr('emailReplyTo');
         setSecret('fast2smsApiKey');
         setStr('fast2smsSenderNumber');
+        setStr('fast2smsVendorOtpTemplateId');
         setStr('whatsappAdminRecipients');
         setStr('adminAlertEmails');
 
@@ -913,6 +915,7 @@ module.exports = async function handler(req, res) {
           firestore: db.getFirestoreDiagnostics(),
           emailConfigured: Boolean(cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)),
           whatsappConfigured: Boolean(cfg.fast2smsApiKey),
+          vendorOtpConfigured: Boolean(cfg.fast2smsApiKey && cfg.fast2smsVendorOtpTemplateId),
           whatsappProvider: 'fast2sms',
           configuredTemplatesCount
         });

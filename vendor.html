@@ -61,6 +61,29 @@
     .safe-top { padding-top: env(safe-area-inset-top, 0px); }
     .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 10px); }
     .pb-with-bnav { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+    @keyframes otpShake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+    .otp-shake { animation: otpShake 0.34s ease; }
+    .vl-otp-box {
+      caret-color: #087CD6;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+    }
+    .vl-otp-box:focus {
+      border-color: #087CD6;
+      background-color: #FFFFFF;
+      box-shadow: 0 0 0 3px rgba(8, 124, 214, 0.18);
+      transform: translateY(-1px);
+    }
+    .vl-otp-box.is-filled {
+      border-color: #10B981;
+      background-color: #ECFDF5;
+      color: #065F46;
+    }
   </style>
 </head>
 <body class="bg-[#F4F7FB] text-slate-900 antialiased min-h-screen flex flex-col">
@@ -89,7 +112,7 @@
     </div>
   </div>
 
-  <script src="/cloudinary-config.js?v=20261207c"></script>
-  <script src="/fixfly-vendor.js?v=20261207c"></script>
+  <script src="/cloudinary-config.js?v=20261207e"></script>
+  <script src="/fixfly-vendor.js?v=20261207e"></script>
 </body>
 </html>

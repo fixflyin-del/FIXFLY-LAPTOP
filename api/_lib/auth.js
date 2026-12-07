@@ -8,7 +8,8 @@ const ADMIN_COOKIE_NAME = 'fixfly_admin_session';
 const CUSTOMER_COOKIE_NAME = 'fixfly_customer_session';
 const VENDOR_COOKIE_NAME = 'fixfly_vendor_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
-const VENDOR_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+const VENDOR_SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 3650; // 10 years (persistent stay-logged-in)
+const MAX_COOKIE_MAX_AGE_SEC = 60 * 60 * 24 * 400; // 400 days (browser cookie max limit)
 const ACCESS_LINK_TTL_MS = 1000 * 60 * 15; // 15 minutes
 
 let ephemeralSecret = null;
@@ -108,8 +109,9 @@ function buildCookieHeader(name, value, maxAgeSec, req) {
   return parts.join('; ');
 }
 
-function setSessionCookie(res, name, token, req) {
-  const cookie = buildCookieHeader(name, token, Math.floor(SESSION_TTL_MS / 1000), req);
+function setSessionCookie(res, name, token, req, ttlMs = SESSION_TTL_MS) {
+  const maxAgeSec = Math.min(Math.max(60, Math.floor(Number(ttlMs || SESSION_TTL_MS) / 1000)), MAX_COOKIE_MAX_AGE_SEC);
+  const cookie = buildCookieHeader(name, token, maxAgeSec, req);
   const prev = res.getHeader ? res.getHeader('Set-Cookie') : null;
   if (Array.isArray(prev)) res.setHeader('Set-Cookie', [...prev, cookie]);
   else if (prev) res.setHeader('Set-Cookie', [prev, cookie]);
@@ -194,6 +196,32 @@ function normalizeVendorLoginKey(raw) {
   if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
   if (digits.length >= 10 && digits.length <= 15 && /^[\d+\-\s()]+$/.test(str)) return digits;
   return str.toLowerCase();
+}
+
+async function findActiveEngineerByPhone10(phoneRaw) {
+  const digits = String(phoneRaw || '').replace(/\D+/g, '');
+  const phone10 = digits.length === 12 && digits.startsWith('91')
+    ? digits.slice(2)
+    : (digits.length === 11 && digits.startsWith('0') ? digits.slice(1) : digits);
+  if (!/^\d{10}$/.test(phone10) || /^0{10}$/.test(phone10)) return null;
+
+  const engineers = await db.listCollection('engineers', e => e && e.active !== false);
+  for (const eng of engineers) {
+    const loginKey = normalizeVendorLoginKey(eng.loginId || '');
+    const phoneKey = normalizeVendorLoginKey(eng.phone || '');
+    if (loginKey === phone10 || phoneKey === phone10) {
+      return {
+        id: eng.id,
+        name: String(eng.name || 'Fixfly Engineer').trim(),
+        phone: String(eng.phone || phone10).trim(),
+        loginId: phone10,
+        city: String(eng.city || '').trim(),
+        specialty: String(eng.specialty || 'Laptop & Desktop Repair').trim(),
+        active: eng.active !== false
+      };
+    }
+  }
+  return null;
 }
 
 async function authenticateEngineer(loginIdRaw, passwordRaw) {
@@ -514,6 +542,7 @@ module.exports = {
   ADMIN_COOKIE_NAME,
   CUSTOMER_COOKIE_NAME,
   VENDOR_COOKIE_NAME,
+  VENDOR_SESSION_TTL_MS,
   signSessionToken,
   signCustomerSessionToken,
   signVendorSessionToken,
@@ -530,6 +559,8 @@ module.exports = {
   getDirectAdminIdentity,
   getCustomerSession,
   getVendorSession,
+  normalizeVendorLoginKey,
+  findActiveEngineerByPhone10,
   authenticateEngineer,
   getAdminSetupStatus,
   authenticateAdmin,

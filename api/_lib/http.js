@@ -17,7 +17,15 @@ function sendJson(res, statusCode, payload) {
 }
 
 function sendError(res, statusCode, message, details = null) {
-  const body = { ok: false, error: message || 'Request failed' };
+  let msg = 'Request failed';
+  if (typeof message === 'string' && message.trim()) {
+    msg = message.trim();
+  } else if (message && typeof message === 'object') {
+    msg = String(message.message || message.error || message.code || 'Request failed');
+  } else if (message) {
+    msg = String(message);
+  }
+  const body = { ok: false, error: msg };
   if (details) body.details = details;
   return sendJson(res, statusCode, body);
 }

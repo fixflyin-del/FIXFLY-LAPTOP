@@ -228,6 +228,7 @@ async function getResolvedNotificationConfig() {
   const fast2smsApiKey = String(process.env.FAST2SMS_API_KEY || saved.fast2smsApiKey || '').trim();
   const fast2smsSenderNumber = String(process.env.FAST2SMS_SENDER_NUMBER || saved.fast2smsSenderNumber || '').trim();
   const fast2smsPhoneNumberId = String(process.env.FAST2SMS_PHONE_NUMBER_ID || saved.fast2smsPhoneNumberId || '').trim();
+  const fast2smsVendorOtpTemplateId = String(process.env.FAST2SMS_VENDOR_OTP_TEMPLATE_ID || saved.fast2smsVendorOtpTemplateId || '').trim();
   const whatsappAdminRecipients = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || saved.whatsappAdminRecipients || '').trim();
   const DEFAULT_ADMIN_ALERT_EMAIL = 'fixfly.in@gmail.com';
   const rawAdminEmails = String(process.env.ADMIN_ALERT_EMAILS || saved.adminAlertEmails || DEFAULT_ADMIN_ALERT_EMAIL).trim();
@@ -251,6 +252,7 @@ async function getResolvedNotificationConfig() {
     fast2smsApiKey,
     fast2smsSenderNumber,
     fast2smsPhoneNumberId,
+    fast2smsVendorOtpTemplateId,
     whatsappAdminRecipients,
     whatsappTemplatesMap,
     whatsappTemplatesList,
@@ -482,6 +484,102 @@ async function sendWhatsAppViaProvider({
     apiResponse: safeApiResponse,
     error: '',
     fallbackUrl
+  };
+}
+
+/**
+ * Send a 6-digit login OTP to an active Fixfly Vendor Engineer over Fast2SMS WhatsApp API.
+ * Keeps customer booking's 6 approved templates untouched and never exposes API keys or OTPs.
+ */
+async function sendVendorLoginOtpWhatsapp({ phone10, otp }) {
+  const digits10 = String(phone10 || '').replace(/\D+/g, '');
+  const cleanOtp = String(otp || '').replace(/\D+/g, '');
+  if (!/^\d{10}$/.test(digits10)) {
+    return { ok: false, provider: 'fast2sms', error: 'Please enter a valid 10-digit mobile number.' };
+  }
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    return { ok: false, provider: 'fast2sms', error: 'Invalid OTP format.' };
+  }
+
+  const cfg = await getResolvedNotificationConfig();
+  if (!cfg.fast2smsApiKey) {
+    return {
+      ok: false,
+      provider: 'fast2sms',
+      pendingConfig: true,
+      error: 'Fast2SMS API Key is not configured yet. Please ask Fixfly Admin to add it in Admin Settings -> Fast2SMS WhatsApp API.'
+    };
+  }
+  const messageId = String(cfg.fast2smsVendorOtpTemplateId || '').trim();
+  if (!messageId) {
+    return {
+      ok: false,
+      provider: 'fast2sms',
+      pendingConfig: true,
+      error: 'Vendor WhatsApp OTP Template Message ID is not configured yet. Please add it in Admin Settings -> Fast2SMS WhatsApp API.'
+    };
+  }
+
+  const endpoint = String(process.env.FAST2SMS_API_ENDPOINT_OVERRIDE || FAST2SMS_WHATSAPP_ENDPOINT).trim();
+  const qs = new URLSearchParams();
+  qs.set('message_id', messageId);
+  qs.set('numbers', digits10);
+  qs.set('variables_values', cleanOtp);
+  if (cfg.fast2smsPhoneNumberId) {
+    qs.set('phone_number_id', cfg.fast2smsPhoneNumberId);
+  }
+
+  let resp;
+  try {
+    resp = await fetch(`${endpoint}?${qs.toString()}`, {
+      method: 'GET',
+      headers: {
+        'Authorization': cfg.fast2smsApiKey,
+        'Accept': 'application/json'
+      }
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      provider: 'fast2sms',
+      error: 'Could not connect to Fast2SMS WhatsApp service. Please try again.'
+    };
+  }
+
+  const rawText = await resp.text().catch(() => '');
+  let parsedData = {};
+  try {
+    parsedData = rawText ? JSON.parse(rawText) : {};
+  } catch (_) {
+    parsedData = { raw: rawText.slice(0, 300) };
+  }
+
+  const redactAll = (v) => {
+    const step1 = redactSecrets(v, cfg.fast2smsApiKey);
+    return redactSecrets(step1, cleanOtp);
+  };
+  const apiSuccess = Boolean(resp.ok && (parsedData.status === true || parsedData.return === true));
+  const requestId = String(parsedData.request_id || parsedData.message_id || '').trim();
+
+  if (!apiSuccess) {
+    const rawErr = Array.isArray(parsedData.message)
+      ? parsedData.message.join('; ')
+      : (parsedData.message || parsedData.error || `Fast2SMS WhatsApp OTP delivery failed (HTTP ${resp.status})`);
+    return {
+      ok: false,
+      provider: 'fast2sms',
+      httpStatus: resp.status,
+      providerMessageId: requestId,
+      error: String(redactAll(String(rawErr)))
+    };
+  }
+
+  return {
+    ok: true,
+    provider: 'fast2sms',
+    httpStatus: resp.status,
+    providerMessageId: requestId,
+    error: ''
   };
 }
 
@@ -1428,6 +1526,7 @@ module.exports = {
   getResolvedNotificationConfig,
   dispatchEmail,
   dispatchWhatsApp,
+  sendVendorLoginOtpWhatsapp,
   retryNotificationLog,
   notifyBookingEvent,
   sendTestNotification,

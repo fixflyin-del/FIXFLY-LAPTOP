@@ -228,6 +228,7 @@ private class FixflyVendorNativeBridge(
   fun onSessionActive(token: String, loginId: String, engineerName: String) {
     val cleanToken = token.trim()
     if (cleanToken.isBlank()) return
+    sessionStore.saveSessionSyncMirror(cleanToken, loginId.trim(), engineerName.trim())
     bridgeScope.launch {
       sessionStore.saveSession(cleanToken, loginId.trim(), engineerName.trim())
       VendorAlertMonitorService.start(appContext)
@@ -237,11 +238,22 @@ private class FixflyVendorNativeBridge(
 
   @JavascriptInterface
   fun onSessionCleared() {
+    sessionStore.clearSessionSyncMirror()
     bridgeScope.launch {
       VendorAlertMonitorService.stop(appContext)
       VendorRingManager.dismissBanner(appContext)
       sessionStore.clearSession()
     }
+  }
+
+  @JavascriptInterface
+  fun getStoredSessionToken(): String {
+    return sessionStore.getTokenSync()
+  }
+
+  @JavascriptInterface
+  fun getStoredLoginId(): String {
+    return sessionStore.getLastLoginIdSync()
   }
 
   @JavascriptInterface
@@ -572,7 +584,11 @@ private fun FixflyVendorLiveWebViewApp(
           }
 
           webViewRef = this
-          loadUrl(liveVendorUrl)
+          try {
+            clearCache(true)
+          } catch (_: Exception) {
+          }
+          loadUrl("$liveVendorUrl?_v=${System.currentTimeMillis()}")
         }
       }
     )

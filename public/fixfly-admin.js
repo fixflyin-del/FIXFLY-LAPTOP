@@ -2975,6 +2975,11 @@
                     <input type="text" id="int-fast2sms-sender" value="${esc(ic.fast2smsSenderNumber || '')}" placeholder="e.g. +91 9931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
                   </div>
                   <div>
+                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Vendor App Login OTP Template ID (Fast2SMS)</label>
+                    <input type="text" id="int-fast2sms-vendor-otp-tpl" value="${esc(ic.fast2smsVendorOtpTemplateId || '')}" placeholder="Enter Fast2SMS WhatsApp OTP Message ID (6-digit {{1}})" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2 font-mono">
+                    <p class="text-[10px] text-emerald-800/80 mt-0.5">Used when Fixfly Engineers sign in to Fixfly Vendor with their 10-digit WhatsApp OTP.</p>
+                  </div>
+                  <div>
                     <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Admin Alert WhatsApp Number</label>
                     <input type="text" id="int-wa-admin" value="${esc(ic.whatsappAdminRecipients || '')}" placeholder="e.g. +919931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
                   </div>
@@ -3156,6 +3161,7 @@
             emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
             fast2smsApiKey: ((document.getElementById('int-fast2sms-key') || {}).value || '').trim(),
             fast2smsSenderNumber: ((document.getElementById('int-fast2sms-sender') || {}).value || '').trim(),
+            fast2smsVendorOtpTemplateId: ((document.getElementById('int-fast2sms-vendor-otp-tpl') || {}).value || '').trim(),
             whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim(),
             whatsappTemplates: STATE.waTemplatesDraft || {}
           }
