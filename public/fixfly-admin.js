@@ -633,7 +633,7 @@
       };
       if (Array.isArray(cached.engineers)) STATE.engineers = cached.engineers;
       if (typeof cached.newAmcCount === 'number') STATE.newAmcCount = cached.newAmcCount;
-      if (typeof cached.totalEarning === 'number') {
+      if (typeof cached.totalProfit === 'number' || typeof cached.totalEarning === 'number') {
         updateHeaderEarningBadge(cached.totalEarning, cached.totalProfit);
       }
       STATE.bookings = filterBookingsLocally(STATE.allBookings, STATE.taskFilter, STATE.searchQuery);
@@ -907,9 +907,14 @@
     if (typeof totalProfit === 'number' && Number.isFinite(totalProfit)) {
       STATE.totalProfit = totalProfit;
     }
+    const netProfitVal = Number.isFinite(STATE.totalProfit)
+      ? STATE.totalProfit
+      : Math.round(((STATE.totalEarning || 0) - (STATE.totalExpense || 0)) * 100) / 100;
     const valEl = document.getElementById('admin-header-earning-val');
     if (valEl) {
-      valEl.textContent = formatInr(STATE.totalEarning || 0);
+      valEl.textContent = formatInr(netProfitVal);
+      valEl.classList.toggle('text-rose-200', netProfitVal < 0);
+      valEl.classList.toggle('text-white', netProfitVal >= 0);
     }
   }
 
@@ -1918,7 +1923,7 @@
     const cardsHtml = filtered.map(t => {
       const deviceText = formatDeviceDisplay(t);
       const profitPositive = Number(t.netProfit || 0) >= 0;
-      const hasExpense = Number(t.expenseAmount || 0) > 0;
+      const expNum = Math.max(0, Number(t.expenseAmount || 0) || 0);
       return `
         <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1943,13 +1948,34 @@
               <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Bill Amount</div>
               <div class="text-sm sm:text-base font-extrabold text-brandNavy font-heading mt-0.5">${esc(formatInr(t.billAmount))}</div>
             </div>
-            <div class="rounded-2xl p-2.5 sm:p-3 border bg-amber-50/60 border-amber-200/80">
-              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800">Expense</div>
-              <div class="text-sm sm:text-base font-extrabold text-amber-800 font-heading mt-0.5">${esc(formatInr(t.expenseAmount))}</div>
+            <div class="rounded-2xl p-2.5 sm:p-3 border bg-amber-50/75 border-amber-300/90 focus-within:border-amber-500 focus-within:ring-2 focus-within:ring-amber-200 transition">
+              <div class="flex items-center justify-between gap-1">
+                <label for="pay-inline-exp-${esc(t.id)}" class="text-[10px] font-bold uppercase tracking-wider text-amber-800 cursor-pointer">Expense</label>
+                <span id="pay-inline-exp-status-${esc(t.id)}" class="text-[9px] font-extrabold text-amber-600 leading-none"></span>
+              </div>
+              <div class="flex items-center gap-0.5 mt-0.5">
+                <span class="text-sm sm:text-base font-extrabold text-amber-800 font-heading select-none">₹</span>
+                <input
+                  type="number"
+                  id="pay-inline-exp-${esc(t.id)}"
+                  inputmode="decimal"
+                  min="0"
+                  step="any"
+                  value="${esc(expNum)}"
+                  data-saved-val="${esc(expNum)}"
+                  placeholder="0"
+                  aria-label="Expense amount for ${esc(t.bookingCode || 'task')}"
+                  onfocus="this.select()"
+                  oninput="FixflyAdmin.handleInlineExpenseInput('${esc(t.id)}', this.value)"
+                  onblur="FixflyAdmin.saveInlineTaskExpense('${esc(t.id)}')"
+                  onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }"
+                  class="w-full min-w-0 bg-transparent text-sm sm:text-base font-extrabold text-amber-900 font-heading focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                >
+              </div>
             </div>
-            <div class="rounded-2xl p-2.5 sm:p-3 border ${isProfitMode ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200' : (profitPositive ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50 border-rose-200')}">
-              <div class="text-[10px] font-bold uppercase tracking-wider ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">Net Profit</div>
-              <div class="text-sm sm:text-base font-extrabold font-heading mt-0.5 ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">${esc(formatInr(t.netProfit))}</div>
+            <div id="pay-card-profit-box-${esc(t.id)}" class="rounded-2xl p-2.5 sm:p-3 border ${isProfitMode ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200' : (profitPositive ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50 border-rose-200')}">
+              <div id="pay-card-profit-lbl-${esc(t.id)}" class="text-[10px] font-bold uppercase tracking-wider ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">Net Profit</div>
+              <div id="pay-card-profit-val-${esc(t.id)}" class="text-sm sm:text-base font-extrabold font-heading mt-0.5 ${profitPositive ? 'text-emerald-700' : 'text-rose-700'}">${esc(formatInr(t.netProfit))}</div>
             </div>
           </div>
 
@@ -1960,9 +1986,7 @@
               ${t.pdfUrl ? `<a href="${esc(resolveApiUrl(t.pdfUrl))}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📄 Invoice</a>` : ''}
               <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(t.id)}', '${esc(t.bookingCode || 'Task')}', '${esc(t.customerName + ' • ' + formatInr(t.billAmount))}')" title="Delete Task Permanently" aria-label="Delete Task Permanently" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer">🗑</button>
             </div>
-            <button type="button" onclick="FixflyAdmin.openTaskExpenseModal('${esc(t.id)}')" class="px-3.5 py-2 rounded-xl ${hasExpense ? 'bg-amber-500 hover:bg-amber-600' : 'bg-brandNavy hover:bg-slate-800'} text-white text-xs font-extrabold transition cursor-pointer">
-              ${hasExpense ? '✎ Edit Expense' : '+ Add Expense'}
-            </button>
+            <span class="text-[10px] font-semibold text-slate-400">Tap Expense box to edit • Auto-saves</span>
           </div>
         </div>`;
     }).join('');
@@ -1972,7 +1996,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 class="text-xl font-extrabold text-brandNavy font-heading">Payment &amp; Profit</h1>
-            <p class="text-xs text-slate-500">Auto-synced from all completed bookings • Add task expense to track Net Profit</p>
+            <p class="text-xs text-slate-500">Auto-synced from all completed bookings • Type expense directly inside any task card to update Net Profit</p>
           </div>
           <button type="button" onclick="FixflyAdmin.switchOpsTab('payment')" class="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-brandNavy transition cursor-pointer">↻ Refresh</button>
         </div>
@@ -1994,7 +2018,7 @@
               <span class="w-8 h-8 rounded-xl ${isProfitMode ? 'bg-white/15 text-white' : 'bg-emerald-50 text-emerald-700'} inline-flex items-center justify-center text-sm flex-shrink-0">📈</span>
             </div>
             <div id="payment-total-profit-val" class="text-xl sm:text-2xl font-extrabold font-heading mt-1.5 leading-tight ${!isProfitMode && filteredProfit < 0 ? 'text-rose-600' : ''}">${esc(formatInr(filteredProfit))}</div>
-            <div class="text-[11px] font-semibold mt-1 ${isProfitMode ? 'text-emerald-50' : 'text-slate-500'}">After ${esc(formatInr(filteredExpense))} Expense</div>
+            <div id="payment-total-expense-sub" class="text-[11px] font-semibold mt-1 ${isProfitMode ? 'text-emerald-50' : 'text-slate-500'}">After ${esc(formatInr(filteredExpense))} Expense</div>
           </button>
         </div>
 
@@ -2039,6 +2063,174 @@
              </div>`
           : `<div class="grid grid-cols-1 lg:grid-cols-2 gap-3">${cardsHtml}</div>`}
       </div>`;
+  }
+
+  const INLINE_EXPENSE_TIMERS = {};
+
+  function syncPaymentTotalsAndHeader() {
+    const allTasks = Array.isArray(STATE.paymentCompletedTasks) ? STATE.paymentCompletedTasks : [];
+    const totalEarning = Math.round(allTasks.reduce((s, t) => s + Number(t.billAmount || 0), 0) * 100) / 100;
+    const totalExpense = Math.round(allTasks.reduce((s, t) => s + Math.max(0, Number(t.expenseAmount || 0) || 0), 0) * 100) / 100;
+    const totalProfit = Math.round((totalEarning - totalExpense) * 100) / 100;
+
+    STATE.totalExpense = totalExpense;
+    updateHeaderEarningBadge(totalEarning, totalProfit);
+
+    // Also keep localStorage cached tasks bundle net profit synced
+    try {
+      const raw = localStorage.getItem(TASKS_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          parsed.totalEarning = totalEarning;
+          parsed.totalProfit = totalProfit;
+          localStorage.setItem(TASKS_CACHE_KEY, JSON.stringify(parsed));
+        }
+      }
+    } catch (e) {}
+
+    // Recompute filtered summary card values live
+    const fEng = String(STATE.paymentFilterEngineer || '').trim();
+    const fMonth = String(STATE.paymentFilterMonth || '').trim();
+    const fYear = String(STATE.paymentFilterYear || '').trim();
+    const filtered = allTasks.filter(t => {
+      if (fEng && String(t.engineerName || '').toLowerCase() !== fEng.toLowerCase()) return false;
+      if (fMonth && String(t.completedMonth || '') !== fMonth) return false;
+      if (fYear && String(t.completedYear || '') !== fYear) return false;
+      return true;
+    });
+    const filteredEarning = Math.round(filtered.reduce((s, t) => s + Number(t.billAmount || 0), 0) * 100) / 100;
+    const filteredExpense = Math.round(filtered.reduce((s, t) => s + Math.max(0, Number(t.expenseAmount || 0) || 0), 0) * 100) / 100;
+    const filteredProfit = Math.round((filteredEarning - filteredExpense) * 100) / 100;
+
+    const profitValEl = document.getElementById('payment-total-profit-val');
+    if (profitValEl) {
+      profitValEl.textContent = formatInr(filteredProfit);
+      const isProfitMode = STATE.paymentSubTab === 'profit';
+      profitValEl.classList.toggle('text-rose-600', !isProfitMode && filteredProfit < 0);
+    }
+    const expSubEl = document.getElementById('payment-total-expense-sub');
+    if (expSubEl) {
+      expSubEl.textContent = 'After ' + formatInr(filteredExpense) + ' Expense';
+    }
+  }
+
+  function updateInlineCardProfitDom(task) {
+    if (!task || !task.id) return;
+    const net = Math.round((Number(task.billAmount || 0) - Math.max(0, Number(task.expenseAmount || 0) || 0)) * 100) / 100;
+    task.netProfit = net;
+    const pos = net >= 0;
+    const isProfitMode = STATE.paymentSubTab === 'profit';
+    const box = document.getElementById('pay-card-profit-box-' + task.id);
+    const lbl = document.getElementById('pay-card-profit-lbl-' + task.id);
+    const val = document.getElementById('pay-card-profit-val-' + task.id);
+    if (val) {
+      val.textContent = formatInr(net);
+      val.className = 'text-sm sm:text-base font-extrabold font-heading mt-0.5 ' + (pos ? 'text-emerald-700' : 'text-rose-700');
+    }
+    if (lbl) {
+      lbl.className = 'text-[10px] font-bold uppercase tracking-wider ' + (pos ? 'text-emerald-700' : 'text-rose-700');
+    }
+    if (box) {
+      box.className = 'rounded-2xl p-2.5 sm:p-3 border ' + (
+        isProfitMode
+          ? (pos ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200' : 'bg-rose-50 border-rose-400 ring-1 ring-rose-200')
+          : (pos ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50 border-rose-200')
+      );
+    }
+  }
+
+  function handleInlineExpenseInput(bookingId, rawValue) {
+    const task = (STATE.paymentCompletedTasks || []).find(t => t.id === bookingId);
+    if (!task) return;
+    const parsed = Math.max(0, Math.round((Number(rawValue) || 0) * 100) / 100);
+    task.expenseAmount = parsed;
+    updateInlineCardProfitDom(task);
+    syncPaymentTotalsAndHeader();
+
+    const st = document.getElementById('pay-inline-exp-status-' + bookingId);
+    if (st) {
+      st.textContent = 'Unsaved';
+      st.className = 'text-[9px] font-extrabold text-amber-600 leading-none';
+    }
+
+    if (INLINE_EXPENSE_TIMERS[bookingId]) {
+      clearTimeout(INLINE_EXPENSE_TIMERS[bookingId]);
+    }
+    INLINE_EXPENSE_TIMERS[bookingId] = setTimeout(() => {
+      delete INLINE_EXPENSE_TIMERS[bookingId];
+      saveInlineTaskExpense(bookingId);
+    }, 900);
+  }
+
+  async function saveInlineTaskExpense(bookingId) {
+    if (INLINE_EXPENSE_TIMERS[bookingId]) {
+      clearTimeout(INLINE_EXPENSE_TIMERS[bookingId]);
+      delete INLINE_EXPENSE_TIMERS[bookingId];
+    }
+    const task = (STATE.paymentCompletedTasks || []).find(t => t.id === bookingId);
+    const inp = document.getElementById('pay-inline-exp-' + bookingId);
+    const st = document.getElementById('pay-inline-exp-status-' + bookingId);
+    if (!task || !inp) return;
+
+    const expVal = Math.max(0, Math.round((Number(inp.value) || 0) * 100) / 100);
+    const prevSaved = Math.max(0, Math.round((Number(inp.dataset.savedVal) || 0) * 100) / 100);
+
+    // Normalize blank input to 0 visually on blur
+    if (String(inp.value).trim() === '') {
+      inp.value = '0';
+    }
+
+    task.expenseAmount = expVal;
+    updateInlineCardProfitDom(task);
+    syncPaymentTotalsAndHeader();
+
+    if (expVal === prevSaved) {
+      if (st && st.textContent === 'Unsaved') st.textContent = '';
+      return;
+    }
+
+    if (st) {
+      st.textContent = 'Saving...';
+      st.className = 'text-[9px] font-extrabold text-brandBlue leading-none';
+    }
+
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_task_expense',
+          bookingId: task.id,
+          expenseAmount: expVal,
+          expenseNote: task.expenseNote || ''
+        })
+      });
+      const confirmedExp = Math.max(0, Number(res.expenseAmount != null ? res.expenseAmount : expVal) || 0);
+      task.expenseAmount = confirmedExp;
+      task.netProfit = Number(res.netProfit != null ? res.netProfit : Math.round((Number(task.billAmount || 0) - confirmedExp) * 100) / 100);
+      inp.dataset.savedVal = String(confirmedExp);
+      updateInlineCardProfitDom(task);
+      syncPaymentTotalsAndHeader();
+
+      if (st) {
+        st.textContent = '✓ Saved';
+        st.className = 'text-[9px] font-extrabold text-emerald-600 leading-none';
+        setTimeout(() => {
+          const cur = document.getElementById('pay-inline-exp-status-' + bookingId);
+          if (cur && cur.textContent === '✓ Saved') cur.textContent = '';
+        }, 2000);
+      }
+    } catch (e) {
+      task.expenseAmount = prevSaved;
+      inp.value = String(prevSaved);
+      updateInlineCardProfitDom(task);
+      syncPaymentTotalsAndHeader();
+      if (st) {
+        st.textContent = 'Error';
+        st.className = 'text-[9px] font-extrabold text-rose-600 leading-none';
+      }
+      showToast(e.message || 'Failed to save expense', true);
+    }
   }
 
   function openTaskExpenseModal(bookingId) {
@@ -3844,6 +4036,8 @@
     setPaymentSubTab,
     setPaymentFilter,
     resetPaymentFilters,
+    handleInlineExpenseInput,
+    saveInlineTaskExpense,
     openTaskExpenseModal,
     updateExpenseLivePreview,
     submitTaskExpense,

@@ -1955,14 +1955,19 @@ test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, E
   assert.equal(updatedA.netProfit, 1800);
   assert.equal(updatedA.expenseNote, 'SSD purchase cost + travel');
 
-  // 5) Verify UI wiring: Header Total Earning button, Desktop Sidebar Payment button, Mobile 5-tab bottom nav Payment tab, 2 top tabs, Engineer/Month/Year filters & Android Admin Preview default
+  // 5) Verify UI wiring: Header Net Profit button (after subtracting all expenses), Desktop Sidebar Payment button, Mobile 5-tab bottom nav Payment tab, 2 top tabs, Engineer/Month/Year filters & direct inline Expense input
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
   const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
-  assert.ok(adminHtml.includes('id="admin-header-earning-btn"') && adminHtml.includes('id="admin-header-earning-val"'), 'Header must include live Total Earning button');
-  assert.ok(adminHtml.includes("FixflyAdmin.switchOpsTab('payment')") && adminHtml.includes('data-anav="payment"'), 'Mobile bottom nav & header earning button must route to Payment tab');
+  assert.ok(adminHtml.includes('id="admin-header-earning-btn"') && adminHtml.includes('id="admin-header-earning-val"'), 'Header must include live Net Profit button');
+  assert.ok(adminHtml.includes('>Net Profit<'), 'Header pill label must be Net Profit');
+  assert.equal(adminHtml.includes('>Total Earning<'), false, 'Header pill label must no longer read Total Earning');
+  assert.ok(adminJs.includes('valEl.textContent = formatInr(netProfitVal)'), 'Header pill must display final Net Profit after subtracting all expenses');
+  assert.ok(adminHtml.includes("FixflyAdmin.switchOpsTab('payment')") && adminHtml.includes('data-anav="payment"'), 'Mobile bottom nav & header Net Profit button must route to Payment tab');
   assert.ok(adminJs.includes("id: 'payment'") && adminJs.includes('id="payment-tab-earning"') && adminJs.includes('id="payment-tab-profit"'), 'Desktop sidebar & Payment page must include Payment button and Total Earning / Total Profit tabs');
   assert.ok(adminJs.includes('id="pay-filter-engineer"') && adminJs.includes('id="pay-filter-month"') && adminJs.includes('id="pay-filter-year"'), 'Payment page must provide Engineer, Month, and Year filters');
-  assert.ok(adminJs.includes('openTaskExpenseModal') && adminJs.includes("action: 'save_task_expense'"), 'Payment page must allow adding/editing expense per completed task');
+  assert.ok(adminJs.includes('id="pay-inline-exp-') && adminJs.includes('handleInlineExpenseInput') && adminJs.includes('saveInlineTaskExpense') && adminJs.includes("action: 'save_task_expense'"), 'Payment task card must provide direct inline Expense input inside the Expense box');
+  assert.equal(adminJs.includes('Edit Expense'), false, 'Payment task card must NOT have a separate Edit Expense button');
+  assert.equal(adminJs.includes('+ Add Expense'), false, 'Payment task card must NOT have a separate Add Expense button');
 
   const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
   assert.equal(mainKt.includes('/admin.html'), false, 'User App (:app) must launch ONLY User App without attaching Admin Panel');
