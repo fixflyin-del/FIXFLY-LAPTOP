@@ -118,6 +118,22 @@ data class LoginPayload(
   val engineer: EngineerProfile
 )
 
+/**
+ * Lightweight 1-document alert signal emitted when Admin assigns a task to this engineer.
+ * Strictly omits customer phone, email, and admin-private fields.
+ */
+data class VendorAlertSignal(
+  val engineerId: String = "",
+  val latestTaskId: String = "",
+  val latestBookingCode: String = "",
+  val customerName: String = "Customer",
+  val deviceSummary: String = "Laptop",
+  val issueSummary: String = "New repair task assigned",
+  val reason: String = "assigned",
+  val assignedAt: String = "",
+  val signalVersion: Long = 0L
+)
+
 fun formatInr(amount: Double): String {
   val nf = NumberFormat.getNumberInstance(Locale("en", "IN"))
   nf.maximumFractionDigits = if (amount % 1.0 == 0.0) 0 else 2

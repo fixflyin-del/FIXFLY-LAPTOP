@@ -102,6 +102,10 @@ service cloud.firestore {
       allow read: if isAdmin() || (isEngineer() && resource.data.engineerId == engineerId());
       allow write: if false;
     }
+    match /engineerAlertSignal/{engId} {
+      allow read: if isAdmin() || (isEngineer() && engId == engineerId());
+      allow write: if false;
+    }
     match /amcEnquiries/{enquiryId} { allow read: if isAdmin(); allow write: if false; }
     match /notificationLogs/{logId} { allow read: if isAdmin(); allow write: if false; }
     match /adminNotifications/{notifId} { allow read: if isAdmin(); allow write: if false; }

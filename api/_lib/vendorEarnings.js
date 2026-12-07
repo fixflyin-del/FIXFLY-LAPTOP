@@ -379,6 +379,54 @@ function projectVendorTask(booking, options = {}) {
   return projected;
 }
 
+/**
+ * Emits a tiny, strictly PII-free 1-document alert signal when Admin assigns
+ * (or reopens & assigns) a task to an engineer.
+ * Reading a single document per poll keeps Firestore reads minimal while
+ * enabling instant background phone ringing in Fixfly Vendor.
+ */
+async function emitEngineerAssignmentSignal(booking, reason = 'assigned') {
+  if (!booking || !booking.assignedEngineerId) return null;
+  const engId = String(booking.assignedEngineerId).trim();
+  if (!engId) return null;
+  const nowIso = new Date().toISOString();
+  const deviceSummary = [booking.deviceCategory, booking.deviceModel].filter(Boolean).join(' • ') || 'Laptop';
+  const prev = await db.getDoc('engineerAlertSignal', engId);
+  const prevVer = prev && Number.isFinite(Number(prev.signalVersion)) ? Number(prev.signalVersion) : 0;
+  const signalVersion = Math.max(Date.now(), prevVer + 1);
+
+  return db.setDoc('engineerAlertSignal', engId, {
+    engineerId: engId,
+    latestTaskId: String(booking.id || ''),
+    latestBookingCode: String(booking.bookingCode || ''),
+    customerName: String(booking.customerName || 'Customer').trim(),
+    deviceSummary,
+    issueSummary: String(booking.issueSummary || 'New repair task assigned').trim().slice(0, 140),
+    reason: String(reason || 'assigned').trim(),
+    assignedAt: nowIso,
+    signalVersion,
+    updatedAt: nowIso
+  }, false);
+}
+
+async function getEngineerAssignmentSignal(engineerId) {
+  const cleanId = String(engineerId || '').trim();
+  if (!cleanId) return null;
+  const doc = await db.getDoc('engineerAlertSignal', cleanId);
+  if (!doc) return null;
+  return {
+    engineerId: String(doc.engineerId || cleanId),
+    latestTaskId: String(doc.latestTaskId || ''),
+    latestBookingCode: String(doc.latestBookingCode || ''),
+    customerName: String(doc.customerName || 'Customer'),
+    deviceSummary: String(doc.deviceSummary || 'Laptop'),
+    issueSummary: String(doc.issueSummary || 'New repair task assigned'),
+    reason: String(doc.reason || 'assigned'),
+    assignedAt: String(doc.assignedAt || ''),
+    signalVersion: Number(doc.signalVersion || 0)
+  };
+}
+
 module.exports = {
   ENGINEER_SHARE_PERCENT,
   ALLOWED_COLLECTION_MODES,
@@ -395,5 +443,7 @@ module.exports = {
   reverseEngineerEarningLedger,
   deleteEngineerEarningLedger,
   getEngineerEarningsReport,
-  projectVendorTask
+  projectVendorTask,
+  emitEngineerAssignmentSignal,
+  getEngineerAssignmentSignal
 };

@@ -2933,5 +2933,117 @@ test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earning
   assert.ok(vendorWorkflow.includes(':vendor-app:assembleDebug'), 'Vendor APK workflow must build :vendor-app:assembleDebug');
 });
 
+test('34. Fixfly Vendor Vercel challenge transport & background task-assignment ring signal (/api/vendor?view=ping)', async () => {
+  // 1) Unauthenticated ping must be rejected with 401
+  const unauthPing = await reqJson('/api/vendor?view=ping');
+  assert.equal(unauthPing.status, 401, 'Unauthenticated ping must return 401');
+
+  // 2) Create engineer and sign in
+  const saveEng = await reqJson('/api/admin', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'save_engineer',
+      name: 'Ringing Alert Engineer',
+      phone: '9076254354',
+      password: 'RingPass#9076',
+      city: 'Mumbai',
+      specialty: 'MacBook & Laptop Repair',
+      active: true
+    }
+  });
+  assert.equal(saveEng.status, 200, JSON.stringify(saveEng.data));
+  const eng = saveEng.data.engineer;
+
+  const loginRes = await reqJson('/api/vendor', {
+    method: 'POST',
+    body: { action: 'login', loginId: '9076254354', password: 'RingPass#9076' }
+  });
+  assert.equal(loginRes.status, 200, JSON.stringify(loginRes.data));
+  const vToken = loginRes.data.token;
+
+  // 3) Create booking and assign engineer via Admin update_status -> emits PII-free alert signal
+  const bCreate = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Arjun Kulkarni',
+      customerPhone: '9820991122',
+      customerEmail: 'arjun.private@example.com',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Asus ROG Zephyrus',
+      issueSummary: 'No display on boot'
+    }
+  });
+  assert.equal(bCreate.status, 201);
+  const task1 = bCreate.data.booking;
+
+  const assignRes = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'update_status',
+      bookingId: task1.id,
+      status: 'Confirmed',
+      assignedEngineerId: eng.id
+    }
+  });
+  assert.equal(assignRes.status, 200);
+
+  const ping1 = await reqJson('/api/vendor?view=ping', { token: vToken });
+  assert.equal(ping1.status, 200, JSON.stringify(ping1.data));
+  assert.ok(ping1.data.signal, 'Ping must return latest assignment signal');
+  assert.equal(ping1.data.signal.latestTaskId, task1.id);
+  assert.equal(ping1.data.signal.latestBookingCode, task1.bookingCode);
+  assert.equal(ping1.data.signal.customerName, 'Arjun Kulkarni');
+  assert.ok(Number(ping1.data.signal.signalVersion) > 0, 'signalVersion must be positive');
+  assert.equal('customerEmail' in ping1.data.signal, false, 'Alert signal must NEVER leak customerEmail');
+  assert.equal('customerPhone' in ping1.data.signal, false, 'Alert signal must NEVER leak customerPhone');
+
+  // 4) Reopening a completed/cancelled task and assigning this engineer advances signalVersion monotonically
+  await reqJson('/api/vendor', {
+    method: 'POST',
+    token: vToken,
+    body: { action: 'complete', bookingId: task1.id, serviceCharge: 600, sparePartsCharge: 0, collectionMode: 'Cash' }
+  });
+  const reopenAssign = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: { action: 'reopen', bookingId: task1.id, assignedEngineerId: eng.id, reopenNote: 'Re-check fan noise' }
+  });
+  assert.equal(reopenAssign.status, 200);
+
+  const ping2 = await reqJson('/api/vendor?view=ping', { token: vToken });
+  assert.equal(ping2.status, 200);
+  assert.ok(
+    ping2.data.signal.signalVersion > ping1.data.signal.signalVersion,
+    'Reopening and assigning a task must advance signalVersion to trigger a new ring'
+  );
+
+  // 5) Verify :vendor-app Vercel challenge transport, background ringing service, manifest & rules
+  const webTransportKt = fs.readFileSync(
+    path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'data', 'VendorWebTransport.kt'),
+    'utf8'
+  );
+  assert.ok(webTransportKt.includes('FixflyVendorBridge') && webTransportKt.includes('isVercelChallenge'), 'VendorWebTransport must solve Vercel challenge via headless WebView fetch bridge');
+
+  const apiClientKt = fs.readFileSync(
+    path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'data', 'VendorApiClient.kt'),
+    'utf8'
+  );
+  assert.ok(apiClientKt.includes('webTransport.executeFetch') && apiClientKt.includes('/api/vendor?view=ping'), 'VendorApiClient must fall back to VendorWebTransport and support alert ping');
+
+  const manifestXml = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  assert.ok(manifestXml.includes('FOREGROUND_SERVICE_DATA_SYNC'), 'Manifest must declare FOREGROUND_SERVICE_DATA_SYNC');
+  assert.ok(manifestXml.includes('android:foregroundServiceType="dataSync"'), 'VendorAlertMonitorService must declare foregroundServiceType="dataSync"');
+  assert.ok(manifestXml.includes('VendorAlertMonitorService') && manifestXml.includes('VendorBootReceiver'), 'Manifest must register monitor service and boot receiver');
+
+  const rulesText = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
+  assert.ok(rulesText.includes('match /engineerAlertSignal/{engId}'), 'firestore.rules must secure engineerAlertSignal');
+});
+
+
 
 

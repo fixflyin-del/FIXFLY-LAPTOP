@@ -32,12 +32,17 @@ import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EventRepeat
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +71,7 @@ import com.flixfy.vendor.data.EarningsSummary
 import com.flixfy.vendor.data.EngineerProfile
 import com.flixfy.vendor.data.TaskBucket
 import com.flixfy.vendor.data.TaskCounts
+import com.flixfy.vendor.data.VendorAlertSignal
 import com.flixfy.vendor.data.formatInr
 import com.flixfy.vendor.ui.theme.FixflyBrand
 import com.flixfy.vendor.ui.theme.OutfitFontFamily
@@ -78,9 +84,15 @@ fun VendorDashboardScreen(
   taskCounts: TaskCounts,
   isLoading: Boolean,
   errorMessage: String?,
+  activeRingingAlert: VendorAlertSignal?,
+  isRinging: Boolean,
+  isBackgroundMonitorActive: Boolean,
   onRefresh: () -> Unit,
   onOpenEarnings: () -> Unit,
   onOpenBucket: (TaskBucket) -> Unit,
+  onSilenceRing: () -> Unit,
+  onOpenRingingTask: (VendorAlertSignal) -> Unit,
+  onTestRing: () -> Unit,
   onLogout: () -> Unit
 ) {
   var showLogoutConfirm by remember { mutableStateOf(false) }
@@ -215,6 +227,100 @@ fun VendorDashboardScreen(
             .fillMaxWidth()
             .widthIn(max = 600.dp)
         ) {
+          if (activeRingingAlert != null) {
+            Surface(
+              shape = RoundedCornerShape(22.dp),
+              color = Color(0xFFFEF2F2),
+              border = BorderStroke(2.dp, FixflyBrand.Rose),
+              shadowElevation = 6.dp,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("incoming_task_ring_banner")
+            ) {
+              Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(40.dp)
+                      .clip(CircleShape)
+                      .background(FixflyBrand.Rose),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.NotificationsActive,
+                      contentDescription = "New task assigned ring alert",
+                      tint = Color.White,
+                      modifier = Modifier.size(22.dp)
+                    )
+                  }
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = if (isRinging) "NEW TASK ASSIGNED • RINGING" else "NEW TASK ASSIGNED",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = FixflyBrand.Rose,
+                      fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                      text = listOf(
+                        activeRingingAlert.latestBookingCode.takeIf { it.isNotBlank() },
+                        activeRingingAlert.customerName.takeIf { it.isNotBlank() }
+                      ).filterNotNull().joinToString(" • "),
+                      style = MaterialTheme.typography.titleMedium,
+                      color = FixflyBrand.Navy
+                    )
+                  }
+                }
+
+                Text(
+                  text = "${activeRingingAlert.deviceSummary} — ${activeRingingAlert.issueSummary}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = FixflyBrand.SlateMuted
+                )
+
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  if (activeRingingAlert.latestTaskId.isNotBlank()) {
+                    Button(
+                      onClick = { onOpenRingingTask(activeRingingAlert) },
+                      colors = ButtonDefaults.buttonColors(containerColor = FixflyBrand.Blue),
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = Modifier
+                        .weight(1f)
+                        .testTag("open_ringing_task_button")
+                    ) {
+                      Text("Open Task", fontWeight = FontWeight.Bold)
+                    }
+                  }
+                  OutlinedButton(
+                    onClick = onSilenceRing,
+                    border = BorderStroke(1.5.dp, FixflyBrand.Rose),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("silence_ring_button")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.NotificationsOff,
+                      contentDescription = null,
+                      tint = FixflyBrand.Rose,
+                      modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Silence Ring", color = FixflyBrand.Rose, fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+            }
+          }
+
           if (!errorMessage.isNullOrBlank()) {
             Surface(
               shape = RoundedCornerShape(16.dp),
@@ -410,6 +516,60 @@ fun VendorDashboardScreen(
               onClick = { onOpenBucket(TaskBucket.CANCELLED) },
               modifier = Modifier.weight(1f)
             )
+          }
+
+          // Background Task Ring Alert Status Strip
+          Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, if (isBackgroundMonitorActive) FixflyBrand.EmeraldBorder else FixflyBrand.AmberBorder),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("background_alert_status_card")
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(38.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(if (isBackgroundMonitorActive) FixflyBrand.EmeraldBg else FixflyBrand.AmberBg),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.NotificationsActive,
+                  contentDescription = "Background task ring status",
+                  tint = if (isBackgroundMonitorActive) FixflyBrand.Emerald else FixflyBrand.Amber,
+                  modifier = Modifier.size(20.dp)
+                )
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = if (isBackgroundMonitorActive) "Background Task Ring Active" else "Starting Background Alerts...",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = FixflyBrand.Navy
+                )
+                Text(
+                  text = "Phone rings automatically when Admin assigns a task",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = FixflyBrand.SlateMuted
+                )
+              }
+              TextButton(
+                onClick = onTestRing,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("test_ring_button")
+              ) {
+                Text(
+                  text = if (isRinging) "Stop" else "Test Ring",
+                  color = if (isRinging) FixflyBrand.Rose else FixflyBrand.Blue,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            }
           }
 
           Spacer(modifier = Modifier.height(12.dp))

@@ -17,7 +17,8 @@ const {
   upsertEngineerEarningLedger,
   reverseEngineerEarningLedger,
   getEngineerEarningsReport,
-  projectVendorTask
+  projectVendorTask,
+  getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
 async function requireActiveVendor(req) {
@@ -358,6 +359,15 @@ module.exports = async function vendorHandler(req, res) {
         return sendJson(res, 200, {
           ok: true,
           engineer: vendorCtx.engineer
+        });
+      }
+
+      if (view === 'ping') {
+        const signal = await getEngineerAssignmentSignal(vendorCtx.engineer.id);
+        return sendJson(res, 200, {
+          ok: true,
+          engineerId: vendorCtx.engineer.id,
+          signal: signal || null
         });
       }
 

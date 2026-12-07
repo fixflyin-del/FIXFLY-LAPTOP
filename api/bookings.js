@@ -22,7 +22,8 @@ const {
   ENGINEER_SHARE_PERCENT,
   computeEngineerEarning,
   upsertEngineerEarningLedger,
-  reverseEngineerEarningLedger
+  reverseEngineerEarningLedger,
+  emitEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
 async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBookingId = null, invoicesById = null } = {}) {
@@ -520,6 +521,10 @@ module.exports = async function handler(req, res) {
           note: `Booking registered (${deviceCategory}) — ${preferredDate ? (preferredDate + (preferredTime ? ' ' + preferredTime : '')) : 'Flexible Date'}.`,
           createdAt: now
         });
+
+        if (booking.assignedEngineerId) {
+          await emitEngineerAssignmentSignal(booking, 'assigned_on_create').catch(() => {});
+        }
 
         // Private internal admin notes MUST ONLY live in privateAdmin subcollection
         if (source === 'admin_manual' && body.internalNotes && String(body.internalNotes).trim()) {
@@ -1115,11 +1120,19 @@ module.exports = async function handler(req, res) {
           patch.assignedEngineerPhoneShared = engPhone;
         }
 
+        const prevEngId = booking.assignedEngineerId || '';
         const updated = await db.setDoc('bookings', booking.id, patch, true);
         if (updated.status === 'Completed') {
           await upsertEngineerEarningLedger(updated);
         } else if (prevStatus === 'Completed' && updated.status !== 'Completed') {
           await reverseEngineerEarningLedger(booking.id, `Status changed from Completed to ${updated.status} by Admin.`);
+        }
+        if (
+          updated.assignedEngineerId &&
+          !['Completed', 'Cancelled'].includes(updated.status) &&
+          (updated.assignedEngineerId !== prevEngId || body.assignedEngineerId)
+        ) {
+          await emitEngineerAssignmentSignal(updated, 'assigned').catch(() => {});
         }
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'status_updated',
@@ -1223,6 +1236,9 @@ module.exports = async function handler(req, res) {
         );
 
         const updated = await db.setDoc('bookings', booking.id, patch, true);
+        if (updated.assignedEngineerId) {
+          await emitEngineerAssignmentSignal(updated, 'reopened_assigned').catch(() => {});
+        }
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'reopened',
           visibility: 'customer',

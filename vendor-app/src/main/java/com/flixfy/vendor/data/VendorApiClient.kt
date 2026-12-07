@@ -1,8 +1,14 @@
 package com.flixfy.vendor.data
 
+import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import com.flixfy.vendor.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,16 +24,69 @@ class VendorApiException(
   override val message: String
 ) : Exception(message)
 
-class VendorApiClient(
+class VendorApiClient private constructor(
+  context: Context,
   private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/')
 ) {
+  private val appContext = context.applicationContext
   private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+  private val webTransport = VendorWebTransport(appContext, baseUrl)
+
+  @Volatile
+  private var preferWebViewTransport: Boolean = false
+
+  private val browserUserAgent: String by lazy {
+    try {
+      WebSettings.getDefaultUserAgent(appContext)
+    } catch (_: Exception) {
+      "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    }
+  }
+
+  private val webViewCookieJar = object : CookieJar {
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+      try {
+        val cm = CookieManager.getInstance()
+        val urlStr = url.toString()
+        for (c in cookies) {
+          cm.setCookie(urlStr, c.toString())
+        }
+        cm.flush()
+      } catch (_: Exception) {
+      }
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+      return try {
+        val raw = CookieManager.getInstance().getCookie(url.toString()).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        raw.split(";").mapNotNull { part ->
+          val trimmed = part.trim()
+          if (trimmed.isEmpty()) null else Cookie.parse(url, trimmed)
+        }
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
+  }
 
   private val client = OkHttpClient.Builder()
+    .cookieJar(webViewCookieJar)
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(25, TimeUnit.SECONDS)
     .writeTimeout(25, TimeUnit.SECONDS)
     .build()
+
+  /**
+   * Proactively warms up Chromium WebView clearance cookies during Splash Screen
+   * so Vercel Security Checkpoint never delays Engineer Sign In.
+   */
+  suspend fun warmUpConnection() {
+    try {
+      webTransport.ensureCleared(forceReload = false)
+    } catch (_: Exception) {
+    }
+  }
 
   suspend fun login(loginId: String, password: String): LoginPayload = withContext(Dispatchers.IO) {
     val body = JSONObject()
@@ -50,6 +109,24 @@ class VendorApiClient(
     } catch (_: Exception) {
       // Always allow local logout even if offline
     }
+  }
+
+  suspend fun fetchAlertPing(token: String): VendorAlertSignal? = withContext(Dispatchers.IO) {
+    val json = executeRequest("GET", "/api/vendor?view=ping", token, null)
+    val sigObj = json.optJSONObject("signal") ?: return@withContext null
+    val ver = sigObj.optLong("signalVersion", 0L)
+    if (ver <= 0L) return@withContext null
+    VendorAlertSignal(
+      engineerId = sigObj.optString("engineerId", ""),
+      latestTaskId = sigObj.optString("latestTaskId", ""),
+      latestBookingCode = sigObj.optString("latestBookingCode", ""),
+      customerName = sigObj.optString("customerName", "Customer"),
+      deviceSummary = sigObj.optString("deviceSummary", "Laptop"),
+      issueSummary = sigObj.optString("issueSummary", "New repair task assigned"),
+      reason = sigObj.optString("reason", "assigned"),
+      assignedAt = sigObj.optString("assignedAt", ""),
+      signalVersion = ver
+    )
   }
 
   suspend fun fetchDashboard(token: String): DashboardPayload = withContext(Dispatchers.IO) {
@@ -181,16 +258,39 @@ class VendorApiClient(
     parseTask(json.optJSONObject("task") ?: JSONObject())
   }
 
-  private fun executeRequest(
+  private suspend fun executeRequest(
     method: String,
     path: String,
     token: String?,
     jsonBody: JSONObject?
   ): JSONObject {
+    // Once Vercel challenge mode is detected on this domain, use Chromium WebView transport directly
+    if (preferWebViewTransport) {
+      return executeViaWebTransport(method, path, token, jsonBody)
+    }
+
+    val okResult = executeViaOkHttp(method, path, token, jsonBody)
+    if (VendorWebTransport.isVercelChallenge(okResult.statusCode, okResult.mitigatedHeader, okResult.body)) {
+      preferWebViewTransport = true
+      return executeViaWebTransport(method, path, token, jsonBody)
+    }
+
+    return parseOrThrow(okResult.statusCode, okResult.body, okResult.mitigatedHeader)
+  }
+
+  private fun executeViaOkHttp(
+    method: String,
+    path: String,
+    token: String?,
+    jsonBody: JSONObject?
+  ): WebTransportResponse {
     val reqBuilder = Request.Builder()
       .url("$baseUrl$path")
       .header("Accept", "application/json")
       .header("Cache-Control", "no-cache")
+      .header("User-Agent", browserUserAgent)
+      .header("Origin", baseUrl)
+      .header("Referer", "$baseUrl/")
 
     if (!token.isNullOrBlank()) {
       reqBuilder.header("Authorization", "Bearer $token")
@@ -205,27 +305,67 @@ class VendorApiClient(
 
     val response = try {
       client.newCall(reqBuilder.build()).execute()
-    } catch (ioe: IOException) {
+    } catch (_: IOException) {
       throw VendorApiException(0, "Network error. Please check your internet connection and try again.")
     }
 
     response.use { res ->
       val raw = res.body?.string().orEmpty()
-      val parsed = try {
-        if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
-      } catch (_: Exception) {
-        JSONObject()
-      }
-
-      if (!res.isSuccessful || parsed.optBoolean("ok", true) == false) {
-        val msg = parsed.optString("error", "").ifBlank {
-          if (res.code == 401) "Session expired. Please sign in again."
-          else "Request failed (${res.code}). Please try again."
-        }
-        throw VendorApiException(res.code, msg)
-      }
-      return parsed
+      val mitigated = res.header("x-vercel-mitigated").orEmpty()
+      return WebTransportResponse(
+        statusCode = res.code,
+        body = raw,
+        mitigatedHeader = mitigated
+      )
     }
+  }
+
+  private suspend fun executeViaWebTransport(
+    method: String,
+    path: String,
+    token: String?,
+    jsonBody: JSONObject?
+  ): JSONObject {
+    val res = webTransport.executeFetch(method, path, token, jsonBody)
+    if (res.statusCode <= 0) {
+      throw VendorApiException(
+        0,
+        "Unable to connect to Fixfly server. Please check your internet connection and try again."
+      )
+    }
+    return parseOrThrow(res.statusCode, res.body, res.mitigatedHeader)
+  }
+
+  private fun parseOrThrow(
+    statusCode: Int,
+    raw: String,
+    mitigatedHeader: String
+  ): JSONObject {
+    if (VendorWebTransport.isVercelChallenge(statusCode, mitigatedHeader, raw)) {
+      throw VendorApiException(
+        statusCode,
+        "Security verification is still in progress. Please wait 2 seconds and tap Sign In again."
+      )
+    }
+
+    val parsed = try {
+      if (raw.isNotBlank()) JSONObject(raw) else JSONObject()
+    } catch (_: Exception) {
+      JSONObject()
+    }
+
+    val isSuccessful = statusCode in 200..299
+    if (!isSuccessful || parsed.optBoolean("ok", true) == false) {
+      val serverError = parsed.optString("error", "").trim()
+      val fallbackMsg = when (statusCode) {
+        401 -> "Session expired or invalid credentials. Please sign in again."
+        403 -> "Access denied. Please sign in again."
+        404 -> "Requested record not found."
+        else -> "Server request failed ($statusCode). Please try again."
+      }
+      throw VendorApiException(statusCode, serverError.ifBlank { fallbackMsg })
+    }
+    return parsed
   }
 
   private fun parseEngineer(o: JSONObject): EngineerProfile = EngineerProfile(
@@ -269,4 +409,15 @@ class VendorApiClient(
     collectionMode = o.optString("collectionMode", "").takeIf { it.isNotBlank() },
     paymentStatus = o.optString("paymentStatus", "").takeIf { it.isNotBlank() }
   )
+
+  companion object {
+    @Volatile
+    private var INSTANCE: VendorApiClient? = null
+
+    fun getInstance(context: Context): VendorApiClient {
+      return INSTANCE ?: synchronized(this) {
+        INSTANCE ?: VendorApiClient(context.applicationContext).also { INSTANCE = it }
+      }
+    }
+  }
 }

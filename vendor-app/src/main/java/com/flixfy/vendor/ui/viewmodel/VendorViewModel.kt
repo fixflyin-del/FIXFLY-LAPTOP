@@ -3,6 +3,8 @@ package com.flixfy.vendor.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.flixfy.vendor.alert.VendorAlertMonitorService
+import com.flixfy.vendor.alert.VendorRingManager
 import com.flixfy.vendor.data.DashboardPayload
 import com.flixfy.vendor.data.EarningItem
 import com.flixfy.vendor.data.EarningsReport
@@ -11,6 +13,7 @@ import com.flixfy.vendor.data.EngineerProfile
 import com.flixfy.vendor.data.PaymentCollectionMode
 import com.flixfy.vendor.data.TaskBucket
 import com.flixfy.vendor.data.TaskCounts
+import com.flixfy.vendor.data.VendorAlertSignal
 import com.flixfy.vendor.data.VendorApiClient
 import com.flixfy.vendor.data.VendorApiException
 import com.flixfy.vendor.data.VendorSessionStore
@@ -18,6 +21,7 @@ import com.flixfy.vendor.data.VendorTask
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -48,15 +52,38 @@ data class VendorUiState(
 )
 
 class VendorViewModel(application: Application) : AndroidViewModel(application) {
-  private val sessionStore = VendorSessionStore(application.applicationContext)
-  private val apiClient = VendorApiClient()
+  private val appContext = application.applicationContext
+  private val sessionStore = VendorSessionStore(appContext)
+  private val apiClient = VendorApiClient.getInstance(appContext)
 
   private var authToken: String? = null
+  private var pendingAlertTaskId: String? = null
+  private var pendingOpenNewTasks: Boolean = false
 
   private val _uiState = MutableStateFlow(VendorUiState())
   val uiState: StateFlow<VendorUiState> = _uiState.asStateFlow()
 
+  val activeRingingAlert: StateFlow<VendorAlertSignal?> = VendorRingManager.activeAlert
+  val isRinging: StateFlow<Boolean> = VendorRingManager.isRinging
+  val isBackgroundMonitorActive: StateFlow<Boolean> = VendorAlertMonitorService.isRunning
+
   init {
+    // Proactively clear any Vercel Security Checkpoint during splash screen
+    viewModelScope.launch {
+      apiClient.warmUpConnection()
+    }
+    // Auto-refresh dashboard counts whenever a new background task assignment arrives
+    viewModelScope.launch {
+      var lastSeenVersion = 0L
+      VendorRingManager.activeAlert.collectLatest { alert ->
+        if (alert != null && alert.signalVersion > 0L && alert.signalVersion != lastSeenVersion) {
+          lastSeenVersion = alert.signalVersion
+          if (!authToken.isNullOrBlank()) {
+            refreshDashboardSilently()
+          }
+        }
+      }
+    }
     bootstrapSession()
   }
 
@@ -77,6 +104,8 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
       }
 
       authToken = storedToken
+      VendorAlertMonitorService.start(appContext)
+
       try {
         val dashboard = apiClient.fetchDashboard(storedToken)
         applyDashboard(dashboard)
@@ -87,8 +116,10 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
             errorMessage = null
           )
         }
+        consumePendingAlertNavigation()
       } catch (e: VendorApiException) {
         if (e.statusCode == 401) {
+          VendorAlertMonitorService.stop(appContext)
           sessionStore.clearSession()
           authToken = null
           _uiState.update {
@@ -109,6 +140,69 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
     }
+  }
+
+  fun handleNotificationLaunch(silenceRing: Boolean, taskId: String?, openNewTasks: Boolean) {
+    if (silenceRing) {
+      VendorRingManager.stopRinging(appContext, clearAlertBanner = true)
+    }
+    if (!taskId.isNullOrBlank() || openNewTasks) {
+      pendingAlertTaskId = taskId?.takeIf { it.isNotBlank() }
+      pendingOpenNewTasks = openNewTasks
+      if (!authToken.isNullOrBlank() && !_uiState.value.isBootstrapping) {
+        consumePendingAlertNavigation()
+      }
+    }
+  }
+
+  private fun consumePendingAlertNavigation() {
+    val taskId = pendingAlertTaskId
+    val openNew = pendingOpenNewTasks
+    pendingAlertTaskId = null
+    pendingOpenNewTasks = false
+
+    if (!taskId.isNullOrBlank()) {
+      openTaskDetailById(taskId, TaskBucket.NEW)
+    } else if (openNew) {
+      openTaskBucket(TaskBucket.NEW)
+    }
+  }
+
+  fun ensureBackgroundMonitorStarted() {
+    if (!authToken.isNullOrBlank()) {
+      VendorAlertMonitorService.start(appContext)
+    }
+  }
+
+  fun silenceRing() {
+    VendorRingManager.dismissBanner(appContext)
+  }
+
+  fun openRingingTask(signal: VendorAlertSignal) {
+    VendorRingManager.dismissBanner(appContext)
+    if (signal.latestTaskId.isNotBlank()) {
+      openTaskDetailById(signal.latestTaskId, TaskBucket.NEW)
+    } else {
+      openTaskBucket(TaskBucket.NEW)
+    }
+  }
+
+  fun testRingAlert() {
+    if (VendorRingManager.isRinging.value) {
+      VendorRingManager.dismissBanner(appContext)
+      return
+    }
+    val sample = VendorAlertSignal(
+      engineerId = _uiState.value.engineer?.id.orEmpty(),
+      latestTaskId = "",
+      latestBookingCode = "TEST-RING",
+      customerName = "Test Ring Verification",
+      deviceSummary = "Fixfly Background Alert",
+      issueSummary = "Your phone will ring like this whenever Admin assigns a task.",
+      reason = "test",
+      signalVersion = 0L
+    )
+    VendorRingManager.startRinging(appContext, sample, durationMs = 15_000L)
   }
 
   fun dismissSplash() {
@@ -135,6 +229,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
         val res = apiClient.login(cleanId, password)
         authToken = res.token
         sessionStore.saveSession(res.token, res.engineer.loginId.ifBlank { cleanId }, res.engineer.name)
+        VendorAlertMonitorService.start(appContext)
         val dashboard = apiClient.fetchDashboard(res.token)
         applyDashboard(dashboard)
         _uiState.update {
@@ -160,6 +255,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch {
       val token = authToken
       authToken = null
+      VendorAlertMonitorService.stop(appContext)
       sessionStore.clearSession()
       apiClient.logout(token)
       _uiState.update {
@@ -175,6 +271,17 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
           errorMessage = null,
           snackbarMessage = "Signed out securely."
         )
+      }
+    }
+  }
+
+  private fun refreshDashboardSilently() {
+    val token = authToken ?: return
+    viewModelScope.launch {
+      try {
+        val dashboard = apiClient.fetchDashboard(token)
+        applyDashboard(dashboard)
+      } catch (_: Exception) {
       }
     }
   }
@@ -264,6 +371,17 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     refreshTaskDetail(task.id)
+  }
+
+  private fun openTaskDetailById(bookingId: String, returnBucket: TaskBucket) {
+    _uiState.update {
+      it.copy(
+        selectedTask = null,
+        screen = VendorScreen.TaskDetail(bookingId, returnBucket),
+        errorMessage = null
+      )
+    }
+    refreshTaskDetail(bookingId)
   }
 
   fun refreshTaskDetail(bookingId: String) {
@@ -402,6 +520,7 @@ class VendorViewModel(application: Application) : AndroidViewModel(application) 
   private suspend fun handleApiFailure(e: Exception) {
     if (e is VendorApiException && e.statusCode == 401) {
       authToken = null
+      VendorAlertMonitorService.stop(appContext)
       sessionStore.clearSession()
       _uiState.update {
         it.copy(
