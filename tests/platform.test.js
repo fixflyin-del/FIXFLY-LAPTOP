@@ -3341,6 +3341,21 @@ test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Comple
     assert.equal(vendorJs.includes('vh-logout-btn'), false, 'Header must NOT contain Sign Out / Logout button');
     assert.equal(vendorJs.includes('vd-test-ring-btn'), false, 'Home page must NOT contain Test Ring card');
     assert.ok(vendorJs.includes('function renderProfileView()') && vendorJs.includes('id="vp-logout-btn"'), 'My Profile must contain the Sign Out button');
+    assert.ok(vendorJs.includes('function renderNavSvgIcon(') && vendorJs.includes('data-nav-badge="'), 'Bottom bar must use professional SVG vector icons with live numeric count badges');
+    assert.ok(vendorJs.includes('completed: Number(counts.completedTasks || 0)') && vendorJs.includes('rescheduled: Number(counts.rescheduledTasks || 0)'), 'Bottom bar must show live task counts on New Task, Rescheduled, and Completed');
+    assert.ok(vendorJs.includes('pollAssignmentPingOnce') && vendorJs.includes('startWebRingtone') && vendorJs.includes('native.triggerTaskRing'), 'Vendor portal must poll /api/vendor?view=ping and trigger native/web ringtone on new Admin assignments');
+
+    const vendorRingKt = fs.readFileSync(
+      path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorRingManager.kt'),
+      'utf8'
+    );
+    const vendorMonitorKt = fs.readFileSync(
+      path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'),
+      'utf8'
+    );
+    assert.ok(vendorMainKt.includes('fun triggerTaskRing(') && !vendorMainKt.includes('FixflyVendorApp/2.0'), 'VendorMainActivity must bridge triggerTaskRing and preserve default Chromium User-Agent for Vercel cookie parity');
+    assert.ok(vendorRingKt.includes('claimSignalVersion') && vendorRingKt.includes('PARTIAL_WAKE_LOCK') && vendorRingKt.includes('candidateRingtoneUris'), 'VendorRingManager must deduplicate signal versions, acquire WakeLock, and iterate all fallback ringtone URIs');
+    assert.ok(vendorMonitorKt.includes('triggerImmediateAlert') && vendorMonitorKt.includes('10_000L'), 'VendorAlertMonitorService must support immediate foreground trigger and 10s background polling');
   } finally {
     if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
     else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;

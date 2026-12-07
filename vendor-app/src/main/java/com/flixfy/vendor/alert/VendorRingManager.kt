@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -32,7 +33,9 @@ object VendorRingManager {
   private var mediaPlayer: MediaPlayer? = null
   private var fallbackRingtone: Ringtone? = null
   private var activeVibrator: Vibrator? = null
+  private var wakeLock: PowerManager.WakeLock? = null
   private var autoStopRunnable: Runnable? = null
+  private var lastRungSignalVersion: Long = 0L
 
   private val _activeAlert = MutableStateFlow<VendorAlertSignal?>(null)
   val activeAlert: StateFlow<VendorAlertSignal?> = _activeAlert.asStateFlow()
@@ -40,17 +43,35 @@ object VendorRingManager {
   private val _isRinging = MutableStateFlow(false)
   val isRinging: StateFlow<Boolean> = _isRinging.asStateFlow()
 
+  /**
+   * Atomically claims a signalVersion so background polling and foreground WebView
+   * polling never double-ring for the same task assignment.
+   */
+  fun claimSignalVersion(version: Long): Boolean {
+    if (version <= 0L) return true
+    synchronized(lock) {
+      if (version <= lastRungSignalVersion) return false
+      lastRungSignalVersion = version
+      return true
+    }
+  }
+
   fun startRinging(
     context: Context,
     signal: VendorAlertSignal,
     durationMs: Long = MAX_RING_DURATION_MS
   ) {
     val appContext = context.applicationContext
+    val clampedDuration = durationMs.coerceIn(5_000L, 90_000L)
     synchronized(lock) {
       stopPlaybackLocked()
+      if (signal.signalVersion > lastRungSignalVersion) {
+        lastRungSignalVersion = signal.signalVersion
+      }
       _activeAlert.value = signal
       _isRinging.value = true
 
+      acquireWakeLockLocked(appContext, clampedDuration + 5_000L)
       startRingtoneAudioLocked(appContext)
       startVibrationLocked(appContext)
 
@@ -58,7 +79,7 @@ object VendorRingManager {
         stopRinging(appContext, clearAlertBanner = false)
       }
       autoStopRunnable = stopTask
-      mainHandler.postDelayed(stopTask, durationMs.coerceIn(5_000L, 90_000L))
+      mainHandler.postDelayed(stopTask, clampedDuration)
     }
   }
 
@@ -106,52 +127,81 @@ object VendorRingManager {
     } catch (_: Exception) {
     }
     activeVibrator = null
+
+    try {
+      wakeLock?.let { wl ->
+        if (wl.isHeld) wl.release()
+      }
+    } catch (_: Exception) {
+    }
+    wakeLock = null
   }
 
-  private fun resolveRingtoneUri(): Uri? {
-    return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-      ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-      ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+  private fun acquireWakeLockLocked(context: Context, timeoutMs: Long) {
+    try {
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FixflyVendor:TaskRingWakeLock")
+      wl.setReferenceCounted(false)
+      wl.acquire(timeoutMs)
+      wakeLock = wl
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun candidateRingtoneUris(): List<Uri> {
+    return listOfNotNull(
+      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+    ).distinct()
   }
 
   private fun startRingtoneAudioLocked(context: Context) {
-    val uri = resolveRingtoneUri() ?: return
+    val uris = candidateRingtoneUris()
+    if (uris.isEmpty()) return
+
     val attrs = AudioAttributes.Builder()
       .setUsage(AudioAttributes.USAGE_ALARM)
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
       .build()
 
-    try {
-      val mp = MediaPlayer().apply {
-        setAudioAttributes(attrs)
-        setDataSource(context, uri)
-        isLooping = true
-        setVolume(1.0f, 1.0f)
-        prepare()
-        start()
-      }
-      mediaPlayer = mp
-      return
-    } catch (_: Exception) {
+    // Try each candidate URI with MediaPlayer first so OEM broken ringtone URIs fall back seamlessly
+    for (uri in uris) {
+      var candidate: MediaPlayer? = null
       try {
-        mediaPlayer?.release()
+        candidate = MediaPlayer().apply {
+          setAudioAttributes(attrs)
+          setDataSource(context, uri)
+          isLooping = true
+          setVolume(1.0f, 1.0f)
+          prepare()
+          start()
+        }
+        mediaPlayer = candidate
+        return
       } catch (_: Exception) {
+        try {
+          candidate?.release()
+        } catch (_: Exception) {
+        }
       }
-      mediaPlayer = null
     }
 
     // Fallback to Android Ringtone API if MediaPlayer fails on a specific OEM device
-    try {
-      val rt = RingtoneManager.getRingtone(context, uri)
-      if (rt != null) {
-        rt.audioAttributes = attrs
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          rt.isLooping = true
+    for (uri in uris) {
+      try {
+        val rt = RingtoneManager.getRingtone(context, uri)
+        if (rt != null) {
+          rt.audioAttributes = attrs
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            rt.isLooping = true
+          }
+          rt.play()
+          fallbackRingtone = rt
+          return
         }
-        rt.play()
-        fallbackRingtone = rt
+      } catch (_: Exception) {
       }
-    } catch (_: Exception) {
     }
   }
 

@@ -113,7 +113,7 @@ internal class VendorWebTransport(
     lastLoadFailed = false
 
     withContext(Dispatchers.Main) {
-      wv.loadUrl("$baseUrl/")
+      wv.loadUrl("$baseUrl/vendor")
     }
 
     // Wait up to 16 seconds for Vercel's JS challenge (if active) to solve & reload onto fixfly.in

@@ -272,6 +272,33 @@ private class FixflyVendorNativeBridge(
   }
 
   @JavascriptInterface
+  fun triggerTaskRing(signalJson: String) {
+    bridgeScope.launch {
+      try {
+        val obj = JSONObject(signalJson)
+        val ver = obj.optLong("signalVersion", 0L)
+        val signal = VendorAlertSignal(
+          engineerId = obj.optString("engineerId", ""),
+          latestTaskId = obj.optString("latestTaskId", ""),
+          latestBookingCode = obj.optString("latestBookingCode", ""),
+          customerName = obj.optString("customerName", "Customer"),
+          deviceSummary = obj.optString("deviceSummary", "Laptop"),
+          issueSummary = obj.optString("issueSummary", "New repair task assigned"),
+          reason = obj.optString("reason", "assigned"),
+          assignedAt = obj.optString("assignedAt", ""),
+          signalVersion = ver
+        )
+        val lastAck = sessionStore.getLastSignalVersion()
+        if (ver > 0L && ver > lastAck) {
+          sessionStore.setLastSignalVersion(ver)
+        }
+        VendorAlertMonitorService.triggerImmediateAlert(appContext, signal)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  @JavascriptInterface
   fun isBackgroundMonitorActive(): Boolean {
     return VendorAlertMonitorService.isRunning.value
   }
@@ -349,6 +376,7 @@ private fun FixflyVendorLiveWebViewApp(
         put("customerName", activeAlert?.customerName.orEmpty())
         put("deviceSummary", activeAlert?.deviceSummary.orEmpty())
         put("issueSummary", activeAlert?.issueSummary.orEmpty())
+        put("signalVersion", activeAlert?.signalVersion ?: 0L)
       }
       JSONObject.quote(obj.toString())
     } else {
@@ -450,7 +478,7 @@ private fun FixflyVendorLiveWebViewApp(
             builtInZoomControls = false
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = "$userAgentString FixflyVendorApp/2.0"
+            // Keep default Chromium User-Agent so Vercel clearance cookies match VendorApiClient/VendorAlertMonitorService
           }
 
           addJavascriptInterface(nativeBridge, "FixflyVendorNative")

@@ -617,6 +617,8 @@ module.exports = async function vendorHandler(req, res) {
       }
 
       if (view === 'ping') {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
         const signal = await getEngineerAssignmentSignal(vendorCtx.engineer.id);
         return sendJson(res, 200, {
           ok: true,

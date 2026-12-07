@@ -9,6 +9,7 @@
 
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
+  const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
 
   const WARRANTY_OPTIONS = [
     { code: 'none', label: 'No Warranty' },
@@ -20,11 +21,11 @@
   ];
 
   const BOTTOM_TABS = [
-    { key: 'new', label: 'New Task', icon: '📋' },
-    { key: 'rescheduled', label: 'Rescheduled', icon: '📅' },
-    { key: 'completed', label: 'Completed', icon: '✅' },
-    { key: 'earnings', label: 'Earning', icon: '💰' },
-    { key: 'profile', label: 'My Profile', icon: '👤' }
+    { key: 'new', label: 'New Task', hasBadge: true },
+    { key: 'rescheduled', label: 'Rescheduled', hasBadge: true },
+    { key: 'completed', label: 'Completed', hasBadge: true },
+    { key: 'earnings', label: 'Earning', hasBadge: false },
+    { key: 'profile', label: 'My Profile', hasBadge: false }
   ];
 
   const state = {
@@ -55,8 +56,204 @@
     modalOpen: false
   };
 
+  // ==================== LIVE ASSIGNMENT PING + WEB AUDIO RINGTONE ====================
+  let pingIntervalId = null;
+  let pingInFlight = false;
+  let webAudioCtx = null;
+  let webRingCadenceTimer = null;
+  let webRingAutoStopTimer = null;
+  let webRingActive = false;
+
   function getNativeBridge() {
     return typeof window !== 'undefined' && window.FixflyVendorNative ? window.FixflyVendorNative : null;
+  }
+
+  function unlockWebAudio() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!webAudioCtx) webAudioCtx = new AudioCtx();
+      if (webAudioCtx.state === 'suspended') {
+        webAudioCtx.resume().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function playWebRingBurst() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!webAudioCtx) webAudioCtx = new AudioCtx();
+      if (webAudioCtx.state === 'suspended') {
+        webAudioCtx.resume().catch(() => {});
+      }
+      const ctx = webAudioCtx;
+      const now = ctx.currentTime;
+
+      // Double-ring phone cadence (two crisp 0.35s dual-tone bursts)
+      [0, 0.45].forEach(offset => {
+        const start = now + offset;
+        const end = start + 0.34;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.26, start + 0.025);
+        gain.gain.setValueAtTime(0.24, end - 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, end);
+        gain.connect(ctx.destination);
+
+        [659.25, 880].forEach(freq => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, start);
+          osc.connect(gain);
+          osc.start(start);
+          osc.stop(end + 0.01);
+        });
+      });
+
+      if (navigator.vibrate) {
+        try { navigator.vibrate([320, 140, 320]); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  function startWebRingtone(alertObj, durationMs = 60000) {
+    stopWebRingtone(false);
+    webRingActive = true;
+    state.nativeRing = {
+      isRinging: true,
+      alert: alertObj || state.nativeRing.alert || {
+        latestTaskId: '',
+        latestBookingCode: 'NEW-TASK',
+        customerName: 'Fixfly Assignment',
+        deviceSummary: 'New service visit assigned',
+        issueSummary: 'Tap Open Task to view details.'
+      }
+    };
+    playWebRingBurst();
+    webRingCadenceTimer = setInterval(() => {
+      if (webRingActive) playWebRingBurst();
+    }, 2200);
+    webRingAutoStopTimer = setTimeout(() => {
+      stopWebRingtone(false);
+    }, Math.min(Math.max(Number(durationMs || 60000), 5000), 90000));
+    render();
+  }
+
+  function stopWebRingtone(clearBanner = true) {
+    webRingActive = false;
+    if (webRingCadenceTimer) {
+      clearInterval(webRingCadenceTimer);
+      webRingCadenceTimer = null;
+    }
+    if (webRingAutoStopTimer) {
+      clearTimeout(webRingAutoStopTimer);
+      webRingAutoStopTimer = null;
+    }
+    if (navigator.vibrate) {
+      try { navigator.vibrate(0); } catch (_) {}
+    }
+    if (clearBanner) {
+      state.nativeRing = { isRinging: false, alert: null };
+    } else if (state.nativeRing.isRinging) {
+      state.nativeRing = { isRinging: false, alert: state.nativeRing.alert };
+    }
+  }
+
+  function silenceAllRinging(clearBanner = true) {
+    stopWebRingtone(clearBanner);
+    const native = getNativeBridge();
+    if (native) {
+      try { native.silenceRing(); } catch (_) {}
+    }
+  }
+
+  function readLastSignalVersion() {
+    try {
+      const raw = localStorage.getItem(STORAGE_LAST_SIGNAL_KEY);
+      if (raw === null || raw === '') return -1;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  function writeLastSignalVersion(ver) {
+    try {
+      localStorage.setItem(STORAGE_LAST_SIGNAL_KEY, String(Number(ver || 0)));
+    } catch (_) {}
+  }
+
+  function clearLastSignalVersion() {
+    try {
+      localStorage.removeItem(STORAGE_LAST_SIGNAL_KEY);
+    } catch (_) {}
+  }
+
+  async function pollAssignmentPingOnce() {
+    if (!state.token || pingInFlight) return;
+    pingInFlight = true;
+    try {
+      const data = await apiRequest(`/api/vendor?view=ping&_t=${Date.now()}`);
+      const sig = data && data.signal ? data.signal : null;
+      const currentVer = sig && Number.isFinite(Number(sig.signalVersion)) ? Number(sig.signalVersion) : 0;
+      const lastAck = readLastSignalVersion();
+
+      if (lastAck < 0) {
+        // Baseline on first poll after login so pre-existing tasks do not false-ring
+        writeLastSignalVersion(currentVer);
+        return;
+      }
+
+      if (sig && currentVer > lastAck) {
+        writeLastSignalVersion(currentVer);
+
+        // Immediately trigger native Android alarm ring if inside APK, else Web Audio ringtone
+        const native = getNativeBridge();
+        if (native && typeof native.triggerTaskRing === 'function') {
+          try {
+            native.triggerTaskRing(JSON.stringify(sig));
+          } catch (_) {
+            startWebRingtone(sig, 60000);
+          }
+        } else {
+          startWebRingtone(sig, 60000);
+        }
+
+        state.nativeRing = { isRinging: true, alert: sig };
+        showToast(`🔔 New task assigned: ${sig.latestBookingCode || 'Service Visit'}`, 'info');
+
+        // Auto-refresh New Tasks + bottom bar live badge counters immediately
+        if (state.view === 'new') {
+          loadHomeNewTasks(true);
+        } else {
+          loadDashboardSummary(false).catch(() => {});
+        }
+      }
+    } catch (err) {
+      if (err && err.status === 401) {
+        handleUnauthorized();
+      }
+    } finally {
+      pingInFlight = false;
+    }
+  }
+
+  function startPingWatcher() {
+    if (pingIntervalId) return;
+    // Brief initial baseline check, then lightweight 1-doc ping every 10s
+    setTimeout(() => { pollAssignmentPingOnce(); }, 1200);
+    pingIntervalId = setInterval(() => {
+      pollAssignmentPingOnce();
+    }, 10000);
+  }
+
+  function stopPingWatcher() {
+    if (pingIntervalId) {
+      clearInterval(pingIntervalId);
+      pingIntervalId = null;
+    }
   }
 
   function esc(val) {
@@ -212,6 +409,9 @@
   }
 
   function handleUnauthorized() {
+    stopPingWatcher();
+    silenceAllRinging(true);
+    clearLastSignalVersion();
     state.engineer = null;
     persistSession('', state.lastLoginId, '');
     closeModal();
@@ -284,6 +484,7 @@
       state.tasksByBucket.new = Array.isArray(tasksData.tasks) ? tasksData.tasks : [];
       if (state.token && state.engineer) {
         persistSession(state.token, state.engineer.loginId || state.lastLoginId, state.engineer.name);
+        startPingWatcher();
       }
       state.isLoading = false;
       state.errorMessage = '';
@@ -403,6 +604,9 @@
   }
 
   async function logout() {
+    stopPingWatcher();
+    silenceAllRinging(true);
+    clearLastSignalVersion();
     try {
       await apiRequest('/api/vendor', { method: 'POST', body: { action: 'logout' } });
     } catch (_) {}
@@ -904,31 +1108,120 @@
     `;
   }
 
+  function renderNavSvgIcon(key, isActive) {
+    const sw = isActive ? '2.15' : '1.85';
+    const fillTint = isActive ? 'fill="currentColor" fill-opacity="0.14"' : 'fill="none"';
+
+    if (key === 'new') {
+      return `
+        <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="17" rx="3" ${fillTint} />
+          <path d="M9 2.75h6a1 1 0 0 1 1 1V5.5H8V3.75a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity="${isActive ? '0.25' : '0.08'}" />
+          <path d="M8.5 11h7" />
+          <path d="M8.5 15h4.5" />
+        </svg>
+      `;
+    }
+    if (key === 'rescheduled') {
+      return `
+        <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="16" rx="3" ${fillTint} />
+          <path d="M8 2.75v3.25M16 2.75v3.25M3.5 9.5h17" />
+          <circle cx="15.25" cy="15.25" r="3.25" fill="#FFFFFF" />
+          <path d="M15.25 13.75v1.6l1.1.8" />
+        </svg>
+      `;
+    }
+    if (key === 'completed') {
+      return `
+        <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" ${fillTint} />
+          <path d="m8.6 12.2 2.3 2.3 4.7-4.9" />
+        </svg>
+      `;
+    }
+    if (key === 'earnings') {
+      return `
+        <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="6" width="18" height="13" rx="3" ${fillTint} />
+          <path d="M3 9.5h18" />
+          <path d="M15.5 13.75h2.25" />
+          <circle cx="16.5" cy="13.75" r="1" fill="currentColor" stroke="none" />
+          <path d="M7 6V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1" />
+        </svg>
+      `;
+    }
+    return `
+      <svg class="w-[21px] h-[21px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="8.5" r="3.75" ${fillTint} />
+        <path d="M4.75 19.75a7.25 7.25 0 0 1 14.5 0" ${fillTint} />
+      </svg>
+    `;
+  }
+
   function renderBottomNav(activeKey) {
     const counts = state.dashboard.taskCounts || {};
     const badgeMap = {
       new: Number(counts.newTasks || 0),
-      rescheduled: Number(counts.rescheduledTasks || 0)
+      rescheduled: Number(counts.rescheduledTasks || 0),
+      completed: Number(counts.completedTasks || 0)
+    };
+
+    const toneByKey = {
+      new: {
+        activeText: 'text-brandBlue',
+        activePillBg: 'bg-blue-50 text-brandBlue',
+        badgeOn: 'bg-brandBlue text-white',
+        badgeZero: 'bg-slate-200/90 text-slate-600'
+      },
+      rescheduled: {
+        activeText: 'text-amber-600',
+        activePillBg: 'bg-amber-50 text-amber-600',
+        badgeOn: 'bg-amber-500 text-white',
+        badgeZero: 'bg-slate-200/90 text-slate-600'
+      },
+      completed: {
+        activeText: 'text-emerald-600',
+        activePillBg: 'bg-emerald-50 text-emerald-600',
+        badgeOn: 'bg-emerald-600 text-white',
+        badgeZero: 'bg-slate-200/90 text-slate-600'
+      },
+      earnings: {
+        activeText: 'text-brandBlue',
+        activePillBg: 'bg-blue-50 text-brandBlue',
+        badgeOn: '',
+        badgeZero: ''
+      },
+      profile: {
+        activeText: 'text-brandBlue',
+        activePillBg: 'bg-blue-50 text-brandBlue',
+        badgeOn: '',
+        badgeZero: ''
+      }
     };
 
     return `
-      <nav id="vendor-bottom-nav" aria-label="Vendor navigation" class="fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-6px_24px_rgba(11,31,58,0.08)] safe-bottom">
-        <div class="max-w-2xl mx-auto grid grid-cols-5 h-16">
+      <nav id="vendor-bottom-nav" aria-label="Vendor navigation" class="fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-10px_30px_-8px_rgba(11,31,58,0.12)] safe-bottom">
+        <div class="max-w-2xl mx-auto grid grid-cols-5 h-[68px] px-1">
           ${BOTTOM_TABS.map(tab => {
             const isActive = activeKey === tab.key;
-            const badge = badgeMap[tab.key] || 0;
+            const tone = toneByKey[tab.key] || toneByKey.new;
+            const countVal = tab.hasBadge ? Math.max(0, Number(badgeMap[tab.key] || 0)) : null;
+            const badgeText = countVal !== null ? (countVal > 99 ? '99+' : String(countVal)) : '';
+            const badgeClass = countVal !== null ? (countVal > 0 ? tone.badgeOn : tone.badgeZero) : '';
+
             return `
-              <button type="button" data-nav-tab="${tab.key}" class="vendor-bnav-btn flex flex-col items-center justify-center gap-0.5 pt-1 text-slate-500 ${isActive ? 'is-active' : ''}">
+              <button type="button" data-nav-tab="${tab.key}" class="vendor-bnav-btn flex flex-col items-center justify-center gap-1 pt-1.5 pb-1 min-w-0 ${isActive ? `is-active ${tone.activeText}` : 'text-slate-400 hover:text-slate-600'}">
                 <span class="bnav-pill"></span>
-                <span class="relative inline-flex items-center justify-center text-lg leading-none">
-                  ${tab.icon}
-                  ${badge > 0 ? `
-                    <span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full ${tab.key === 'new' ? 'bg-brandBlue' : 'bg-amber-500'} text-white text-[9px] font-extrabold flex items-center justify-center shadow-sm">
-                      ${badge > 99 ? '99+' : badge}
+                <span class="bnav-icon-wrap relative inline-flex items-center justify-center w-11 h-7 rounded-2xl ${isActive ? tone.activePillBg : 'text-slate-400'}">
+                  ${renderNavSvgIcon(tab.key, isActive)}
+                  ${tab.hasBadge ? `
+                    <span data-nav-badge="${tab.key}" class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full ${badgeClass} ring-2 ring-white text-[9.5px] font-extrabold leading-none flex items-center justify-center shadow-sm tabular-nums">
+                      ${badgeText}
                     </span>
                   ` : ''}
                 </span>
-                <span class="text-[10px] font-extrabold tracking-tight leading-none mt-0.5">${tab.label}</span>
+                <span class="text-[10px] ${isActive ? 'font-extrabold' : 'font-semibold text-slate-500'} tracking-tight leading-none truncate max-w-full px-0.5">${tab.label}</span>
               </button>
             `;
           }).join('')}
@@ -1116,8 +1409,10 @@
             <p class="text-xs font-bold text-slate-500">Loading your assigned tasks...</p>
           </div>
         ` : newTasks.length === 0 ? `
-          <div class="bg-white rounded-3xl p-8 text-center space-y-2 border border-slate-200/80 shadow-sm">
-            <div class="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-2xl mx-auto">📋</div>
+          <div class="bg-white rounded-3xl p-8 text-center space-y-2.5 border border-slate-200/80 shadow-sm">
+            <div class="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 text-brandBlue flex items-center justify-center mx-auto">
+              ${renderNavSvgIcon('new', true)}
+            </div>
             <p class="text-sm font-extrabold text-brandNavy font-heading">No New Tasks Right Now</p>
             <p class="text-xs text-slate-500">As soon as Fixfly Admin assigns a service visit to you, it will appear right here and ring automatically.</p>
           </div>
@@ -1182,6 +1477,7 @@
     return `
       ${renderHeader('Earning Ledger', 'Verified 50% Engineer Share', false)}
       <main class="max-w-2xl w-full mx-auto px-4 pt-4 pb-with-bnav space-y-4 flex-1">
+        ${renderRingingBanner()}
         <div class="bg-gradient-to-br from-brandNavy via-[#0F3159] to-brandBlue text-white rounded-3xl p-4 shadow-lg">
           <div class="flex items-center justify-between gap-2">
             <div>
@@ -1256,6 +1552,7 @@
     return `
       ${renderHeader('My Profile', 'Fixfly Engineer Account', false)}
       <main class="max-w-2xl w-full mx-auto px-4 pt-4 pb-with-bnav space-y-4 flex-1">
+        ${renderRingingBanner()}
         <!-- Engineer Identity Card -->
         <section class="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-4">
           <div class="flex items-center gap-4">
@@ -1320,20 +1617,18 @@
             <span class="text-slate-400 font-bold">→</span>
           </button>
 
-          ${native ? `
-            <div class="px-5 py-4 flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full ${monitorActive ? 'bg-emerald-500' : 'bg-brandBlue'}"></span>
-                  <p class="text-sm font-extrabold text-brandNavy">Background Task Ring ${monitorActive ? 'Active' : 'Ready'}</p>
-                </div>
-                <p class="text-[11px] text-slate-500 mt-0.5">Auto-rings your phone when Admin assigns a task.</p>
+          <div class="px-5 py-4 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full ${native ? (monitorActive ? 'bg-emerald-500' : 'bg-brandBlue') : 'bg-emerald-500'}"></span>
+                <p class="text-sm font-extrabold text-brandNavy">${native ? `Background Task Ring ${monitorActive ? 'Active' : 'Ready'}` : 'Task Assignment Ring Active'}</p>
               </div>
-              <button type="button" id="vp-test-ring-btn" class="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-brandBlue font-extrabold text-xs shrink-0">
-                ${state.nativeRing.isRinging ? 'Silence' : '🔔 Test Ring'}
-              </button>
+              <p class="text-[11px] text-slate-500 mt-0.5">${native ? 'Auto-rings your phone even in background when Admin assigns a task.' : 'Auto-rings live when Admin assigns a task. Install Fixfly Vendor APK for closed-app background ringing.'}</p>
             </div>
-          ` : ''}
+            <button type="button" id="vp-test-ring-btn" class="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-brandBlue font-extrabold text-xs shrink-0">
+              ${state.nativeRing.isRinging ? 'Silence' : 'Test Ring'}
+            </button>
+          </div>
         </section>
 
         <!-- Sign Out Button (Exclusively inside My Profile) -->
@@ -1530,6 +1825,7 @@
       root.innerHTML = renderEarningsView();
       bindHeaderEvents();
       bindBottomNavEvents();
+      bindRingingBannerEvents();
       bindTaskOpenButtons();
       return;
     }
@@ -1538,6 +1834,7 @@
       root.innerHTML = renderProfileView();
       bindHeaderEvents();
       bindBottomNavEvents();
+      bindRingingBannerEvents();
       bindProfileEvents();
       return;
     }
@@ -1623,10 +1920,8 @@
     const bannerOpen = document.getElementById('vr-banner-open');
     if (bannerOpen) {
       bannerOpen.addEventListener('click', () => {
-        const native = getNativeBridge();
-        try { if (native) native.silenceRing(); } catch (_) {}
+        silenceAllRinging(true);
         const taskId = bannerOpen.getAttribute('data-task-id');
-        state.nativeRing = { isRinging: false, alert: null };
         if (taskId) openTaskDetail(taskId);
         else loadHomeNewTasks(false);
       });
@@ -1635,9 +1930,7 @@
     const bannerSilence = document.getElementById('vr-banner-silence');
     if (bannerSilence) {
       bannerSilence.addEventListener('click', () => {
-        const native = getNativeBridge();
-        try { if (native) native.silenceRing(); } catch (_) {}
-        state.nativeRing = { isRinging: false, alert: null };
+        silenceAllRinging(true);
         render();
       });
     }
@@ -1653,12 +1946,27 @@
     const testRingBtn = document.getElementById('vp-test-ring-btn');
     if (testRingBtn) {
       testRingBtn.addEventListener('click', () => {
+        unlockWebAudio();
         const native = getNativeBridge();
-        if (!native) return;
-        try {
-          if (state.nativeRing.isRinging) native.silenceRing();
-          else native.testRing();
-        } catch (_) {}
+        if (native) {
+          try {
+            if (state.nativeRing.isRinging) native.silenceRing();
+            else native.testRing();
+          } catch (_) {}
+          return;
+        }
+        if (state.nativeRing.isRinging || webRingActive) {
+          stopWebRingtone(true);
+          render();
+        } else {
+          startWebRingtone({
+            latestTaskId: '',
+            latestBookingCode: 'TEST-RING',
+            customerName: 'Fixfly Ring Test',
+            deviceSummary: 'Incoming Task Alert Preview',
+            issueSummary: 'Tap Silence Ring to stop. Live assignment ringing is ready!'
+          }, 12000);
+        }
       });
     }
 
@@ -1710,17 +2018,27 @@
       if (alertJson) {
         try { parsed = typeof alertJson === 'string' ? JSON.parse(alertJson) : alertJson; } catch (_) {}
       }
+      if (parsed && Number(parsed.signalVersion || 0) > 0) {
+        const cur = readLastSignalVersion();
+        if (Number(parsed.signalVersion) > cur) {
+          writeLastSignalVersion(Number(parsed.signalVersion));
+        }
+      }
       state.nativeRing = {
         isRinging: Boolean(isRinging),
         alert: parsed
       };
-      if (state.view === 'new' || state.view === 'profile') {
+      if (state.view !== 'login' && state.view !== 'loading') {
         render();
-        if (parsed && parsed.latestTaskId && state.view === 'new') loadHomeNewTasks(true);
+        if (parsed && parsed.latestTaskId) {
+          if (state.view === 'new') loadHomeNewTasks(true);
+          else loadDashboardSummary(false).catch(() => {});
+        }
       }
     },
     onNativeTaskAlert(taskId, openNewTasks) {
       if (!state.token) return;
+      silenceAllRinging(true);
       if (taskId) {
         loadHomeNewTasks(true);
         openTaskDetail(String(taskId));
@@ -1732,6 +2050,10 @@
 
   // ==================== BOOTSTRAP ====================
   document.addEventListener('DOMContentLoaded', () => {
+    ['pointerdown', 'touchstart', 'click'].forEach(evt => {
+      document.addEventListener(evt, unlockWebAudio, { passive: true });
+    });
+
     const closeBtn = document.getElementById('vendor-modal-close-btn');
     if (closeBtn) closeBtn.addEventListener('click', closeModal);
     const modalRoot = document.getElementById('vendor-modal-root');

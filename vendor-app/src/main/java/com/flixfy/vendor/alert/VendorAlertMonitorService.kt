@@ -125,7 +125,9 @@ class VendorAlertMonitorService : Service() {
             sessionStore.setLastSignalVersion(currentVer)
           } else if (signal != null && currentVer > lastAck) {
             sessionStore.setLastSignalVersion(currentVer)
-            onNewTaskAssigned(signal)
+            if (VendorRingManager.claimSignalVersion(currentVer)) {
+              onNewTaskAssigned(signal)
+            }
           }
         } catch (apiErr: VendorApiException) {
           if (apiErr.statusCode == 401) {
@@ -138,7 +140,7 @@ class VendorAlertMonitorService : Service() {
           consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(5)
         }
 
-        val backoffExtraMs = if (consecutiveFailures >= 3) 15_000L else 0L
+        val backoffExtraMs = if (consecutiveFailures >= 3) 10_000L else 0L
         delay(POLL_INTERVAL_MS + backoffExtraMs)
       }
     }
@@ -146,7 +148,7 @@ class VendorAlertMonitorService : Service() {
 
   private fun onNewTaskAssigned(signal: VendorAlertSignal) {
     VendorRingManager.startRinging(applicationContext, signal)
-    postHighPriorityTaskNotification(signal)
+    postHighPriorityTaskNotification(applicationContext, signal)
   }
 
   private fun ensureNotificationChannels() {
@@ -201,62 +203,6 @@ class VendorAlertMonitorService : Service() {
       .build()
   }
 
-  private fun postHighPriorityTaskNotification(signal: VendorAlertSignal) {
-    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-
-    val openTaskIntent = Intent(this, VendorMainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      putExtra(EXTRA_SILENCE_RING, true)
-      putExtra(EXTRA_OPEN_TASK_ID, signal.latestTaskId)
-      putExtra(EXTRA_OPEN_NEW_TASKS, true)
-    }
-    val openTaskPi = PendingIntent.getActivity(
-      this,
-      2001,
-      openTaskIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-
-    val silenceIntent = Intent(this, VendorAlertMonitorService::class.java).apply {
-      action = ACTION_SILENCE_RING
-    }
-    val silencePi = PendingIntent.getService(
-      this,
-      2002,
-      silenceIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-
-    val title = if (signal.latestBookingCode.isNotBlank()) {
-      "New Task Assigned: ${signal.latestBookingCode}"
-    } else {
-      "New Fixfly Task Assigned!"
-    }
-    val body = buildString {
-      append(signal.customerName.ifBlank { "Customer" })
-      if (signal.deviceSummary.isNotBlank()) append(" • ${signal.deviceSummary}")
-      if (signal.issueSummary.isNotBlank()) append(" — ${signal.issueSummary}")
-    }
-
-    val notification = NotificationCompat.Builder(this, CHANNEL_ALERT_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle(title)
-      .setContentText(body)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-      .setPriority(NotificationCompat.PRIORITY_MAX)
-      .setCategory(NotificationCompat.CATEGORY_CALL)
-      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-      .setAutoCancel(true)
-      .setOngoing(true)
-      .setContentIntent(openTaskPi)
-      .setFullScreenIntent(openTaskPi, true)
-      .addAction(0, "View Task", openTaskPi)
-      .addAction(0, "Silence Ring", silencePi)
-      .build()
-
-    nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, notification)
-  }
-
   companion object {
     const val CHANNEL_MONITOR_ID = "fixfly_vendor_monitor_bg"
     const val CHANNEL_ALERT_ID = "fixfly_vendor_task_ring"
@@ -270,10 +216,88 @@ class VendorAlertMonitorService : Service() {
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_NEW_TASKS = "extra_open_new_tasks"
 
-    private const val POLL_INTERVAL_MS = 15_000L
+    private const val POLL_INTERVAL_MS = 10_000L
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    fun triggerImmediateAlert(context: Context, signal: VendorAlertSignal) {
+      val appCtx = context.applicationContext
+      if (!VendorRingManager.claimSignalVersion(signal.signalVersion)) return
+      VendorRingManager.startRinging(appCtx, signal)
+      postHighPriorityTaskNotification(appCtx, signal)
+    }
+
+    private fun postHighPriorityTaskNotification(context: Context, signal: VendorAlertSignal) {
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL_ALERT_ID) == null) {
+        val alertChannel = NotificationChannel(
+          CHANNEL_ALERT_ID,
+          "New Task Assignment Ring",
+          NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+          description = "Loud incoming alert when Fixfly Admin assigns a new service task to you."
+          enableVibration(true)
+          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(alertChannel)
+      }
+
+      val openTaskIntent = Intent(context, VendorMainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        putExtra(EXTRA_SILENCE_RING, true)
+        putExtra(EXTRA_OPEN_TASK_ID, signal.latestTaskId)
+        putExtra(EXTRA_OPEN_NEW_TASKS, true)
+      }
+      val openTaskPi = PendingIntent.getActivity(
+        context,
+        2001,
+        openTaskIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+
+      val silenceIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
+        action = ACTION_SILENCE_RING
+      }
+      val silencePi = PendingIntent.getService(
+        context,
+        2002,
+        silenceIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+
+      val title = if (signal.latestBookingCode.isNotBlank()) {
+        "New Task Assigned: ${signal.latestBookingCode}"
+      } else {
+        "New Fixfly Task Assigned!"
+      }
+      val body = buildString {
+        append(signal.customerName.ifBlank { "Customer" })
+        if (signal.deviceSummary.isNotBlank()) append(" • ${signal.deviceSummary}")
+        if (signal.issueSummary.isNotBlank()) append(" — ${signal.issueSummary}")
+      }
+
+      val notification = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setPriority(NotificationCompat.PRIORITY_MAX)
+        .setCategory(NotificationCompat.CATEGORY_ALARM)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setOngoing(true)
+        .setContentIntent(openTaskPi)
+        .addAction(0, "View Task", openTaskPi)
+        .addAction(0, "Silence Ring", silencePi)
+        .build()
+
+      try {
+        nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, notification)
+      } catch (_: Exception) {
+      }
+    }
 
     fun start(context: Context) {
       val appCtx = context.applicationContext
