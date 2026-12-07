@@ -3320,6 +3320,27 @@ test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Comple
     assert.ok(vendorMainKt.includes('/vendor"') && vendorMainKt.includes('WebSettings.LOAD_NO_CACHE'), 'VendorMainActivity must load live /vendor with LOAD_NO_CACHE');
     assert.ok(vendorMainKt.includes('FixflyVendorNative') && vendorMainKt.includes('VendorAlertMonitorService.start'), 'VendorMainActivity must bridge live WebView session to background ringing service');
     assert.ok(vendorMainKt.includes('PickMultipleVisualMedia') && vendorMainKt.includes('onShowFileChooser'), 'VendorMainActivity must use zero-permission Android Photo Picker for reschedule photos');
+
+    // 7) Verify Fixfly Vendor live portal UI layout (Home New Tasks cards, slim Total Earning card, 5-tab bottom bar, no header logout, no Home test ring, My Profile Sign Out)
+    const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+    const publicVendorHtml = fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8');
+    const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+    const publicVendorJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8');
+    assert.equal(vendorHtml, publicVendorHtml, 'vendor.html and public/vendor.html must stay identical');
+    assert.equal(vendorJs, publicVendorJs, 'fixfly-vendor.js and public/fixfly-vendor.js must stay identical');
+
+    const tabLabels = ["label: 'New Task'", "label: 'Rescheduled'", "label: 'Completed'", "label: 'Earning'", "label: 'My Profile'"];
+    let lastTabIdx = -1;
+    for (const label of tabLabels) {
+      const idx = vendorJs.indexOf(label);
+      assert.ok(idx > lastTabIdx, `BOTTOM_TABS must include ${label} in exact order`);
+      lastTabIdx = idx;
+    }
+    assert.ok(vendorJs.includes('function renderHomeNewTasksView()') && vendorJs.includes('function renderAttractiveTaskCard('), 'Home page must render live New Tasks list in attractive cards');
+    assert.ok(vendorJs.includes('id="vd-earnings-card"') && vendorJs.includes('px-4 py-3'), 'Home page must render a slim Total Earning card');
+    assert.equal(vendorJs.includes('vh-logout-btn'), false, 'Header must NOT contain Sign Out / Logout button');
+    assert.equal(vendorJs.includes('vd-test-ring-btn'), false, 'Home page must NOT contain Test Ring card');
+    assert.ok(vendorJs.includes('function renderProfileView()') && vendorJs.includes('id="vp-logout-btn"'), 'My Profile must contain the Sign Out button');
   } finally {
     if (prevEndpointOverride === undefined) delete process.env.FAST2SMS_API_ENDPOINT_OVERRIDE;
     else process.env.FAST2SMS_API_ENDPOINT_OVERRIDE = prevEndpointOverride;

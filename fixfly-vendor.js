@@ -1,5 +1,6 @@
 /* ==========================================================================
    FIXFLY VENDOR — LIVE WEB PORTAL (Loaded inside Fixfly Vendor Android WebView)
+   Home = Slim Total Earning Card + Live New Tasks List + 5-Tab Bottom Bar
    100% Admin-Parity Complete / Reschedule / Cancel Task System + 50% Earnings
    Strict Server-Enforced Data Isolation (Zero Customer Phone/Email/WhatsApp)
    ========================================================================== */
@@ -18,62 +19,32 @@
     { code: '5_years', label: '5 Years' }
   ];
 
-  const BUCKET_META = {
-    new: {
-      key: 'new',
-      title: 'New Tasks',
-      subtitle: 'Assigned & active visits',
-      accentBg: 'bg-blue-50',
-      accentBorder: 'border-blue-200',
-      accentText: 'text-brandBlue',
-      badgeClass: 'bg-blue-100 text-blue-800 border-blue-200',
-      icon: '📋'
-    },
-    completed: {
-      key: 'completed',
-      title: 'Completed Tasks',
-      subtitle: 'Billed & 50% earned',
-      accentBg: 'bg-emerald-50',
-      accentBorder: 'border-emerald-200',
-      accentText: 'text-emerald-700',
-      badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-      icon: '✅'
-    },
-    rescheduled: {
-      key: 'rescheduled',
-      title: 'Rescheduled Tasks',
-      subtitle: 'Updated visit schedule',
-      accentBg: 'bg-amber-50',
-      accentBorder: 'border-amber-200',
-      accentText: 'text-amber-700',
-      badgeClass: 'bg-amber-100 text-amber-800 border-amber-200',
-      icon: '📅'
-    },
-    cancelled: {
-      key: 'cancelled',
-      title: 'Cancelled Tasks',
-      subtitle: 'Closed without visit',
-      accentBg: 'bg-rose-50',
-      accentBorder: 'border-rose-200',
-      accentText: 'text-rose-700',
-      badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
-      icon: '✕'
-    }
-  };
+  const BOTTOM_TABS = [
+    { key: 'new', label: 'New Task', icon: '📋' },
+    { key: 'rescheduled', label: 'Rescheduled', icon: '📅' },
+    { key: 'completed', label: 'Completed', icon: '✅' },
+    { key: 'earnings', label: 'Earning', icon: '💰' },
+    { key: 'profile', label: 'My Profile', icon: '👤' }
+  ];
 
   const state = {
     token: '',
     lastLoginId: '',
     engineer: null,
-    view: 'loading', // loading | login | dashboard | earnings | tasks | taskDetail
-    activeBucket: 'new',
+    view: 'loading', // loading | login | new | rescheduled | completed | earnings | profile | cancelled | taskDetail
+    returnView: 'new',
     selectedTaskId: '',
     dashboard: {
       earningsSummary: { totalBillingAmount: 0, totalEngineerEarning: 0, completedTasksCount: 0, earningPercent: 50 },
       taskCounts: { newTasks: 0, completedTasks: 0, rescheduledTasks: 0, cancelledTasks: 0 }
     },
     earningsReport: null,
-    tasks: [],
+    tasksByBucket: {
+      new: [],
+      rescheduled: [],
+      completed: [],
+      cancelled: []
+    },
     selectedTask: null,
     isLoading: false,
     errorMessage: '',
@@ -134,6 +105,13 @@
     } catch (_) {
       return String(iso);
     }
+  }
+
+  function initialsOf(name) {
+    const parts = String(name || 'FE').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'FE';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 
   function statusBadgeHtml(status) {
@@ -263,12 +241,7 @@
   }
 
   // ==================== DATA LOADERS ====================
-  async function loadDashboard(silent = false) {
-    if (!silent) {
-      state.isLoading = true;
-      state.errorMessage = '';
-      render();
-    }
+  async function loadDashboardSummary(silent = true) {
     try {
       const data = await apiRequest('/api/vendor?view=dashboard');
       state.engineer = data.engineer || state.engineer;
@@ -279,10 +252,43 @@
       if (state.token && state.engineer) {
         persistSession(state.token, state.engineer.loginId || state.lastLoginId, state.engineer.name);
       }
+      if (!silent) render();
+      return true;
+    } catch (err) {
+      if (err.status === 401) {
+        handleUnauthorized();
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  async function loadHomeNewTasks(silent = false) {
+    if (!silent) {
+      state.view = 'new';
+      state.returnView = 'new';
+      state.isLoading = true;
+      state.errorMessage = '';
+      render();
+    }
+    try {
+      const [dashData, tasksData] = await Promise.all([
+        apiRequest('/api/vendor?view=dashboard'),
+        apiRequest('/api/vendor?view=tasks&bucket=new')
+      ]);
+      state.engineer = dashData.engineer || state.engineer;
+      state.dashboard = {
+        earningsSummary: dashData.earningsSummary || state.dashboard.earningsSummary,
+        taskCounts: dashData.taskCounts || state.dashboard.taskCounts
+      };
+      state.tasksByBucket.new = Array.isArray(tasksData.tasks) ? tasksData.tasks : [];
+      if (state.token && state.engineer) {
+        persistSession(state.token, state.engineer.loginId || state.lastLoginId, state.engineer.name);
+      }
       state.isLoading = false;
       state.errorMessage = '';
       if (state.view === 'loading' || state.view === 'login') {
-        state.view = 'dashboard';
+        state.view = 'new';
       }
       render();
     } catch (err) {
@@ -291,19 +297,49 @@
         handleUnauthorized();
         return;
       }
-      state.errorMessage = err.message || 'Could not load dashboard.';
-      if (state.view === 'loading') state.view = 'dashboard';
+      state.errorMessage = err.message || 'Could not load new tasks.';
+      if (state.view === 'loading') state.view = 'new';
       render();
     }
   }
 
-  async function openEarnings() {
-    state.view = 'earnings';
+  async function openBucketTab(bucketKey) {
+    const valid = ['new', 'rescheduled', 'completed', 'cancelled'].includes(bucketKey) ? bucketKey : 'new';
+    if (valid === 'new') {
+      return loadHomeNewTasks(false);
+    }
+    state.view = valid;
+    state.returnView = valid;
     state.isLoading = true;
     state.errorMessage = '';
     render();
     try {
-      const data = await apiRequest('/api/vendor?view=earnings');
+      const [tasksData] = await Promise.all([
+        apiRequest(`/api/vendor?view=tasks&bucket=${encodeURIComponent(valid)}`),
+        loadDashboardSummary(true).catch(() => null)
+      ]);
+      state.tasksByBucket[valid] = Array.isArray(tasksData.tasks) ? tasksData.tasks : [];
+      state.isLoading = false;
+      render();
+    } catch (err) {
+      state.isLoading = false;
+      if (err.status === 401) return handleUnauthorized();
+      state.errorMessage = err.message || 'Failed to load tasks.';
+      render();
+    }
+  }
+
+  async function openEarningsTab() {
+    state.view = 'earnings';
+    state.returnView = 'earnings';
+    state.isLoading = true;
+    state.errorMessage = '';
+    render();
+    try {
+      const [data] = await Promise.all([
+        apiRequest('/api/vendor?view=earnings'),
+        loadDashboardSummary(true).catch(() => null)
+      ]);
       state.earningsReport = data;
       state.isLoading = false;
       render();
@@ -315,30 +351,30 @@
     }
   }
 
-  async function openBucket(bucketKey) {
-    state.activeBucket = BUCKET_META[bucketKey] ? bucketKey : 'new';
-    state.view = 'tasks';
-    state.isLoading = true;
+  async function openProfileTab() {
+    state.view = 'profile';
+    state.returnView = 'profile';
     state.errorMessage = '';
     render();
     try {
-      const data = await apiRequest(`/api/vendor?view=tasks&bucket=${encodeURIComponent(state.activeBucket)}`);
-      state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
-      state.isLoading = false;
-      render();
-    } catch (err) {
-      state.isLoading = false;
-      if (err.status === 401) return handleUnauthorized();
-      state.errorMessage = err.message || 'Failed to load tasks.';
-      render();
-    }
+      await loadDashboardSummary(false);
+    } catch (_) {}
   }
 
   async function openTaskDetail(bookingId) {
     if (!bookingId) return;
+    if (state.view !== 'taskDetail') {
+      state.returnView = state.view === 'loading' || state.view === 'login' ? 'new' : state.view;
+    }
     state.selectedTaskId = bookingId;
     state.view = 'taskDetail';
-    const cached = state.tasks.find(t => t.id === bookingId);
+    const allCached = [
+      ...(state.tasksByBucket.new || []),
+      ...(state.tasksByBucket.rescheduled || []),
+      ...(state.tasksByBucket.completed || []),
+      ...(state.tasksByBucket.cancelled || [])
+    ];
+    const cached = allCached.find(t => t.id === bookingId);
     if (cached) state.selectedTask = cached;
     state.isLoading = true;
     state.errorMessage = '';
@@ -356,12 +392,22 @@
     }
   }
 
+  async function refreshCurrentView() {
+    if (state.view === 'new') return loadHomeNewTasks(false);
+    if (state.view === 'rescheduled' || state.view === 'completed' || state.view === 'cancelled') {
+      return openBucketTab(state.view);
+    }
+    if (state.view === 'earnings') return openEarningsTab();
+    if (state.view === 'profile') return openProfileTab();
+    if (state.view === 'taskDetail') return openTaskDetail(state.selectedTaskId);
+  }
+
   async function logout() {
     try {
       await apiRequest('/api/vendor', { method: 'POST', body: { action: 'logout' } });
     } catch (_) {}
     state.engineer = null;
-    state.tasks = [];
+    state.tasksByBucket = { new: [], rescheduled: [], completed: [], cancelled: [] };
     state.selectedTask = null;
     state.earningsReport = null;
     persistSession('', state.lastLoginId, '');
@@ -388,7 +434,7 @@
             <p class="font-extrabold text-brandNavy">${esc(task.bookingCode)} • ${esc(task.customerName)}</p>
             <p class="text-[11px] text-slate-600 mt-0.5">${esc(task.deviceSummary || task.deviceCategory)} — ${esc(task.serviceType)}</p>
           </div>
-          <span class="px-2.5 py-1 rounded-full bg-white border border-blue-200 text-brandBlue font-extrabold text-[10px] shrink-0">Admin-Parity Invoice</span>
+          <span class="px-2.5 py-1 rounded-full bg-white border border-blue-200 text-brandBlue font-extrabold text-[10px] shrink-0">Paid Invoice</span>
         </div>
 
         <div>
@@ -577,7 +623,7 @@
           state.dashboard.earningsSummary = res.earningsSummary;
         }
         await Promise.all([
-          loadDashboard(true),
+          loadDashboardSummary(true),
           openTaskDetail(task.id)
         ]);
       } catch (err) {
@@ -741,7 +787,7 @@
         closeModal();
         showToast('Task rescheduled & customer notified via Email & WhatsApp.', 'success');
         await Promise.all([
-          loadDashboard(true),
+          loadDashboardSummary(true),
           openTaskDetail(task.id)
         ]);
       } catch (err) {
@@ -820,7 +866,7 @@
         closeModal();
         showToast('Task cancelled & customer notified via Email & WhatsApp.', 'success');
         await Promise.all([
-          loadDashboard(true),
+          loadDashboardSummary(true),
           openTaskDetail(task.id)
         ]);
       } catch (err) {
@@ -830,6 +876,145 @@
         showToast(err.message || 'Could not cancel task.', 'error');
       }
     });
+  }
+
+  // ==================== SHARED CHROME (HEADER + BOTTOM NAV) ====================
+  function renderHeader(title, subtitle, showBack = false) {
+    return `
+      <header class="sticky top-0 z-40 bg-brandNavy text-white shadow-md safe-top">
+        <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            ${showBack ? `
+              <button type="button" id="vh-back-btn" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-lg font-bold shrink-0" aria-label="Go back">←</button>
+            ` : `
+              <div class="bg-white rounded-xl px-2.5 py-1.5 shrink-0 shadow-sm">
+                <img src="/fixfly-logo-transparent.png" onerror="this.onerror=null;this.src='/fixfly-logo.png';" alt="Fixfly" class="h-5 w-auto object-contain">
+              </div>
+            `}
+            <div class="min-w-0">
+              <h1 class="text-base font-extrabold font-heading truncate leading-tight">${esc(title)}</h1>
+              ${subtitle ? `<p class="text-[11px] text-sky-200 font-medium truncate">${esc(subtitle)}</p>` : ''}
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" id="vh-refresh-btn" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-base font-bold" aria-label="Refresh">↻</button>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderBottomNav(activeKey) {
+    const counts = state.dashboard.taskCounts || {};
+    const badgeMap = {
+      new: Number(counts.newTasks || 0),
+      rescheduled: Number(counts.rescheduledTasks || 0)
+    };
+
+    return `
+      <nav id="vendor-bottom-nav" aria-label="Vendor navigation" class="fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-6px_24px_rgba(11,31,58,0.08)] safe-bottom">
+        <div class="max-w-2xl mx-auto grid grid-cols-5 h-16">
+          ${BOTTOM_TABS.map(tab => {
+            const isActive = activeKey === tab.key;
+            const badge = badgeMap[tab.key] || 0;
+            return `
+              <button type="button" data-nav-tab="${tab.key}" class="vendor-bnav-btn flex flex-col items-center justify-center gap-0.5 pt-1 text-slate-500 ${isActive ? 'is-active' : ''}">
+                <span class="bnav-pill"></span>
+                <span class="relative inline-flex items-center justify-center text-lg leading-none">
+                  ${tab.icon}
+                  ${badge > 0 ? `
+                    <span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full ${tab.key === 'new' ? 'bg-brandBlue' : 'bg-amber-500'} text-white text-[9px] font-extrabold flex items-center justify-center shadow-sm">
+                      ${badge > 99 ? '99+' : badge}
+                    </span>
+                  ` : ''}
+                </span>
+                <span class="text-[10px] font-extrabold tracking-tight leading-none mt-0.5">${tab.label}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </nav>
+    `;
+  }
+
+  function renderRingingBanner() {
+    if (!state.nativeRing.isRinging && !state.nativeRing.alert) return '';
+    const alert = state.nativeRing.alert || {};
+    return `
+      <div class="ring-pulse bg-rose-600 text-white rounded-3xl p-4 shadow-xl border border-rose-400 space-y-3">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-[10px] font-extrabold uppercase tracking-widest text-rose-100">🔔 New Task Assigned</p>
+            <h3 class="text-base font-extrabold font-heading mt-0.5 truncate">${esc(alert.latestBookingCode || 'Incoming Service Task')}</h3>
+            <p class="text-xs text-rose-50 mt-0.5">${esc(alert.customerName || 'Customer')} ${alert.deviceSummary ? '• ' + esc(alert.deviceSummary) : ''}</p>
+            ${alert.issueSummary ? `<p class="text-[11px] text-rose-100 mt-0.5 line-clamp-2">${esc(alert.issueSummary)}</p>` : ''}
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" id="vr-banner-open" data-task-id="${esc(alert.latestTaskId || '')}" class="flex-1 py-2.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs shadow-sm">
+            Open Task
+          </button>
+          <button type="button" id="vr-banner-silence" class="px-4 py-2.5 rounded-xl bg-rose-800 text-white font-bold text-xs">
+            Silence Ring
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAttractiveTaskCard(t, accentTone = 'blue') {
+    const stripClass = accentTone === 'amber'
+      ? 'border-l-amber-500'
+      : accentTone === 'emerald'
+        ? 'border-l-emerald-500'
+        : accentTone === 'rose'
+          ? 'border-l-rose-500'
+          : 'border-l-brandBlue';
+
+    return `
+      <button type="button" data-open-task="${esc(t.id)}" class="vt-open-btn vendor-card-tap w-full text-left bg-white rounded-3xl border border-slate-200/90 border-l-4 ${stripClass} shadow-[0_6px_20px_rgba(11,31,58,0.05)] hover:shadow-md hover:border-brandBlue/50 overflow-hidden">
+        <div class="p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-[11px] font-mono font-extrabold text-brandBlue bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-lg shrink-0">${esc(t.bookingCode)}</span>
+              ${t.invoiceNumber ? `<span class="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md truncate">${esc(t.invoiceNumber)}</span>` : ''}
+            </div>
+            ${statusBadgeHtml(t.status)}
+          </div>
+
+          <div>
+            <h3 class="text-base font-extrabold text-brandNavy font-heading leading-snug">${esc(t.customerName)}</h3>
+            <p class="text-xs font-semibold text-slate-600 mt-0.5">💻 ${esc(t.deviceSummary || t.deviceCategory)} • ${esc(t.serviceType)}</p>
+          </div>
+
+          <div class="bg-slate-50/90 border border-slate-100 rounded-2xl p-3 space-y-1.5 text-xs">
+            <p class="text-slate-700 font-medium leading-snug line-clamp-2">🛠 ${esc(t.issueDescription)}</p>
+            ${t.customerAddress ? `
+              <p class="text-[11px] text-slate-500 leading-snug line-clamp-2">📍 ${esc(t.customerAddress)}</p>
+            ` : ''}
+          </div>
+
+          ${t.adminAssignmentNote && t.status !== 'Completed' && t.status !== 'Cancelled' ? `
+            <div class="bg-blue-50/80 border border-blue-100 rounded-xl px-3 py-2 text-[11px] text-brandNavy font-semibold line-clamp-2">
+              📌 Admin Note: ${esc(t.adminAssignmentNote)}
+            </div>
+          ` : ''}
+
+          ${t.rescheduleNote && t.status === 'Rescheduled' ? `
+            <div class="bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-2 text-[11px] text-amber-900 font-semibold line-clamp-2">
+              🕒 Reason: ${esc(t.rescheduleNote)}
+            </div>
+          ` : ''}
+
+          <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+            <span class="font-semibold text-slate-500 truncate">🗓 ${esc(t.visitDateLabel || 'Flexible / Earliest')}${t.visitTime ? ' • ' + esc(t.visitTime) : ''}</span>
+            ${t.status === 'Completed'
+              ? `<span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-extrabold shrink-0">Earned ${inrExact(t.engineerEarning || 0)}</span>`
+              : `<span class="px-3 py-1 rounded-full bg-brandBlue text-white font-extrabold shrink-0 shadow-sm">Open Task →</span>`}
+          </div>
+        </div>
+      </button>
+    `;
   }
 
   // ==================== VIEWS ====================
@@ -887,79 +1072,14 @@
     `;
   }
 
-  function renderHeader(title, subtitle, showBack = false) {
-    return `
-      <header class="sticky top-0 z-40 bg-brandNavy text-white shadow-md safe-top">
-        <div class="max-w-2xl mx-auto px-4 py-3.5 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            ${showBack ? `
-              <button type="button" id="vh-back-btn" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-lg font-bold shrink-0" aria-label="Go back">←</button>
-            ` : `
-              <div class="bg-white rounded-xl px-2.5 py-1.5 shrink-0">
-                <img src="/fixfly-logo-transparent.png" onerror="this.onerror=null;this.src='/fixfly-logo.png';" alt="Fixfly" class="h-6 w-auto object-contain">
-              </div>
-            `}
-            <div class="min-w-0">
-              <h1 class="text-base font-extrabold font-heading truncate">${esc(title)}</h1>
-              ${subtitle ? `<p class="text-[11px] text-sky-200 font-medium truncate">${esc(subtitle)}</p>` : ''}
-            </div>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button" id="vh-refresh-btn" class="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-sm font-bold" aria-label="Refresh">↻</button>
-            ${!showBack ? `
-              <button type="button" id="vh-logout-btn" class="px-3 h-10 rounded-xl bg-white/10 hover:bg-rose-500/80 text-xs font-bold">Logout</button>
-            ` : ''}
-          </div>
-        </div>
-      </header>
-    `;
-  }
-
-  function renderRingingBanner() {
-    if (!state.nativeRing.isRinging && !state.nativeRing.alert) return '';
-    const alert = state.nativeRing.alert || {};
-    return `
-      <div class="ring-pulse bg-rose-600 text-white rounded-3xl p-4 shadow-xl border border-rose-400 space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <p class="text-[10px] font-extrabold uppercase tracking-widest text-rose-100">🔔 New Task Assigned</p>
-            <h3 class="text-base font-extrabold font-heading mt-0.5 truncate">${esc(alert.latestBookingCode || 'Incoming Service Task')}</h3>
-            <p class="text-xs text-rose-50 mt-0.5">${esc(alert.customerName || 'Customer')} ${alert.deviceSummary ? '• ' + esc(alert.deviceSummary) : ''}</p>
-            ${alert.issueSummary ? `<p class="text-[11px] text-rose-100 mt-0.5 line-clamp-2">${esc(alert.issueSummary)}</p>` : ''}
-          </div>
-        </div>
-        <div class="flex gap-2">
-          <button type="button" id="vr-banner-open" data-task-id="${esc(alert.latestTaskId || '')}" class="flex-1 py-2.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs shadow-sm">
-            Open Task
-          </button>
-          <button type="button" id="vr-banner-silence" class="px-4 py-2.5 rounded-xl bg-rose-800 text-white font-bold text-xs">
-            Silence Ring
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderDashboardView() {
+  function renderHomeNewTasksView() {
     const eng = state.engineer || {};
     const sum = state.dashboard.earningsSummary || {};
-    const counts = state.dashboard.taskCounts || {};
-    const native = getNativeBridge();
-    let monitorActive = false;
-    if (native) {
-      try { monitorActive = Boolean(native.isBackgroundMonitorActive()); } catch (_) {}
-    }
-
-    const buckets = [
-      { key: 'new', count: Number(counts.newTasks || 0) },
-      { key: 'completed', count: Number(counts.completedTasks || 0) },
-      { key: 'rescheduled', count: Number(counts.rescheduledTasks || 0) },
-      { key: 'cancelled', count: Number(counts.cancelledTasks || 0) }
-    ];
+    const newTasks = state.tasksByBucket.new || [];
 
     return `
       ${renderHeader('Fixfly Vendor', [eng.name, eng.city].filter(Boolean).join(' • ') || 'Service Engineer', false)}
-      <main class="max-w-2xl w-full mx-auto px-4 py-5 space-y-4 safe-bottom flex-1">
+      <main class="max-w-2xl w-full mx-auto px-4 pt-3.5 pb-with-bnav space-y-4 flex-1">
         ${renderRingingBanner()}
 
         ${state.errorMessage ? `
@@ -968,92 +1088,116 @@
           </div>
         ` : ''}
 
-        <!-- Prominent TOTAL EARNING Hero Card -->
-        <button type="button" id="vd-earnings-card" class="vendor-card-tap w-full text-left bg-gradient-to-br from-brandNavy via-[#0F3159] to-brandBlue text-white rounded-3xl p-5 shadow-xl border border-white/10">
-          <div class="flex items-start justify-between gap-3">
-            <div>
-              <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest bg-white/15 px-2.5 py-1 rounded-full text-sky-100">
-                💰 TOTAL EARNING (50% SHARE)
-              </span>
-              <div class="text-3xl sm:text-4xl font-extrabold font-heading mt-3 tracking-tight">${inrExact(sum.totalEngineerEarning || 0)}</div>
-              <p class="text-xs text-sky-100/90 mt-1">
-                ${Number(sum.completedTasksCount || 0)} Completed Tasks • Total Billing ${inrExact(sum.totalBillingAmount || 0)}
-              </p>
+        <!-- Slim, Compact TOTAL EARNING Card -->
+        <button type="button" id="vd-earnings-card" class="vendor-card-tap w-full text-left bg-gradient-to-r from-brandNavy via-[#0F3159] to-brandBlue text-white rounded-2xl px-4 py-3 shadow-md border border-white/10 flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-[10px] font-extrabold uppercase tracking-widest text-sky-200 leading-none">💰 Total Earning (50%)</p>
+            <div class="flex items-baseline gap-2 mt-1">
+              <span class="text-xl sm:text-2xl font-extrabold font-heading leading-none">${inrExact(sum.totalEngineerEarning || 0)}</span>
+              <span class="text-[11px] text-sky-100/85 font-semibold truncate">• ${Number(sum.completedTasksCount || 0)} Done</span>
             </div>
-            <span class="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center text-lg font-bold shrink-0">→</span>
           </div>
-          <div class="mt-4 pt-3 border-t border-white/15 flex items-center justify-between text-[11px] text-sky-100 font-semibold">
-            <span>Tap for full task-wise earnings ledger</span>
-            <span class="font-extrabold text-emerald-300">Verified 50%</span>
-          </div>
+          <span class="px-2.5 py-1.5 rounded-xl bg-white/15 text-[11px] font-extrabold text-emerald-300 shrink-0">Ledger →</span>
         </button>
 
-        <!-- 2x2 Task Bucket Grid -->
-        <div class="grid grid-cols-2 gap-3">
-          ${buckets.map(item => {
-            const meta = BUCKET_META[item.key];
-            return `
-              <button type="button" data-bucket="${meta.key}" class="vd-bucket-btn vendor-card-tap text-left bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm hover:border-brandBlue/50 flex flex-col justify-between min-h-[128px]">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="w-10 h-10 rounded-2xl ${meta.accentBg} border ${meta.accentBorder} flex items-center justify-center text-lg">${meta.icon}</span>
-                  <span class="text-2xl font-extrabold font-heading ${meta.accentText}">${item.count}</span>
-                </div>
-                <div class="mt-3">
-                  <p class="text-sm font-extrabold text-brandNavy">${meta.title}</p>
-                  <p class="text-[11px] text-slate-500 mt-0.5">${meta.subtitle}</p>
-                </div>
-              </button>
-            `;
-          }).join('')}
+        <!-- New Tasks Section Heading -->
+        <div class="flex items-center justify-between px-1">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-extrabold text-brandNavy font-heading uppercase tracking-wide">New Assigned Tasks</h2>
+            <span class="px-2 py-0.5 rounded-full bg-brandBlue text-white text-[11px] font-extrabold">${newTasks.length}</span>
+          </div>
+          <span class="text-[11px] font-semibold text-slate-400">Tap any card to update</span>
         </div>
 
-        <!-- Background Ring Status Strip -->
-        <div class="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full ${monitorActive ? 'bg-emerald-500' : 'bg-brandBlue'}"></span>
-              <p class="text-xs font-extrabold text-brandNavy">Background Task Ring ${monitorActive ? 'Active' : 'Ready'}</p>
-            </div>
-            <p class="text-[11px] text-slate-500 mt-0.5">Phone rings automatically when Admin assigns you a new task.</p>
+        <!-- Attractive New Tasks Cards List -->
+        ${state.isLoading ? `
+          <div class="bg-white rounded-3xl p-8 text-center space-y-2 border border-slate-200/80">
+            <div class="w-8 h-8 border-4 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
+            <p class="text-xs font-bold text-slate-500">Loading your assigned tasks...</p>
           </div>
-          ${native ? `
-            <button type="button" id="vd-test-ring-btn" class="px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-brandBlue font-extrabold text-xs shrink-0">
-              ${state.nativeRing.isRinging ? 'Silence' : '🔔 Test Ring'}
-            </button>
-          ` : ''}
-        </div>
+        ` : newTasks.length === 0 ? `
+          <div class="bg-white rounded-3xl p-8 text-center space-y-2 border border-slate-200/80 shadow-sm">
+            <div class="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-2xl mx-auto">📋</div>
+            <p class="text-sm font-extrabold text-brandNavy font-heading">No New Tasks Right Now</p>
+            <p class="text-xs text-slate-500">As soon as Fixfly Admin assigns a service visit to you, it will appear right here and ring automatically.</p>
+          </div>
+        ` : `
+          <div class="space-y-3">
+            ${newTasks.map(t => renderAttractiveTaskCard(t, 'blue')).join('')}
+          </div>
+        `}
       </main>
+      ${renderBottomNav('new')}
+    `;
+  }
+
+  function renderBucketTabView(bucketKey) {
+    const tasks = state.tasksByBucket[bucketKey] || [];
+    const cfg = bucketKey === 'rescheduled'
+      ? { title: 'Rescheduled Tasks', subtitle: `${tasks.length} rescheduled visit${tasks.length === 1 ? '' : 's'}`, icon: '📅', tone: 'amber', emptyTitle: 'No Rescheduled Tasks', emptyDesc: 'Tasks rescheduled to a new visit slot appear here.' }
+      : bucketKey === 'completed'
+        ? { title: 'Completed Tasks', subtitle: `${tasks.length} completed & billed`, icon: '✅', tone: 'emerald', emptyTitle: 'No Completed Tasks Yet', emptyDesc: 'Completed visits with generated invoices appear here.' }
+        : { title: 'Cancelled Tasks', subtitle: `${tasks.length} cancelled`, icon: '✕', tone: 'rose', emptyTitle: 'No Cancelled Tasks', emptyDesc: 'Cancelled tasks appear here for your reference.' };
+
+    const showBack = bucketKey === 'cancelled';
+
+    return `
+      ${renderHeader(cfg.title, cfg.subtitle, showBack)}
+      <main class="max-w-2xl w-full mx-auto px-4 pt-4 pb-with-bnav space-y-3 flex-1">
+        ${renderRingingBanner()}
+        ${state.errorMessage ? `
+          <div class="bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-2xl p-3.5">
+            ${esc(state.errorMessage)}
+          </div>
+        ` : ''}
+
+        ${state.isLoading ? `
+          <div class="bg-white rounded-3xl p-8 text-center text-xs font-bold text-slate-500">Loading tasks...</div>
+        ` : tasks.length === 0 ? `
+          <div class="bg-white rounded-3xl p-8 text-center space-y-2 border border-slate-200/80 shadow-sm">
+            <p class="text-2xl">${cfg.icon}</p>
+            <p class="text-sm font-extrabold text-brandNavy font-heading">${cfg.emptyTitle}</p>
+            <p class="text-xs text-slate-500">${cfg.emptyDesc}</p>
+          </div>
+        ` : `
+          <div class="space-y-3">
+            ${tasks.map(t => renderAttractiveTaskCard(t, cfg.tone)).join('')}
+          </div>
+        `}
+      </main>
+      ${renderBottomNav(bucketKey === 'cancelled' ? 'profile' : bucketKey)}
     `;
   }
 
   function renderEarningsView() {
     const rep = state.earningsReport || {
-      totalBillingAmount: 0,
-      totalEngineerEarning: 0,
-      completedTasksCount: 0,
+      totalBillingAmount: state.dashboard.earningsSummary.totalBillingAmount || 0,
+      totalEngineerEarning: state.dashboard.earningsSummary.totalEngineerEarning || 0,
+      completedTasksCount: state.dashboard.earningsSummary.completedTasksCount || 0,
       earningPercent: 50,
       items: []
     };
     const items = Array.isArray(rep.items) ? rep.items : [];
 
     return `
-      ${renderHeader('Total Earning Details', 'Verified 50% Engineer Share Ledger', true)}
-      <main class="max-w-2xl w-full mx-auto px-4 py-5 space-y-4 safe-bottom flex-1">
-        <div class="bg-gradient-to-br from-brandNavy to-brandBlue text-white rounded-3xl p-5 shadow-lg">
-          <p class="text-[10px] font-extrabold uppercase tracking-widest text-sky-200">Total Verified Engineer Earning</p>
-          <p class="text-3xl font-extrabold font-heading mt-1">${inrExact(rep.totalEngineerEarning || 0)}</p>
-          <div class="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-white/15 text-center">
+      ${renderHeader('Earning Ledger', 'Verified 50% Engineer Share', false)}
+      <main class="max-w-2xl w-full mx-auto px-4 pt-4 pb-with-bnav space-y-4 flex-1">
+        <div class="bg-gradient-to-br from-brandNavy via-[#0F3159] to-brandBlue text-white rounded-3xl p-4 shadow-lg">
+          <div class="flex items-center justify-between gap-2">
             <div>
-              <p class="text-[10px] text-sky-200">Total Billing</p>
-              <p class="text-sm font-extrabold">${inrExact(rep.totalBillingAmount || 0)}</p>
+              <p class="text-[10px] font-extrabold uppercase tracking-widest text-sky-200">Total Verified Earning</p>
+              <p class="text-2xl sm:text-3xl font-extrabold font-heading mt-0.5">${inrExact(rep.totalEngineerEarning || 0)}</p>
             </div>
-            <div>
-              <p class="text-[10px] text-sky-200">Completed</p>
-              <p class="text-sm font-extrabold">${Number(rep.completedTasksCount || 0)}</p>
+            <span class="px-3 py-1 rounded-full bg-emerald-400/20 border border-emerald-300/40 text-emerald-200 text-xs font-extrabold">${Number(rep.earningPercent || 50)}% Share</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-white/15 text-xs">
+            <div class="bg-white/10 rounded-xl px-3 py-2">
+              <span class="text-[10px] text-sky-200 block">Total Billing</span>
+              <span class="font-extrabold">${inrExact(rep.totalBillingAmount || 0)}</span>
             </div>
-            <div>
-              <p class="text-[10px] text-sky-200">Share</p>
-              <p class="text-sm font-extrabold text-emerald-300">${Number(rep.earningPercent || 50)}%</p>
+            <div class="bg-white/10 rounded-xl px-3 py-2">
+              <span class="text-[10px] text-sky-200 block">Completed Tasks</span>
+              <span class="font-extrabold">${Number(rep.completedTasksCount || 0)}</span>
             </div>
           </div>
         </div>
@@ -1095,56 +1239,109 @@
           </div>
         `}
       </main>
+      ${renderBottomNav('earnings')}
     `;
   }
 
-  function renderTaskListView() {
-    const meta = BUCKET_META[state.activeBucket] || BUCKET_META.new;
-    return `
-      ${renderHeader(meta.title, `${state.tasks.length} task${state.tasks.length === 1 ? '' : 's'}`, true)}
-      <main class="max-w-2xl w-full mx-auto px-4 py-4 space-y-3 safe-bottom flex-1">
-        <!-- Quick Bucket Switcher Pills -->
-        <div class="flex gap-2 overflow-x-auto pb-1">
-          ${Object.values(BUCKET_META).map(b => `
-            <button type="button" data-bucket="${b.key}" class="vd-bucket-btn px-3.5 py-2 rounded-full text-xs font-extrabold whitespace-nowrap border transition ${
-              b.key === state.activeBucket
-                ? 'bg-brandNavy text-white border-brandNavy'
-                : 'bg-white text-slate-600 border-slate-200'
-            }">${b.icon} ${b.title.replace(' Tasks', '')}</button>
-          `).join('')}
-        </div>
+  function renderProfileView() {
+    const eng = state.engineer || {};
+    const counts = state.dashboard.taskCounts || {};
+    const sum = state.dashboard.earningsSummary || {};
+    const native = getNativeBridge();
+    let monitorActive = false;
+    if (native) {
+      try { monitorActive = Boolean(native.isBackgroundMonitorActive()); } catch (_) {}
+    }
 
-        ${state.isLoading ? `
-          <div class="bg-white rounded-3xl p-8 text-center text-xs font-bold text-slate-500">Loading tasks...</div>
-        ` : state.tasks.length === 0 ? `
-          <div class="bg-white rounded-3xl p-8 text-center space-y-2 border border-slate-200">
-            <p class="text-2xl">${meta.icon}</p>
-            <p class="text-sm font-extrabold text-brandNavy">No ${meta.title}</p>
-            <p class="text-xs text-slate-500">Tasks assigned to you in this category will appear here.</p>
+    return `
+      ${renderHeader('My Profile', 'Fixfly Engineer Account', false)}
+      <main class="max-w-2xl w-full mx-auto px-4 pt-4 pb-with-bnav space-y-4 flex-1">
+        <!-- Engineer Identity Card -->
+        <section class="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-4">
+          <div class="flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-brandNavy to-brandBlue text-white font-heading font-extrabold text-lg flex items-center justify-center shadow-md shrink-0">
+              ${esc(initialsOf(eng.name))}
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="text-lg font-extrabold text-brandNavy font-heading truncate">${esc(eng.name || 'Fixfly Engineer')}</h2>
+                <span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold">● Active</span>
+              </div>
+              <p class="text-xs font-semibold text-slate-500 mt-0.5">${esc(eng.specialty || 'Laptop & Computer Service Engineer')}</p>
+            </div>
           </div>
-        ` : state.tasks.map(t => `
-          <button type="button" data-open-task="${esc(t.id)}" class="vt-open-btn vendor-card-tap w-full text-left bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-mono font-extrabold text-brandBlue bg-blue-50 px-2.5 py-0.5 rounded-lg">${esc(t.bookingCode)}</span>
-              ${statusBadgeHtml(t.status)}
+
+          <div class="grid grid-cols-2 gap-2.5 bg-slate-50 rounded-2xl p-3.5 text-xs">
+            <div>
+              <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Registered Mobile</span>
+              <span class="font-bold text-brandNavy mt-0.5 block">${esc(eng.phone || eng.loginId || '—')}</span>
             </div>
             <div>
-              <h3 class="text-base font-extrabold text-brandNavy">${esc(t.customerName)}</h3>
-              <p class="text-xs font-semibold text-slate-600 mt-0.5">💻 ${esc(t.deviceSummary || t.deviceCategory)} • ${esc(t.serviceType)}</p>
-              <p class="text-xs text-slate-500 mt-1 line-clamp-2">${esc(t.issueDescription)}</p>
+              <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Service City</span>
+              <span class="font-bold text-brandNavy mt-0.5 block">${esc(eng.city || 'All Zones')}</span>
             </div>
-            ${t.customerAddress ? `
-              <p class="text-[11px] text-slate-500 bg-slate-50 rounded-xl px-3 py-2">📍 ${esc(t.customerAddress)}</p>
-            ` : ''}
-            <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-              <span>🗓 ${esc(t.visitDateLabel || 'Earliest')}${t.visitTime ? ' • ' + esc(t.visitTime) : ''}</span>
-              ${t.status === 'Completed'
-                ? `<span class="font-extrabold text-emerald-700">Earned ${inrExact(t.engineerEarning || 0)}</span>`
-                : `<span class="font-bold text-brandBlue">Open →</span>`}
+          </div>
+
+          <div class="grid grid-cols-4 gap-2 text-center">
+            <div class="bg-blue-50/70 border border-blue-100 rounded-2xl p-2.5">
+              <p class="text-base font-extrabold text-brandBlue font-heading">${Number(counts.newTasks || 0)}</p>
+              <p class="text-[10px] font-bold text-slate-500">New</p>
             </div>
+            <div class="bg-amber-50/70 border border-amber-100 rounded-2xl p-2.5">
+              <p class="text-base font-extrabold text-amber-700 font-heading">${Number(counts.rescheduledTasks || 0)}</p>
+              <p class="text-[10px] font-bold text-slate-500">Resched.</p>
+            </div>
+            <div class="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-2.5">
+              <p class="text-base font-extrabold text-emerald-700 font-heading">${Number(counts.completedTasks || 0)}</p>
+              <p class="text-[10px] font-bold text-slate-500">Done</p>
+            </div>
+            <div class="bg-rose-50/70 border border-rose-100 rounded-2xl p-2.5">
+              <p class="text-base font-extrabold text-rose-700 font-heading">${Number(counts.cancelledTasks || 0)}</p>
+              <p class="text-[10px] font-bold text-slate-500">Cancelled</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Account Shortcuts -->
+        <section class="bg-white rounded-3xl border border-slate-200/90 shadow-sm divide-y divide-slate-100 overflow-hidden">
+          <button type="button" id="vp-open-cancelled" class="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-slate-50">
+            <div>
+              <p class="text-sm font-extrabold text-brandNavy">✕ Cancelled Tasks</p>
+              <p class="text-[11px] text-slate-500">View ${Number(counts.cancelledTasks || 0)} cancelled task records</p>
+            </div>
+            <span class="text-slate-400 font-bold">→</span>
           </button>
-        `).join('')}
+
+          <button type="button" id="vp-open-earnings" class="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-slate-50">
+            <div>
+              <p class="text-sm font-extrabold text-brandNavy">💰 Total Earning Ledger</p>
+              <p class="text-[11px] text-slate-500">${inrExact(sum.totalEngineerEarning || 0)} verified 50% engineer share</p>
+            </div>
+            <span class="text-slate-400 font-bold">→</span>
+          </button>
+
+          ${native ? `
+            <div class="px-5 py-4 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full ${monitorActive ? 'bg-emerald-500' : 'bg-brandBlue'}"></span>
+                  <p class="text-sm font-extrabold text-brandNavy">Background Task Ring ${monitorActive ? 'Active' : 'Ready'}</p>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-0.5">Auto-rings your phone when Admin assigns a task.</p>
+              </div>
+              <button type="button" id="vp-test-ring-btn" class="px-3.5 py-2 rounded-xl bg-blue-50 border border-blue-200 text-brandBlue font-extrabold text-xs shrink-0">
+                ${state.nativeRing.isRinging ? 'Silence' : '🔔 Test Ring'}
+              </button>
+            </div>
+          ` : ''}
+        </section>
+
+        <!-- Sign Out Button (Exclusively inside My Profile) -->
+        <button type="button" id="vp-logout-btn" class="vendor-card-tap w-full py-3.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-extrabold text-sm shadow-sm">
+          Sign Out of Fixfly Vendor
+        </button>
       </main>
+      ${renderBottomNav('profile')}
     `;
   }
 
@@ -1214,7 +1411,7 @@
           ` : ''}
         </section>
 
-        <!-- Action Buttons (Same Task Closing / Reschedule / Cancel System as Admin) -->
+        <!-- Action Buttons (100% Admin-Parity Complete / Reschedule / Cancel) -->
         ${canAct ? `
           <section class="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm space-y-3">
             <p class="text-xs font-extrabold text-brandNavy">Task Actions</p>
@@ -1310,25 +1507,38 @@
       return;
     }
 
-    if (state.view === 'dashboard') {
-      root.innerHTML = renderDashboardView();
+    if (state.view === 'new') {
+      root.innerHTML = renderHomeNewTasksView();
       bindHeaderEvents();
-      bindDashboardEvents();
+      bindBottomNavEvents();
+      bindHomeEvents();
+      bindRingingBannerEvents();
+      bindTaskOpenButtons();
+      return;
+    }
+
+    if (state.view === 'rescheduled' || state.view === 'completed' || state.view === 'cancelled') {
+      root.innerHTML = renderBucketTabView(state.view);
+      bindHeaderEvents();
+      bindBottomNavEvents();
+      bindRingingBannerEvents();
+      bindTaskOpenButtons();
       return;
     }
 
     if (state.view === 'earnings') {
       root.innerHTML = renderEarningsView();
       bindHeaderEvents();
+      bindBottomNavEvents();
       bindTaskOpenButtons();
       return;
     }
 
-    if (state.view === 'tasks') {
-      root.innerHTML = renderTaskListView();
+    if (state.view === 'profile') {
+      root.innerHTML = renderProfileView();
       bindHeaderEvents();
-      bindBucketButtons();
-      bindTaskOpenButtons();
+      bindBottomNavEvents();
+      bindProfileEvents();
       return;
     }
 
@@ -1365,8 +1575,7 @@
           });
           state.engineer = data.engineer;
           persistSession(data.token, loginId, data.engineer && data.engineer.name);
-          state.view = 'dashboard';
-          await loadDashboard(false);
+          await loadHomeNewTasks(false);
           showToast(`Welcome, ${(data.engineer && data.engineer.name) || 'Engineer'}!`, 'success');
         } catch (err) {
           state.errorMessage = err.message || 'Sign in failed.';
@@ -1383,22 +1592,19 @@
     }
     const refreshBtn = document.getElementById('vh-refresh-btn');
     if (refreshBtn) {
-      refreshBtn.addEventListener('click', () => {
-        if (state.view === 'dashboard') loadDashboard(false);
-        else if (state.view === 'earnings') openEarnings();
-        else if (state.view === 'tasks') openBucket(state.activeBucket);
-        else if (state.view === 'taskDetail') openTaskDetail(state.selectedTaskId);
-      });
-    }
-    const logoutBtn = document.getElementById('vh-logout-btn');
-    if (logoutBtn) {
-      logoutBtn.addEventListener('click', logout);
+      refreshBtn.addEventListener('click', () => refreshCurrentView());
     }
   }
 
-  function bindBucketButtons() {
-    document.querySelectorAll('.vd-bucket-btn').forEach(btn => {
-      btn.addEventListener('click', () => openBucket(btn.getAttribute('data-bucket')));
+  function bindBottomNavEvents() {
+    document.querySelectorAll('[data-nav-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tab = btn.getAttribute('data-nav-tab');
+        if (tab === 'new') loadHomeNewTasks(false);
+        else if (tab === 'rescheduled' || tab === 'completed') openBucketTab(tab);
+        else if (tab === 'earnings') openEarningsTab();
+        else if (tab === 'profile') openProfileTab();
+      });
     });
   }
 
@@ -1408,24 +1614,12 @@
     });
   }
 
-  function bindDashboardEvents() {
+  function bindHomeEvents() {
     const earnCard = document.getElementById('vd-earnings-card');
-    if (earnCard) earnCard.addEventListener('click', openEarnings);
+    if (earnCard) earnCard.addEventListener('click', openEarningsTab);
+  }
 
-    bindBucketButtons();
-
-    const testRingBtn = document.getElementById('vd-test-ring-btn');
-    if (testRingBtn) {
-      testRingBtn.addEventListener('click', () => {
-        const native = getNativeBridge();
-        if (!native) return;
-        try {
-          if (state.nativeRing.isRinging) native.silenceRing();
-          else native.testRing();
-        } catch (_) {}
-      });
-    }
-
+  function bindRingingBannerEvents() {
     const bannerOpen = document.getElementById('vr-banner-open');
     if (bannerOpen) {
       bannerOpen.addEventListener('click', () => {
@@ -1434,7 +1628,7 @@
         const taskId = bannerOpen.getAttribute('data-task-id');
         state.nativeRing = { isRinging: false, alert: null };
         if (taskId) openTaskDetail(taskId);
-        else openBucket('new');
+        else loadHomeNewTasks(false);
       });
     }
 
@@ -1447,6 +1641,29 @@
         render();
       });
     }
+  }
+
+  function bindProfileEvents() {
+    const cancelledBtn = document.getElementById('vp-open-cancelled');
+    if (cancelledBtn) cancelledBtn.addEventListener('click', () => openBucketTab('cancelled'));
+
+    const earningsBtn = document.getElementById('vp-open-earnings');
+    if (earningsBtn) earningsBtn.addEventListener('click', openEarningsTab);
+
+    const testRingBtn = document.getElementById('vp-test-ring-btn');
+    if (testRingBtn) {
+      testRingBtn.addEventListener('click', () => {
+        const native = getNativeBridge();
+        if (!native) return;
+        try {
+          if (state.nativeRing.isRinging) native.silenceRing();
+          else native.testRing();
+        } catch (_) {}
+      });
+    }
+
+    const logoutBtn = document.getElementById('vp-logout-btn');
+    if (logoutBtn) logoutBtn.addEventListener('click', logout);
   }
 
   function bindTaskDetailEvents() {
@@ -1466,13 +1683,18 @@
       return true;
     }
     if (state.view === 'taskDetail') {
-      openBucket(state.activeBucket);
+      const target = state.returnView || 'new';
+      if (target === 'earnings') openEarningsTab();
+      else if (target === 'profile') openProfileTab();
+      else openBucketTab(target);
       return true;
     }
-    if (state.view === 'tasks' || state.view === 'earnings') {
-      state.view = 'dashboard';
-      loadDashboard(true);
-      render();
+    if (state.view === 'cancelled') {
+      openProfileTab();
+      return true;
+    }
+    if (state.view === 'rescheduled' || state.view === 'completed' || state.view === 'earnings' || state.view === 'profile') {
+      loadHomeNewTasks(false);
       return true;
     }
     return false;
@@ -1492,18 +1714,18 @@
         isRinging: Boolean(isRinging),
         alert: parsed
       };
-      if (state.view === 'dashboard') {
+      if (state.view === 'new' || state.view === 'profile') {
         render();
-        if (parsed && parsed.latestTaskId) loadDashboard(true);
+        if (parsed && parsed.latestTaskId && state.view === 'new') loadHomeNewTasks(true);
       }
     },
     onNativeTaskAlert(taskId, openNewTasks) {
       if (!state.token) return;
-      loadDashboard(true);
       if (taskId) {
+        loadHomeNewTasks(true);
         openTaskDetail(String(taskId));
       } else if (openNewTasks) {
-        openBucket('new');
+        loadHomeNewTasks(false);
       }
     }
   };
@@ -1521,7 +1743,7 @@
 
     readSavedStorage();
     if (state.token) {
-      loadDashboard(false);
+      loadHomeNewTasks(false);
     } else {
       state.view = 'login';
       render();

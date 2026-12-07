@@ -44,10 +44,20 @@
       50% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
     }
     .ring-pulse { animation: ringPulse 1.4s infinite; }
-    .vendor-card-tap { transition: transform 0.14s ease, box-shadow 0.18s ease; }
+    .vendor-card-tap { transition: transform 0.14s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
     .vendor-card-tap:active { transform: scale(0.985); }
+    .vendor-bnav-btn { position: relative; transition: color 0.18s ease, transform 0.14s ease; }
+    .vendor-bnav-btn:active { transform: scale(0.92); }
+    .vendor-bnav-btn .bnav-pill {
+      position: absolute; top: 0; left: 50%; transform: translateX(-50%) scaleX(0);
+      width: 28px; height: 3px; border-radius: 9999px; background: #087CD6;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .vendor-bnav-btn.is-active { color: #087CD6 !important; }
+    .vendor-bnav-btn.is-active .bnav-pill { transform: translateX(-50%) scaleX(1); }
     .safe-top { padding-top: env(safe-area-inset-top, 0px); }
-    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 16px); }
+    .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 12px); }
+    .pb-with-bnav { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   </style>
 </head>
 <body class="bg-[#F4F7FB] text-slate-900 antialiased min-h-screen flex flex-col">
@@ -63,7 +73,7 @@
   </div>
 
   <!-- Toast Stack -->
-  <div id="vendor-toast-root" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-md pointer-events-none space-y-2"></div>
+  <div id="vendor-toast-root" class="fixed bottom-24 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-md pointer-events-none space-y-2"></div>
 
   <!-- Modal Root (100% Admin-Parity Complete / Reschedule / Cancel Sheets) -->
   <div id="vendor-modal-root" class="hidden fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto">
@@ -76,7 +86,7 @@
     </div>
   </div>
 
-  <script src="/cloudinary-config.js?v=20261207a"></script>
-  <script src="/fixfly-vendor.js?v=20261207a"></script>
+  <script src="/cloudinary-config.js?v=20261207b"></script>
+  <script src="/fixfly-vendor.js?v=20261207b"></script>
 </body>
 </html>
