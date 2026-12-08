@@ -228,8 +228,8 @@ async function getEngineerEarningsReport(engineerId) {
   }
 
   const [ledgerRows, allBookings] = await Promise.all([
-    db.listCollection('engineerEarnings', e => e && e.engineerId === cleanEngId),
-    db.listCollection('bookings', b => b && b.assignedEngineerId === cleanEngId)
+    db.queryWhere('engineerEarnings', 'engineerId', cleanEngId),
+    db.queryWhere('bookings', 'assignedEngineerId', cleanEngId)
   ]);
 
   const bookingById = new Map();

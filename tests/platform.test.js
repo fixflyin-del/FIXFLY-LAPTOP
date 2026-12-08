@@ -3624,3 +3624,70 @@ test('37. View My Booking infinite-loading fix (no recursive navigate loop), 3 s
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
 });
+
+test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-read ping auth, indexed queryWhere, tiered doc/subcollection cache, and zero duplicate/background polling', async () => {
+  // 1) Public SEO endpoints (/api/public & /api/blogs) must emit Edge CDN Cache-Control with s-maxage
+  const pubResp = await fetch(`${baseUrl}/api/public`);
+  assert.equal(pubResp.status, 200);
+  const pubCc = pubResp.headers.get('cache-control') || '';
+  assert.ok(pubCc.includes('public') && pubCc.includes('s-maxage=900'), `GET /api/public must send CDN Cache-Control, got: ${pubCc}`);
+
+  const blogsResp = await fetch(`${baseUrl}/api/blogs`);
+  assert.equal(blogsResp.status, 200);
+  const blogsCc = blogsResp.headers.get('cache-control') || '';
+  assert.ok(blogsCc.includes('public') && blogsCc.includes('s-maxage=900'), `GET /api/blogs must send CDN Cache-Control, got: ${blogsCc}`);
+
+  // 2) Vendor ping fast path must emit private max-age header and work with JWT without reading engineers doc
+  const authLib = require('../api/_lib/auth');
+  const fastPingToken = authLib.signVendorSessionToken({
+    id: 'eng_jwt_fastpath_only',
+    name: 'Fast Ping Engineer',
+    loginId: '9988112233'
+  });
+  const fastPingResp = await fetch(`${baseUrl}/api/vendor?view=ping`, {
+    headers: { Authorization: `Bearer ${fastPingToken}` }
+  });
+  assert.equal(fastPingResp.status, 200);
+  const pingCc = fastPingResp.headers.get('cache-control') || '';
+  assert.ok(pingCc.includes('private') && pingCc.includes('max-age=20'), `GET /api/vendor?view=ping must include private max-age=20, got: ${pingCc}`);
+  const fastPingBody = await fastPingResp.json();
+  assert.equal(fastPingBody.ok, true);
+  assert.equal(fastPingBody.engineerId, 'eng_jwt_fastpath_only');
+
+  // 3) Verify db.queryWhere works accurately in runtime
+  const dbLib = require('../api/_lib/db');
+  assert.equal(typeof dbLib.queryWhere, 'function', 'db.queryWhere must be exported');
+  const qRes = await dbLib.queryWhere('bookings', 'customerEmail', 'rohan.clicker@example.com');
+  assert.ok(Array.isArray(qRes) && qRes.some(b => b.customerName === 'Rohan Email Clicker'), 'db.queryWhere must return matching bookings');
+
+  // 4) Verify db.js implements tiered TTLs, subcollection caching, doc caching for all collections, zero read-after-write, and quota circuit-breaker
+  const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+  assert.ok(dbJs.includes('STATIC_CACHE_TTL_MS = 600000'), 'Static collections must use 10-min TTL');
+  assert.ok(dbJs.includes('OPERATIONAL_CACHE_TTL_MS = 180000'), 'Operational collections must use 3-min TTL');
+  assert.ok(dbJs.includes('SIGNAL_CACHE_TTL_MS = 30000'), 'Signal collection must use 30s TTL');
+  assert.ok(dbJs.includes('QUOTA_COOLDOWN_MS') && dbJs.includes('isQuotaCooldownActive'), 'db.js must enforce quota cooldown circuit-breaker');
+  assert.ok(dbJs.includes('subCollectionCache') && dbJs.includes('queryCache') && dbJs.includes('inFlightDocs'), 'db.js must cache docs, queries, and subcollections with in-flight dedupe');
+  assert.ok(dbJs.includes('0 extra Firestore reads!'), 'setDoc/setSubDoc must avoid redundant read-after-write');
+
+  // 5) Verify fixfly-app.js has ZERO background setInterval polling on My Bookings
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.equal(appJs.includes('setInterval('), false, 'fixfly-app.js must NOT contain any background setInterval polling');
+
+  // 6) Verify fixfly-vendor.js skips duplicate JS polling when inside native APK, throttles browser ping to 45s visible-only, and backs off on 429
+  const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+  assert.ok(vendorJs.includes('if (getNativeBridge()) return;'), 'fixfly-vendor.js must skip duplicate JS setInterval when native Android service is active');
+  assert.ok(vendorJs.includes('WEB_PING_INTERVAL_MS = 45000') && vendorJs.includes("document.visibilityState !== 'visible'"), 'Standalone browser ping must be visibility-gated at 45s');
+  assert.ok(vendorJs.includes('PING_QUOTA_BACKOFF_MS') && vendorJs.includes('err.status === 429'), 'fixfly-vendor.js must back off on HTTP 429');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8'));
+
+  // 7) Verify Android VendorAlertMonitorService uses adaptive 45s daytime / 3-min night / 15-min 429 backoff
+  const monitorKt = fs.readFileSync(
+    path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'),
+    'utf8'
+  );
+  assert.ok(monitorKt.includes('POLL_INTERVAL_MS = 45_000L'), 'VendorAlertMonitorService must use 45s daytime polling');
+  assert.ok(monitorKt.includes('NIGHT_POLL_INTERVAL_MS = 180_000L'), 'VendorAlertMonitorService must use 3-min quiet night polling');
+  assert.ok(monitorKt.includes('QUOTA_BACKOFF_MS = 900_000L') && monitorKt.includes('apiErr.statusCode == 429'), 'VendorAlertMonitorService must back off 15 min on HTTP 429');
+});
+

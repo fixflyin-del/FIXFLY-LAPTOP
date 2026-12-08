@@ -35,7 +35,7 @@ async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBo
       : Promise.resolve(null),
     claimsByBookingId
       ? Promise.resolve(claimsByBookingId.get(booking.id) || [])
-      : db.listCollection('warrantyClaims', c => c.bookingId === booking.id),
+      : db.queryWhere('warrantyClaims', 'bookingId', booking.id),
     includePrivateAdmin
       ? db.listSubCollection('bookings', booking.id, 'privateAdmin')
       : Promise.resolve(null)
@@ -113,21 +113,27 @@ async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBo
 
 async function hydrateBookingsBatch(rows, { includePrivateAdmin = false } = {}) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
-  const needInvoices = rows.some(b => b && b.invoiceId);
-  const [allClaims, allInvoices] = await Promise.all([
-    db.listCollection('warrantyClaims'),
-    needInvoices ? db.listCollection('invoices') : Promise.resolve([])
-  ]);
+  // For small batches (e.g. a single customer's 1-5 bookings), avoid full-collection scans
+  // of warrantyClaims & invoices; hydrateBooking will fetch only the needed docs via getDoc/queryWhere.
+  let claimsByBookingId = null;
+  let invoicesById = null;
+  if (rows.length > 5) {
+    const needInvoices = rows.some(b => b && b.invoiceId);
+    const [allClaims, allInvoices] = await Promise.all([
+      db.listCollection('warrantyClaims'),
+      needInvoices ? db.listCollection('invoices') : Promise.resolve([])
+    ]);
 
-  const claimsByBookingId = new Map();
-  for (const c of allClaims) {
-    if (!c || !c.bookingId) continue;
-    if (!claimsByBookingId.has(c.bookingId)) claimsByBookingId.set(c.bookingId, []);
-    claimsByBookingId.get(c.bookingId).push(c);
-  }
-  const invoicesById = new Map();
-  for (const inv of allInvoices) {
-    if (inv && inv.id) invoicesById.set(inv.id, inv);
+    claimsByBookingId = new Map();
+    for (const c of allClaims) {
+      if (!c || !c.bookingId) continue;
+      if (!claimsByBookingId.has(c.bookingId)) claimsByBookingId.set(c.bookingId, []);
+      claimsByBookingId.get(c.bookingId).push(c);
+    }
+    invoicesById = new Map();
+    for (const inv of allInvoices) {
+      if (inv && inv.id) invoicesById.set(inv.id, inv);
+    }
   }
 
   // Bounded concurrency (batch of 8) to keep Firestore RPC latency low and prevent timeouts
@@ -277,6 +283,35 @@ function customerOwnsBooking(booking, session) {
   return false;
 }
 
+async function findCustomerBookingsIndexed(session, extraBookingId = null) {
+  if (!session) return [];
+  const queries = [];
+  if (extraBookingId) {
+    queries.push(db.getDoc('bookings', extraBookingId).then(d => (d ? [d] : [])));
+  }
+  if (session.customerId) {
+    queries.push(db.queryWhere('bookings', 'customerId', session.customerId));
+  }
+  const phoneE164 = String(session.phoneE164 || '').trim();
+  if (phoneE164) {
+    queries.push(db.queryWhere('bookings', 'customerPhoneE164', phoneE164));
+  }
+  const emailLower = String(session.email || '').trim().toLowerCase();
+  if (emailLower) {
+    queries.push(db.queryWhere('bookings', 'customerEmail', emailLower));
+  }
+  const results = await Promise.all(queries);
+  const byId = new Map();
+  for (const arr of results) {
+    for (const b of (arr || [])) {
+      if (b && b.id && (b.id === extraBookingId || customerOwnsBooking(b, session))) {
+        byId.set(b.id, b);
+      }
+    }
+  }
+  return Array.from(byId.values());
+}
+
 module.exports = async function handler(req, res) {
   try {
     const adminSession = auth.getAdminSession(req);
@@ -304,7 +339,7 @@ module.exports = async function handler(req, res) {
           return sendJson(res, 200, { ok: true, booking: hydrated });
         }
 
-        const mine = await db.listCollection('bookings', b => customerOwnsBooking(b, customerSession));
+        const mine = await findCustomerBookingsIndexed(customerSession);
         mine.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         const hydrated = await hydrateBookingsBatch(mine, { includePrivateAdmin: false });
         return sendJson(res, 200, { ok: true, bookings: hydrated });
@@ -596,9 +631,9 @@ module.exports = async function handler(req, res) {
             phoneDisplay: customer.phoneDisplay || '',
             email: customer.email || ''
           };
-          const custRows = await db.listCollection('bookings', b => customerOwnsBooking(b, syntheticSession));
+          const custRows = await findCustomerBookingsIndexed(syntheticSession, booking.id);
           custRows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-          payload.allBookings = await Promise.all(custRows.map(b => hydrateBooking(b, { includePrivateAdmin: false })));
+          payload.allBookings = await hydrateBookingsBatch(custRows, { includePrivateAdmin: false });
         }
 
         if (idemKey) {

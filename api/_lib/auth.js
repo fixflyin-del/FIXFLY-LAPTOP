@@ -410,7 +410,10 @@ async function redeemCustomerAccessLink(rawToken) {
   // Short clean tracking link: /t/FF-2026-0001
   if (/^FF-\d{4}-\d+/i.test(raw)) {
     const targetCode = raw.toUpperCase();
-    const matched = await db.listCollection('bookings', b => String(b.bookingCode || '').trim().toUpperCase() === targetCode);
+    let matched = await db.queryWhere('bookings', 'bookingCode', targetCode);
+    if (!matched.length) {
+      matched = await db.listCollection('bookings', b => String(b.bookingCode || '').trim().toUpperCase() === targetCode);
+    }
     if (!matched.length) {
       throw new Error('Booking not found for this tracking code.');
     }

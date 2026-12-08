@@ -194,10 +194,30 @@ module.exports = async function handler(req, res) {
             phoneDisplay: customer.phoneDisplay || '',
             email: customer.email || ''
           };
-          const liveRows = await db.listCollection('bookings', b => {
-            if (bookingId && b.id === bookingId) return true;
-            return bookingsHandler.customerOwnsBooking(b, syntheticSession);
-          });
+          const queries = [];
+          if (bookingId) {
+            queries.push(db.getDoc('bookings', bookingId).then(d => (d ? [d] : [])));
+          }
+          if (syntheticSession.customerId) {
+            queries.push(db.queryWhere('bookings', 'customerId', syntheticSession.customerId));
+          }
+          if (syntheticSession.phoneE164) {
+            queries.push(db.queryWhere('bookings', 'customerPhoneE164', syntheticSession.phoneE164));
+          }
+          if (syntheticSession.email) {
+            queries.push(db.queryWhere('bookings', 'customerEmail', String(syntheticSession.email).trim().toLowerCase()));
+          }
+          const querySets = await Promise.all(queries);
+          const byId = new Map();
+          for (const arr of querySets) {
+            for (const b of (arr || [])) {
+              if (!b || !b.id) continue;
+              if ((bookingId && b.id === bookingId) || bookingsHandler.customerOwnsBooking(b, syntheticSession)) {
+                byId.set(b.id, b);
+              }
+            }
+          }
+          const liveRows = Array.from(byId.values());
           liveRows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
           let hydratedBookings = await Promise.all(
             liveRows.map(b => bookingsHandler.hydrateBooking(b, { includePrivateAdmin: false }))
@@ -405,6 +425,6 @@ module.exports = async function handler(req, res) {
 
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
-    return sendError(res, 500, err.message || 'Authentication request failed.');
+    return sendError(res, err.statusCode || 500, err.message || 'Authentication request failed.');
   }
 };

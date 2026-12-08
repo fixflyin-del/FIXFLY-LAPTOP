@@ -34,7 +34,7 @@ const {
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
-const VENDOR_PORTAL_VERSION = '20261207e';
+const VENDOR_PORTAL_VERSION = '20261208a';
 const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
 const VENDOR_OTP_MAX_ATTEMPTS = 5;
@@ -747,6 +747,24 @@ module.exports = async function vendorHandler(req, res) {
       return sendError(res, 400, 'Unsupported vendor POST action.');
     }
 
+    // ==================== ULTRA-LOW-READ ASSIGNMENT PING FAST PATH ====================
+    // Verifies signed vendor JWT directly (0 Firestore reads for auth!) and reads only
+    // 1 cached engineerAlertSignal doc (30s TTL, instantly refreshed when Admin assigns).
+    // Stops already-installed APKs from burning 34,000+ reads/day on /api/vendor?view=ping.
+    if (req.method === 'GET' && String(q.view || '').trim().toLowerCase() === 'ping') {
+      const pingSession = auth.getVendorSession(req);
+      if (!pingSession || !pingSession.engineerId) {
+        return sendError(res, 401, 'Engineer authentication required. Please sign in again.');
+      }
+      const signal = await getEngineerAssignmentSignal(pingSession.engineerId);
+      return sendJson(res, 200, {
+        ok: true,
+        portalVersion: VENDOR_PORTAL_VERSION,
+        engineerId: pingSession.engineerId,
+        signal: signal || null
+      }, { cacheControl: 'private, max-age=20' });
+    }
+
     // ==================== AUTHENTICATED GET & PATCH ROUTES ====================
     const vendorCtx = await requireActiveVendor(req);
     if (!vendorCtx) {
@@ -763,21 +781,9 @@ module.exports = async function vendorHandler(req, res) {
         });
       }
 
-      if (view === 'ping') {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-        res.setHeader('Pragma', 'no-cache');
-        const signal = await getEngineerAssignmentSignal(vendorCtx.engineer.id);
-        return sendJson(res, 200, {
-          ok: true,
-          portalVersion: VENDOR_PORTAL_VERSION,
-          engineerId: vendorCtx.engineer.id,
-          signal: signal || null
-        });
-      }
-
       if (view === 'dashboard') {
         const [assignedBookings, earningsReport] = await Promise.all([
-          db.listCollection('bookings', b => b && b.assignedEngineerId === vendorCtx.engineer.id),
+          db.queryWhere('bookings', 'assignedEngineerId', vendorCtx.engineer.id),
           getEngineerEarningsReport(vendorCtx.engineer.id)
         ]);
 
@@ -832,10 +838,7 @@ module.exports = async function vendorHandler(req, res) {
 
       if (view === 'tasks') {
         const bucketFilter = String(q.bucket || 'all').trim().toLowerCase();
-        const assignedBookings = await db.listCollection(
-          'bookings',
-          b => b && b.assignedEngineerId === vendorCtx.engineer.id
-        );
+        const assignedBookings = await db.queryWhere('bookings', 'assignedEngineerId', vendorCtx.engineer.id);
 
         const filtered = assignedBookings
           .filter(b => bucketFilter === 'all' || getTaskBucket(b.status) === bucketFilter)

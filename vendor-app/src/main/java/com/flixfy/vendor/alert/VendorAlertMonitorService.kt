@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.util.Calendar
 import com.flixfy.vendor.R
 import com.flixfy.vendor.VendorMainActivity
 import com.flixfy.vendor.data.VendorAlertSignal
@@ -113,6 +114,7 @@ class VendorAlertMonitorService : Service() {
           break
         }
 
+        var quotaBackoffMs = 0L
         try {
           val signal = apiClient.fetchAlertPing(token)
           consecutiveFailures = 0
@@ -135,15 +137,25 @@ class VendorAlertMonitorService : Service() {
             stopSelf()
             break
           }
+          if (apiErr.statusCode == 429) {
+            quotaBackoffMs = QUOTA_BACKOFF_MS
+          }
           consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(5)
         } catch (_: Exception) {
           consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(5)
         }
 
+        val baseIntervalMs = resolveAdaptivePollIntervalMs()
         val backoffExtraMs = if (consecutiveFailures >= 3) 10_000L else 0L
-        delay(POLL_INTERVAL_MS + backoffExtraMs)
+        delay(if (quotaBackoffMs > 0L) quotaBackoffMs else (baseIntervalMs + backoffExtraMs))
       }
     }
+  }
+
+  private fun resolveAdaptivePollIntervalMs(): Long {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    // Quiet night hours (10 PM to 8 AM): poll every 3 minutes to save reads & battery
+    return if (hour >= 22 || hour < 8) NIGHT_POLL_INTERVAL_MS else POLL_INTERVAL_MS
   }
 
   private fun onNewTaskAssigned(signal: VendorAlertSignal) {
@@ -216,7 +228,9 @@ class VendorAlertMonitorService : Service() {
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_NEW_TASKS = "extra_open_new_tasks"
 
-    private const val POLL_INTERVAL_MS = 10_000L
+    private const val POLL_INTERVAL_MS = 45_000L
+    private const val NIGHT_POLL_INTERVAL_MS = 180_000L
+    private const val QUOTA_BACKOFF_MS = 900_000L
 
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()

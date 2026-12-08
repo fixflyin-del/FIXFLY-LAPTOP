@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261207e';
+  const VENDOR_PORTAL_VERSION = '20261208a';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -138,6 +138,9 @@
   // ==================== LIVE ASSIGNMENT PING + WEB AUDIO RINGTONE ====================
   let pingIntervalId = null;
   let pingInFlight = false;
+  let pingPausedUntil = 0;
+  const WEB_PING_INTERVAL_MS = 45000;
+  const PING_QUOTA_BACKOFF_MS = 15 * 60 * 1000;
   let webAudioCtx = null;
   let webRingCadenceTimer = null;
   let webRingAutoStopTimer = null;
@@ -272,9 +275,10 @@
 
   async function pollAssignmentPingOnce() {
     if (!state.token || pingInFlight) return;
+    if (pingPausedUntil > Date.now()) return;
     pingInFlight = true;
     try {
-      const data = await apiRequest(`/api/vendor?view=ping&_t=${Date.now()}`);
+      const data = await apiRequest('/api/vendor?view=ping');
       if (data && data.portalVersion) {
         checkServerPortalVersion(data.portalVersion);
       }
@@ -316,6 +320,9 @@
     } catch (err) {
       if (err && err.status === 401) {
         handleUnauthorized();
+      } else if (err && err.status === 429) {
+        // Quota or rate limit reached — pause polling for 15 minutes
+        pingPausedUntil = Date.now() + PING_QUOTA_BACKOFF_MS;
       }
     } finally {
       pingInFlight = false;
@@ -324,11 +331,16 @@
 
   function startPingWatcher() {
     if (pingIntervalId) return;
-    // Brief initial baseline check, then lightweight 1-doc ping every 10s
+    // Brief initial baseline check
     setTimeout(() => { pollAssignmentPingOnce(); }, 1200);
+    // Inside the native Android Vendor APK, VendorAlertMonitorService already monitors
+    // /api/vendor?view=ping in the background — never run a duplicate JS interval!
+    if (getNativeBridge()) return;
+    // Standalone browser fallback: poll every 45s ONLY when tab is actively visible
     pingIntervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       pollAssignmentPingOnce();
-    }, 10000);
+    }, WEB_PING_INTERVAL_MS);
   }
 
   function stopPingWatcher() {

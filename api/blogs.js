@@ -107,7 +107,7 @@ module.exports = async function handler(req, res) {
         customBlogs,
         deletedSlugs,
         articles
-      });
+      }, { cacheControl: 'public, s-maxage=900, stale-while-revalidate=3600' });
     }
 
     // All mutations (POST / DELETE) strictly require Admin authentication
@@ -209,6 +209,6 @@ module.exports = async function handler(req, res) {
 
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
-    return sendError(res, 500, err.message || 'Blog CMS request failed.');
+    return sendError(res, err.statusCode || 500, err.message || 'Blog CMS request failed.');
   }
 };

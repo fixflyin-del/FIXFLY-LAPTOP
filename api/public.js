@@ -64,7 +64,7 @@ module.exports = async function handler(req, res) {
         services,
         warrantyOptions: WARRANTY_OPTIONS,
         firebaseWebConfig: getFirebaseWebConfig()
-      });
+      }, { cacheControl: 'public, s-maxage=900, stale-while-revalidate=3600' });
     }
 
     if (req.method === 'POST') {
@@ -116,6 +116,6 @@ module.exports = async function handler(req, res) {
 
     return sendError(res, 405, 'Method not allowed.');
   } catch (err) {
-    return sendError(res, 500, err.message || 'Public request failed.');
+    return sendError(res, err.statusCode || 500, err.message || 'Public request failed.');
   }
 };

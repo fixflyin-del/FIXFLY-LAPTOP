@@ -245,17 +245,65 @@ function newId(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }
 
-// Warm-container Firestore collection & doc cache + in-flight dedupe
+// Warm-container Firestore collection, query, doc & subcollection cache + in-flight dedupe
 // Drastically reduces Firestore reads on Spark/Blaze tiers while invalidating
 // immediately on every write so mutations are always 100% consistent.
 const FIRESTORE_CACHE_TTL_MS = 60000;
-const collectionCache = new Map(); // col -> { rows, expiresAt }
-const inFlightCollections = new Map(); // col -> Promise<Array>
-const docCache = new Map(); // "col/id" -> { doc, expiresAt }
+const STATIC_CACHE_TTL_MS = 600000;      // 10 min for settings, services, blogs, engineers
+const OPERATIONAL_CACHE_TTL_MS = 180000; // 3 min for bookings, customers, invoices, claims, earnings
+const SIGNAL_CACHE_TTL_MS = 30000;       // 30 sec for engineerAlertSignal (instantly updated on setDoc)
+const QUOTA_COOLDOWN_MS = 5 * 60 * 1000; // 5 min circuit-breaker cooldown after RESOURCE_EXHAUSTED
+
+const STATIC_COLLECTIONS = new Set([
+  'businessSettings',
+  'adminSecrets',
+  'services',
+  'cmsBlogs',
+  'cmsDeletedBlogs',
+  'engineers'
+]);
+const OPERATIONAL_COLLECTIONS = new Set([
+  'bookings',
+  'customers',
+  'invoices',
+  'payments',
+  'warrantyClaims',
+  'amcEnquiries',
+  'adminNotifications',
+  'engineerEarnings',
+  'notificationLogs',
+  'whatsappMessages',
+  'shortLinks'
+]);
+
+function getTtlForCollection(colKey) {
+  if (STATIC_COLLECTIONS.has(colKey)) return STATIC_CACHE_TTL_MS;
+  if (OPERATIONAL_COLLECTIONS.has(colKey)) return OPERATIONAL_CACHE_TTL_MS;
+  if (colKey === 'engineerAlertSignal') return SIGNAL_CACHE_TTL_MS;
+  return FIRESTORE_CACHE_TTL_MS;
+}
+
+const collectionCache = new Map();       // col -> { rows, expiresAt }
+const inFlightCollections = new Map();   // col -> Promise<Array>
+const docCache = new Map();              // "col/id" -> { doc, expiresAt }
+const inFlightDocs = new Map();          // "col/id" -> Promise<Object|null>
+const queryCache = new Map();            // "col|field|value" -> { rows, expiresAt }
+const inFlightQueries = new Map();       // "col|field|value" -> Promise<Array>
+const subCollectionCache = new Map();    // "parent/id/sub" -> { rows, expiresAt }
+const inFlightSubCollections = new Map();// "parent/id/sub" -> Promise<Array>
+let quotaExhaustedUntil = 0;
 
 function isQuotaError(err) {
   const msg = String((err && err.message) || err || '').toLowerCase();
   return msg.includes('resource_exhausted') || msg.includes('quota exceeded') || Number(err && err.code) === 8;
+}
+
+function markQuotaExhausted() {
+  quotaExhaustedUntil = Date.now() + QUOTA_COOLDOWN_MS;
+}
+
+function isQuotaCooldownActive() {
+  return quotaExhaustedUntil > Date.now();
 }
 
 function buildFriendlyQuotaError() {
@@ -269,10 +317,15 @@ function invalidateCollectionCache(collection, id = null) {
   if (!collection) {
     collectionCache.clear();
     docCache.clear();
+    queryCache.clear();
+    subCollectionCache.clear();
     return;
   }
   const colKey = String(collection);
   collectionCache.delete(colKey);
+  for (const k of Array.from(queryCache.keys())) {
+    if (k.startsWith(`${colKey}|`)) queryCache.delete(k);
+  }
   if (id != null) {
     docCache.delete(`${colKey}/${String(id)}`);
   } else {
@@ -280,6 +333,11 @@ function invalidateCollectionCache(collection, id = null) {
       if (k.startsWith(`${colKey}/`)) docCache.delete(k);
     }
   }
+}
+
+function invalidateSubCollectionCache(parentCollection, parentId, subCollection) {
+  const key = `${String(parentCollection)}/${String(parentId)}/${String(subCollection)}`;
+  subCollectionCache.delete(key);
 }
 
 async function getDoc(collection, id) {
@@ -294,20 +352,42 @@ async function getDoc(collection, id) {
     if (cached && cached.expiresAt > now) {
       return cached.doc ? Object.assign({}, cached.doc) : null;
     }
-    try {
-      const snap = await firestoreInstance.collection(colKey).doc(docId).get();
-      const val = snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null;
-      if (colKey === 'businessSettings' || colKey === 'adminSecrets') {
-        docCache.set(cacheKey, { doc: val, expiresAt: Date.now() + FIRESTORE_CACHE_TTL_MS });
+    // Check if full collection cache is already warm & non-expired (0 extra Firestore reads!)
+    const colCached = collectionCache.get(colKey);
+    if (colCached && colCached.expiresAt > now && Array.isArray(colCached.rows)) {
+      const found = colCached.rows.find(r => r && String(r.id) === docId) || null;
+      docCache.set(cacheKey, { doc: found, expiresAt: colCached.expiresAt });
+      return found ? Object.assign({}, found) : null;
+    }
+    if (isQuotaCooldownActive()) {
+      if (cached) return cached.doc ? Object.assign({}, cached.doc) : null;
+      if (colCached && Array.isArray(colCached.rows)) {
+        const staleFound = colCached.rows.find(r => r && String(r.id) === docId) || null;
+        return staleFound ? Object.assign({}, staleFound) : null;
       }
+      throw buildFriendlyQuotaError();
+    }
+    if (inFlightDocs.has(cacheKey)) {
+      const val = await inFlightDocs.get(cacheKey);
+      return val ? Object.assign({}, val) : null;
+    }
+    const fetchPromise = firestoreInstance.collection(colKey).doc(docId).get().then(snap => {
+      const val = snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null;
+      docCache.set(cacheKey, { doc: val, expiresAt: Date.now() + getTtlForCollection(colKey) });
+      inFlightDocs.delete(cacheKey);
       return val;
-    } catch (err) {
+    }).catch(err => {
+      inFlightDocs.delete(cacheKey);
       if (isQuotaError(err)) {
+        markQuotaExhausted();
         if (cached) return cached.doc ? Object.assign({}, cached.doc) : null;
         throw buildFriendlyQuotaError();
       }
       throw err;
-    }
+    });
+    inFlightDocs.set(cacheKey, fetchPromise);
+    const val = await fetchPromise;
+    return val ? Object.assign({}, val) : null;
   }
   const store = getLocalStore();
   const col = store.collections[collection] || {};
@@ -316,13 +396,35 @@ async function getDoc(collection, id) {
 
 async function setDoc(collection, id, data, merge = false) {
   initFirebaseAdmin();
-  const docId = String(id || newId(collection.slice(0, 3)));
-  invalidateCollectionCache(collection, docId);
+  const colKey = String(collection);
+  const docId = String(id || newId(colKey.slice(0, 3)));
+  const cacheKey = `${colKey}/${docId}`;
+  const prevCached = docCache.get(cacheKey);
+  const prevColCached = collectionCache.get(colKey);
+  const prevFromCol = (!prevCached || !prevCached.doc) && prevColCached && Array.isArray(prevColCached.rows)
+    ? prevColCached.rows.find(r => r && String(r.id) === docId) || null
+    : null;
+  const prevDoc = (prevCached && prevCached.doc) || prevFromCol || null;
+
+  invalidateCollectionCache(colKey, docId);
   const payload = stripUndefined(Object.assign({}, data, { id: docId }));
   if (firestoreInstance) {
-    await firestoreInstance.collection(collection).doc(docId).set(payload, { merge });
-    invalidateCollectionCache(collection, docId);
-    return getDoc(collection, docId);
+    await firestoreInstance.collection(colKey).doc(docId).set(payload, { merge });
+    invalidateCollectionCache(colKey, docId);
+    let resultDoc;
+    if (!merge) {
+      // Full replace: we already have the exact stored document (0 extra Firestore reads!)
+      resultDoc = Object.assign({}, payload);
+    } else if (prevDoc) {
+      // Merge with cached prior document (0 extra Firestore reads!)
+      resultDoc = Object.assign({}, prevDoc, payload);
+    } else {
+      // Merge on an uncached doc: fetch once so caller receives complete fields
+      const snap = await firestoreInstance.collection(colKey).doc(docId).get();
+      resultDoc = snap.exists ? Object.assign({ id: snap.id }, snap.data()) : Object.assign({}, payload);
+    }
+    docCache.set(cacheKey, { doc: resultDoc, expiresAt: Date.now() + getTtlForCollection(colKey) });
+    return Object.assign({}, resultDoc);
   }
   const store = getLocalStore();
   store.collections[collection] = store.collections[collection] || {};
@@ -363,17 +465,33 @@ async function listCollection(collection, filterFn = null, options = null) {
     const cached = collectionCache.get(colKey);
     if (!bypassCache && cached && cached.expiresAt > now) {
       rows = cached.rows;
+    } else if (!bypassCache && isQuotaCooldownActive()) {
+      if (cached && Array.isArray(cached.rows)) {
+        rows = cached.rows;
+      } else {
+        throw buildFriendlyQuotaError();
+      }
     } else if (!bypassCache && inFlightCollections.has(colKey)) {
       rows = await inFlightCollections.get(colKey);
     } else {
       const fetchPromise = firestoreInstance.collection(colKey).get().then(snap => {
         const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
-        collectionCache.set(colKey, { rows: list, expiresAt: Date.now() + FIRESTORE_CACHE_TTL_MS });
+        const exp = Date.now() + getTtlForCollection(colKey);
+        collectionCache.set(colKey, { rows: list, expiresAt: exp });
+        // Warm individual docCache entries so subsequent getDoc() calls cost 0 reads
+        const limit = Math.min(list.length, 500);
+        for (let i = 0; i < limit; i++) {
+          const item = list[i];
+          if (item && item.id) {
+            docCache.set(`${colKey}/${item.id}`, { doc: item, expiresAt: exp });
+          }
+        }
         inFlightCollections.delete(colKey);
         return list;
       }).catch(err => {
         inFlightCollections.delete(colKey);
         if (isQuotaError(err)) {
+          markQuotaExhausted();
           if (cached && Array.isArray(cached.rows)) {
             return cached.rows;
           }
@@ -392,10 +510,90 @@ async function listCollection(collection, filterFn = null, options = null) {
   return typeof filterFn === 'function' ? rows.filter(filterFn) : rows.slice();
 }
 
+/**
+ * Indexed equality query (`where(field, '==', value)`) with full cache reuse.
+ * Reads ONLY matching documents instead of scanning the entire collection!
+ */
+async function queryWhere(collection, field, value, options = null) {
+  initFirebaseAdmin();
+  if (value === undefined || value === null || value === '') return [];
+  const colKey = String(collection);
+  const fieldKey = String(field);
+  const bypassCache = Boolean(options && options.fresh);
+
+  if (!firestoreInstance) {
+    const store = getLocalStore();
+    const col = store.collections[colKey] || {};
+    return Object.values(col)
+      .filter(r => r && r[fieldKey] === value)
+      .map(r => JSON.parse(JSON.stringify(r)));
+  }
+
+  const now = Date.now();
+  // 1) If the entire collection is already cached & fresh, filter in memory (0 Firestore reads!)
+  const colCached = collectionCache.get(colKey);
+  if (!bypassCache && colCached && colCached.expiresAt > now && Array.isArray(colCached.rows)) {
+    return colCached.rows.filter(r => r && r[fieldKey] === value).map(r => Object.assign({}, r));
+  }
+
+  const qKey = `${colKey}|${fieldKey}|${String(value)}`;
+  const qCached = queryCache.get(qKey);
+  if (!bypassCache && qCached && qCached.expiresAt > now) {
+    return qCached.rows.map(r => Object.assign({}, r));
+  }
+
+  if (!bypassCache && isQuotaCooldownActive()) {
+    if (qCached && Array.isArray(qCached.rows)) return qCached.rows.map(r => Object.assign({}, r));
+    if (colCached && Array.isArray(colCached.rows)) {
+      return colCached.rows.filter(r => r && r[fieldKey] === value).map(r => Object.assign({}, r));
+    }
+    throw buildFriendlyQuotaError();
+  }
+
+  if (!bypassCache && inFlightQueries.has(qKey)) {
+    const resRows = await inFlightQueries.get(qKey);
+    return resRows.map(r => Object.assign({}, r));
+  }
+
+  const fetchPromise = firestoreInstance
+    .collection(colKey)
+    .where(fieldKey, '==', value)
+    .get()
+    .then(snap => {
+      const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      const exp = Date.now() + getTtlForCollection(colKey);
+      queryCache.set(qKey, { rows: list, expiresAt: exp });
+      for (const item of list) {
+        if (item && item.id) {
+          docCache.set(`${colKey}/${item.id}`, { doc: item, expiresAt: exp });
+        }
+      }
+      inFlightQueries.delete(qKey);
+      return list;
+    })
+    .catch(err => {
+      inFlightQueries.delete(qKey);
+      if (isQuotaError(err)) {
+        markQuotaExhausted();
+        if (qCached && Array.isArray(qCached.rows)) return qCached.rows;
+        if (colCached && Array.isArray(colCached.rows)) {
+          return colCached.rows.filter(r => r && r[fieldKey] === value);
+        }
+        throw buildFriendlyQuotaError();
+      }
+      throw err;
+    });
+
+  inFlightQueries.set(qKey, fetchPromise);
+  const rows = await fetchPromise;
+  return rows.map(r => Object.assign({}, r));
+}
+
 async function setSubDoc(parentCollection, parentId, subCollection, docId, data, merge = false) {
   initFirebaseAdmin();
   const id = String(docId || newId(subCollection.slice(0, 3)));
   const payload = stripUndefined(Object.assign({}, data, { id }));
+  invalidateSubCollectionCache(parentCollection, parentId, subCollection);
   if (firestoreInstance) {
     await firestoreInstance
       .collection(parentCollection)
@@ -403,6 +601,11 @@ async function setSubDoc(parentCollection, parentId, subCollection, docId, data,
       .collection(subCollection)
       .doc(id)
       .set(payload, { merge });
+    invalidateSubCollectionCache(parentCollection, parentId, subCollection);
+    if (!merge) {
+      // Zero extra Firestore read after full subdoc write!
+      return Object.assign({}, payload);
+    }
     const snap = await firestoreInstance
       .collection(parentCollection)
       .doc(String(parentId))
@@ -423,25 +626,57 @@ async function setSubDoc(parentCollection, parentId, subCollection, docId, data,
   return JSON.parse(JSON.stringify(store.subcollections[key][id]));
 }
 
-async function listSubCollection(parentCollection, parentId, subCollection) {
+async function listSubCollection(parentCollection, parentId, subCollection, options = null) {
   initFirebaseAdmin();
+  const subKey = `${String(parentCollection)}/${String(parentId)}/${String(subCollection)}`;
+  const bypassCache = Boolean(options && options.fresh);
   if (firestoreInstance) {
-    const snap = await firestoreInstance
+    const now = Date.now();
+    const cached = subCollectionCache.get(subKey);
+    if (!bypassCache && cached && cached.expiresAt > now) {
+      return cached.rows.map(r => Object.assign({}, r));
+    }
+    if (!bypassCache && isQuotaCooldownActive()) {
+      if (cached && Array.isArray(cached.rows)) return cached.rows.map(r => Object.assign({}, r));
+      throw buildFriendlyQuotaError();
+    }
+    if (!bypassCache && inFlightSubCollections.has(subKey)) {
+      const resRows = await inFlightSubCollections.get(subKey);
+      return resRows.map(r => Object.assign({}, r));
+    }
+    const fetchPromise = firestoreInstance
       .collection(parentCollection)
       .doc(String(parentId))
       .collection(subCollection)
-      .get();
-    return snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      .get()
+      .then(snap => {
+        const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+        subCollectionCache.set(subKey, { rows: list, expiresAt: Date.now() + OPERATIONAL_CACHE_TTL_MS });
+        inFlightSubCollections.delete(subKey);
+        return list;
+      })
+      .catch(err => {
+        inFlightSubCollections.delete(subKey);
+        if (isQuotaError(err)) {
+          markQuotaExhausted();
+          if (cached && Array.isArray(cached.rows)) return cached.rows;
+          throw buildFriendlyQuotaError();
+        }
+        throw err;
+      });
+    inFlightSubCollections.set(subKey, fetchPromise);
+    const rows = await fetchPromise;
+    return rows.map(r => Object.assign({}, r));
   }
   const store = getLocalStore();
-  const key = `${parentCollection}/${parentId}/${subCollection}`;
-  const col = store.subcollections[key] || {};
+  const col = store.subcollections[subKey] || {};
   return Object.values(col).map(r => JSON.parse(JSON.stringify(r)));
 }
 
 async function deleteSubCollection(parentCollection, parentId, subCollection) {
   if (!parentId) return 0;
   initFirebaseAdmin();
+  invalidateSubCollectionCache(parentCollection, parentId, subCollection);
   if (firestoreInstance) {
     const snap = await firestoreInstance
       .collection(parentCollection)
@@ -451,6 +686,7 @@ async function deleteSubCollection(parentCollection, parentId, subCollection) {
     if (!snap.empty) {
       await Promise.all(snap.docs.map(d => d.ref.delete()));
     }
+    invalidateSubCollectionCache(parentCollection, parentId, subCollection);
     return snap.docs.length;
   }
   const store = getLocalStore();
@@ -547,6 +783,8 @@ module.exports = {
   setDoc,
   deleteDoc,
   listCollection,
+  queryWhere,
+  invalidateCollectionCache,
   setSubDoc,
   listSubCollection,
   deleteSubCollection,

@@ -1,7 +1,7 @@
 'use strict';
 
-function setCommonHeaders(res) {
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+function setCommonHeaders(res, cacheControl = null) {
+  res.setHeader('Cache-Control', cacheControl || 'no-cache, no-store, must-revalidate');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Access-Control-Allow-Origin', 'https://appassets.androidplatform.net');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -9,8 +9,8 @@ function setCommonHeaders(res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
 }
 
-function sendJson(res, statusCode, payload) {
-  setCommonHeaders(res);
+function sendJson(res, statusCode, payload, options = null) {
+  setCommonHeaders(res, options && options.cacheControl ? options.cacheControl : null);
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));

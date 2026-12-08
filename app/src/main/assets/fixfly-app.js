@@ -1401,21 +1401,12 @@
   }
 
   function startLiveBookingSync() {
-    if (livePollTimer) return;
-    livePollTimer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      if (!STATE.customer && !readCustomerToken()) return;
-      const viewEl = document.getElementById('view-my-bookings');
-      if (viewEl && !viewEl.classList.contains('hidden')) {
-        loadMyBookingsData({ silent: true }).catch(() => {});
-      }
-    }, 15000);
-    window.addEventListener('focus', () => {
-      const viewEl = document.getElementById('view-my-bookings');
-      if (viewEl && !viewEl.classList.contains('hidden') && (STATE.customer || readCustomerToken())) {
-        loadMyBookingsData({ silent: true }).catch(() => {});
-      }
-    });
+    // Background 15s polling and focus auto-refetch intentionally disabled to keep
+    // Firestore daily reads near zero. Customer bookings load on navigation and on manual refresh.
+    if (livePollTimer) {
+      clearInterval(livePollTimer);
+      livePollTimer = null;
+    }
   }
 
   async function init() {
