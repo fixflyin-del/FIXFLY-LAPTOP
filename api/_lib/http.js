@@ -1,6 +1,31 @@
 'use strict';
 
-function setCommonHeaders(res, cacheControl = null) {
+const ALLOWED_CORS_ORIGINS = new Set([
+  'https://appassets.androidplatform.net',
+  'https://fixfly.in',
+  'https://www.fixfly.in'
+]);
+
+function resolveAllowedOrigin(reqOrOrigin) {
+  const raw = typeof reqOrOrigin === 'string'
+    ? reqOrOrigin
+    : (reqOrOrigin && reqOrOrigin.headers && reqOrOrigin.headers.origin) || '';
+  const origin = String(raw || '').trim();
+  if (!origin) return 'https://appassets.androidplatform.net';
+  if (ALLOWED_CORS_ORIGINS.has(origin)) return origin;
+  if (/^https:\/\/[a-z0-9-]+\.fixfly\.in$/i.test(origin)) return origin;
+  if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) return origin;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return origin;
+  return 'https://appassets.androidplatform.net';
+}
+
+function attachCorsContext(req, res) {
+  if (res && req && req.headers && req.headers.origin) {
+    res.__corsOrigin = resolveAllowedOrigin(req.headers.origin);
+  }
+}
+
+function setCommonHeaders(res, cacheControl = null, req = null) {
   const cc = cacheControl || 'no-cache, no-store, must-revalidate';
   res.setHeader('Cache-Control', cc);
   if (cacheControl && String(cacheControl).startsWith('public')) {
@@ -8,10 +33,20 @@ function setCommonHeaders(res, cacheControl = null) {
     res.setHeader('Vercel-CDN-Cache-Control', cc);
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Access-Control-Allow-Origin', 'https://appassets.androidplatform.net');
+  const origin = (res && res.__corsOrigin) || resolveAllowedOrigin(req);
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Fixfly-Admin, X-Idempotency-Key');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Fixfly-Admin, X-Idempotency-Key, X-Requested-With');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '86400');
+}
+
+function handleCorsPreflight(req, res) {
+  attachCorsContext(req, res);
+  setCommonHeaders(res, 'no-cache, no-store, must-revalidate', req);
+  res.statusCode = 204;
+  res.end();
 }
 
 function sendJson(res, statusCode, payload, options = null) {
@@ -115,6 +150,9 @@ function getIdempotencyKey(req, body) {
 }
 
 module.exports = {
+  resolveAllowedOrigin,
+  attachCorsContext,
+  handleCorsPreflight,
   setCommonHeaders,
   sendJson,
   sendError,

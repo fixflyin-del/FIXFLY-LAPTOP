@@ -16,7 +16,7 @@ const {
   roundMoney,
   getIntegrationReadiness
 } = require('./_lib/config');
-const { sendJson, sendError, parseQuery, readJsonBody } = require('./_lib/http');
+const { sendJson, sendError, parseQuery, readJsonBody, attachCorsContext, handleCorsPreflight } = require('./_lib/http');
 const {
   normalizeEngineerLoginId,
   sanitizeEngineerForAdmin,
@@ -24,6 +24,11 @@ const {
 } = require('./_lib/vendorEarnings');
 
 module.exports = async function handler(req, res) {
+  attachCorsContext(req, res);
+  if (req && req.method === 'OPTIONS') {
+    return handleCorsPreflight(req, res);
+  }
+
   try {
     const adminSession = auth.getAdminSession(req);
     if (!adminSession) {

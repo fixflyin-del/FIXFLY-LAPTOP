@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseQuery, sendError } = require('./_lib/http');
+const { parseQuery, sendError, attachCorsContext, handleCorsPreflight } = require('./_lib/http');
 
 const auth = require('./_lib/auth');
 
@@ -51,6 +51,11 @@ const HANDLERS = {
 };
 
 module.exports = async function routerHandler(req, res) {
+  attachCorsContext(req, res);
+  if (req && req.method === 'OPTIONS') {
+    return handleCorsPreflight(req, res);
+  }
+
   const q = parseQuery(req);
   let routeKey = String(q.__route || '').trim().toLowerCase();
 

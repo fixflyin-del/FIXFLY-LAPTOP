@@ -1972,7 +1972,7 @@ test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, E
   const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
   assert.equal(mainKt.includes('/admin.html'), false, 'User App (:app) must launch ONLY User App without attaching Admin Panel');
   const adminMainKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
-  assert.ok(adminMainKt.includes('$LOCAL_ADMIN_ORIGIN/admin.html'), 'Standalone Admin App (:admin-app) must launch Admin Panel directly');
+  assert.ok(adminMainKt.includes('LIVE_ADMIN_URL') && adminMainKt.includes('https://fixfly.in') && adminMainKt.includes('/admin'), 'Standalone Admin App (:admin-app) must launch live Fixfly Admin Portal directly');
 });
 
 test('29. Fast2SMS WhatsApp API strict 6 approved templates, View My Booking URL button parameter, unapproved template blocking, duplicate prevention & secret redaction', async () => {
@@ -3708,4 +3708,86 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'blog-store.js'), 'utf8'), blogStoreJs);
   assert.ok(vendorJs.includes('MIN_PING_GAP_MS') && vendorJs.includes("document.visibilityState === 'visible' && state.token && !getNativeBridge()"), 'fixfly-vendor.js must throttle pings and skip visibilitychange ping inside native APK');
 });
+
+test('39. Permanent Admin APK-Web live sync, global CORS OPTIONS preflight 204, and non-stuck task loading error recovery', async () => {
+  // 1) CORS preflight OPTIONS on ALL key API routes must return 204 with CORS headers (NEVER 401/405!)
+  for (const ep of [
+    '/api/admin?view=tasks_bundle',
+    '/api/bookings',
+    '/api/auth?scope=admin',
+    '/api/invoices',
+    '/api/vendor?view=ping'
+  ]) {
+    const optResp = await fetch(`${baseUrl}${ep}`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://appassets.androidplatform.net',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'Content-Type, X-Fixfly-Admin, Authorization'
+      }
+    });
+    assert.equal(optResp.status, 204, `OPTIONS ${ep} must return 204 No Content`);
+    assert.equal(optResp.headers.get('access-control-allow-origin'), 'https://appassets.androidplatform.net', `OPTIONS ${ep} must allow Android WebView origin`);
+    assert.equal(optResp.headers.get('access-control-allow-credentials'), 'true', `OPTIONS ${ep} must allow credentials`);
+    assert.ok((optResp.headers.get('access-control-allow-headers') || '').includes('X-Fixfly-Admin'), `OPTIONS ${ep} must allow X-Fixfly-Admin header`);
+  }
+
+  // 2) Dynamic allowlisted origin reflection + untrusted origin rejection (never reflects evil origins!)
+  const fixflyOriginResp = await fetch(`${baseUrl}/api/admin?view=tasks_bundle`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://www.fixfly.in' }
+  });
+  assert.equal(fixflyOriginResp.status, 204);
+  assert.equal(fixflyOriginResp.headers.get('access-control-allow-origin'), 'https://www.fixfly.in');
+
+  const evilOriginResp = await fetch(`${baseUrl}/api/admin?view=tasks_bundle`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://evil-attacker.example.com' }
+  });
+  assert.equal(evilOriginResp.status, 204);
+  assert.notEqual(evilOriginResp.headers.get('access-control-allow-origin'), 'https://evil-attacker.example.com', 'Must NEVER reflect untrusted origins with Allow-Credentials');
+
+  // 2b) Verify Vercel production api/router.js directly handles OPTIONS before auth
+  const routerHandler = require('../api/router');
+  const mockHeaders = {};
+  let routerStatus = 0;
+  let routerEnded = false;
+  await routerHandler(
+    { method: 'OPTIONS', url: '/api/router?__route=admin&view=tasks_bundle', headers: { origin: 'https://appassets.androidplatform.net' } },
+    {
+      setHeader(k, v) { mockHeaders[k.toLowerCase()] = v; },
+      set statusCode(code) { routerStatus = code; },
+      end() { routerEnded = true; }
+    }
+  );
+  assert.equal(routerStatus, 204, 'Vercel api/router.js must directly return 204 on OPTIONS');
+  assert.equal(routerEnded, true);
+  assert.equal(mockHeaders['access-control-allow-origin'], 'https://appassets.androidplatform.net');
+  assert.ok(String(mockHeaders['access-control-allow-headers'] || '').includes('X-Fixfly-Admin'));
+
+  // 3) Admin APK loads live https://fixfly.in/admin directly (permanently synced with web, zero local-asset hijack, clean offline retry UI)
+  const adminMainKt = fs.readFileSync(
+    path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'),
+    'utf8'
+  );
+  assert.ok(adminMainKt.includes('LIVE_ADMIN_ORIGIN = "https://fixfly.in"'), 'AdminMainActivity must target live https://fixfly.in');
+  assert.ok(adminMainKt.includes('LIVE_ADMIN_URL = "$LIVE_ADMIN_ORIGIN/admin"'), 'AdminMainActivity must load live /admin portal');
+  assert.equal(adminMainKt.includes('shouldInterceptRequest'), false, 'AdminMainActivity must NOT hijack live fixfly.in requests with stale local assets');
+  assert.equal(adminMainKt.includes('file:///android_asset/admin.html'), false, 'AdminMainActivity must NOT fall back to broken file:///android_asset origin');
+  assert.ok(adminMainKt.includes('setAcceptCookie(true)') && adminMainKt.includes('cookieManager.flush()'), 'AdminMainActivity must persist cookies (including one-time PIN unlock)');
+  assert.ok(adminMainKt.includes('addRequestHeader("X-Fixfly-Admin", "1")'), 'AdminMainActivity PDF downloads must include X-Fixfly-Admin header');
+  assert.ok(adminMainKt.includes('admin_retry_button') && adminMainKt.includes('Retry Connection'), 'AdminMainActivity must provide native offline retry button');
+
+  // 4) fixfly-admin.js clears tasksSyncing on error so "Syncing live tasks..." NEVER gets stuck spinning, and syncs all copies
+  const rootAdminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const rootAdminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(rootAdminJs.includes('STATE.tasksSyncing && !displaySyncNotice'), 'renderTasksHome must only spin while actively syncing with no error');
+  assert.ok(rootAdminJs.includes('id="admin-tasks-error-card"') && rootAdminJs.includes('FixflyAdmin.retryTasksSync()'), 'renderTasksHome must render clean retry card on fetch failure');
+  assert.ok(rootAdminJs.includes('Unable to connect to Fixfly server'), 'apiFetch must translate raw Failed to fetch errors to a friendly message');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), rootAdminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), rootAdminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), rootAdminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), rootAdminHtml);
+});
+
 

@@ -228,22 +228,19 @@ const PLATFORM_API_ROUTES = {
   '/api/blogs/delete': require('./api/blogs')
 };
 
+const { handleCorsPreflight, attachCorsContext } = require('./api/_lib/http');
+
 const server = http.createServer((req, res) => {
   const rawUrlPath = (req.url || '/').split('?')[0];
   let urlPath = rawUrlPath;
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Idempotency-Key'
-    });
-    res.end();
-    return;
+    return handleCorsPreflight(req, res);
   }
 
   const normalizedApiPath = urlPath.replace(/\/+$/, '');
   if (PLATFORM_API_ROUTES[normalizedApiPath]) {
+    attachCorsContext(req, res);
     Promise.resolve(PLATFORM_API_ROUTES[normalizedApiPath](req, res)).catch(err => {
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });

@@ -32,6 +32,7 @@
     hydratedBookingsById: {},
     tasksLoadedOnce: false,
     tasksSyncing: false,
+    lastTasksSyncError: '',
     tabReqSeq: 0,
     lastTasksDigest: '',
     engineers: [],
@@ -221,10 +222,18 @@
         return data;
       } catch (err) {
         if (timer) clearTimeout(timer);
-        const isAbort = err && (err.name === 'AbortError' || String(err.message || '').toLowerCase().includes('abort'));
-        lastErr = isAbort ? new Error('Server took too long to respond. Tap Refresh to retry.') : err;
+        const rawMsg = String((err && err.message) || '');
+        const isAbort = err && (err.name === 'AbortError' || rawMsg.toLowerCase().includes('abort'));
+        const isNetworkFail = !err || err.name === 'TypeError' || /failed to fetch|load failed|networkerror|network request failed/i.test(rawMsg);
+        if (isAbort) {
+          lastErr = new Error('Server took too long to respond. Tap Retry.');
+        } else if (isNetworkFail) {
+          lastErr = new Error('Unable to connect to Fixfly server. Check internet connection and tap Retry.');
+        } else {
+          lastErr = err;
+        }
         if (attempt < maxAttempts) {
-          await new Promise(r => setTimeout(r, 350));
+          await new Promise(r => setTimeout(r, 600));
           continue;
         }
         throw lastErr;
@@ -776,17 +785,39 @@
     const opts = options || {};
     if (STATE.tasksSyncing && !opts.force) return;
     STATE.tasksSyncing = true;
+    STATE.lastTasksSyncError = '';
     try {
       const bundle = await apiFetch('/api/admin?view=tasks_bundle', { timeoutMs: 14000 });
+      STATE.tasksSyncing = false;
+      STATE.lastTasksSyncError = '';
       applyTasksBundle(bundle, { forceRender: Boolean(opts.forceRender) });
       return bundle;
     } catch (err) {
+      STATE.tasksSyncing = false;
+      STATE.lastTasksSyncError = (err && err.message) ? String(err.message) : 'Unable to sync tasks right now.';
       if (STATE.activeTab === 'tasks' && !opts.silent) {
-        applyLocalTasksFilterAndRender(err.message);
+        applyLocalTasksFilterAndRender(STATE.lastTasksSyncError);
       }
       throw err;
     } finally {
       STATE.tasksSyncing = false;
+    }
+  }
+
+  async function retryTasksSync() {
+    STATE.activeTab = 'tasks';
+    STATE.lastTasksSyncError = '';
+    STATE.tasksSyncing = true;
+    renderNavState();
+    if (STATE.tasksLoadedOnce) {
+      applyLocalTasksFilterAndRender();
+    } else {
+      renderTasksHome();
+    }
+    try {
+      await refreshTasksBundle({ force: true, forceRender: true, silent: false });
+    } catch (e) {
+      // Error state is already rendered cleanly by refreshTasksBundle
     }
   }
 
@@ -801,9 +832,10 @@
     if (alertsWrap) alertsWrap.classList.remove('hidden');
     if (bottomNav) bottomNav.classList.remove('hidden');
 
-    const hasCache = loadCachedTasksBundle();
+    loadCachedTasksBundle();
     renderNavState();
-    // Paint Tasks immediately (either instant 0ms cached tasks or clean compact skeleton!)
+    STATE.tasksSyncing = true;
+    // Paint Tasks immediately (either instant 0ms cached tasks or clean compact loading card!)
     renderTasksHome();
 
     // Refresh session token in background — NEVER block initial Tasks load on /api/auth
@@ -815,7 +847,7 @@
     }).catch(() => {});
 
     // Fetch single superfast tasks_bundle ONCE on open (NO background auto-refresh polling!)
-    await refreshTasksBundle({ forceRender: true, silent: false }).catch(() => {});
+    await refreshTasksBundle({ force: true, forceRender: true, silent: false }).catch(() => {});
   }
 
   // ==================== LIVE BOOKING NOTIFICATIONS & BACKGROUND AUTO-SYNC ====================
@@ -1199,6 +1231,7 @@
 
     // For Tasks: NEVER flash a full-screen spinner if we already have cached tasks — render immediately & sync in background!
     if (tabId === 'tasks') {
+      STATE.lastTasksSyncError = '';
       if (STATE.tasksLoadedOnce) {
         applyLocalTasksFilterAndRender();
         try {
@@ -1208,6 +1241,7 @@
         }
         return;
       }
+      STATE.tasksSyncing = true;
       renderTasksHome();
       try {
         await refreshTasksBundle({ force: true, forceRender: true });
@@ -1303,11 +1337,13 @@
       }
     } catch (err) {
       if (tabId === 'tasks') {
-        renderTasksHome(err.message);
+        STATE.tasksSyncing = false;
+        STATE.lastTasksSyncError = (err && err.message) ? String(err.message) : 'Unable to sync tasks right now.';
+        renderTasksHome(STATE.lastTasksSyncError);
       } else if (content) {
-        content.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-3xl p-5 text-xs sm:text-sm text-amber-900 font-semibold space-y-1.5">
-          <div>Backend sync note: ${esc(err.message)}</div>
-          <div class="text-[11px] font-normal text-amber-800">Push & redeploy this latest code to Vercel so live API endpoints sync automatically.</div>
+        content.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-3xl p-5 text-xs sm:text-sm text-amber-900 font-semibold space-y-3">
+          <div>Sync error: ${esc(err && err.message ? err.message : 'Unable to connect to Fixfly server.')}</div>
+          <button type="button" onclick="FixflyAdmin.switchOpsTab('${esc(tabId)}')" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition cursor-pointer">↻ Retry</button>
         </div>`;
       }
     }
@@ -1397,15 +1433,16 @@
         </div>`;
     }).join('');
 
-    const displaySyncNotice = syncNotice && /resource_exhausted|quota exceeded/i.test(String(syncNotice))
+    const rawNotice = syncNotice || STATE.lastTasksSyncError || '';
+    const displaySyncNotice = rawNotice && /resource_exhausted|quota exceeded/i.test(String(rawNotice))
       ? 'Firebase daily free read quota reached — your old tasks are 100% safe! Auto-refresh is now OFF so this stops happening. Quota resets at 12:30 PM IST (or upgrade Firebase to Blaze).'
-      : syncNotice;
+      : rawNotice;
 
     el.innerHTML = `
       <div class="space-y-3">
         ${displaySyncNotice ? `<div class="bg-amber-50 border border-amber-200 rounded-2xl px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-2">
           <span><strong>Sync:</strong> ${esc(displaySyncNotice)}</span>
-          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0">Retry</button>
+          <button type="button" onclick="FixflyAdmin.retryTasksSync()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold flex-shrink-0 cursor-pointer">Retry</button>
         </div>` : ''}
 
         <!-- 3 COMPACT TASK TABS (Pending / Completed / Cancelled) -->
@@ -1447,20 +1484,29 @@
             <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
             <input type="search" id="ops-booking-search" value="${esc(STATE.searchQuery)}" placeholder="Search name, phone, model, ID..." oninput="FixflyAdmin.handleSearchInput(this.value, 'tasks')" class="w-full text-xs sm:text-sm bg-white border border-slate-200 focus:border-brandBlue rounded-xl pl-9 pr-3 py-2.5 text-slate-800 focus:outline-none">
           </div>
-          <button type="button" onclick="FixflyAdmin.switchOpsTab('tasks')" aria-label="Refresh Tasks" class="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 transition cursor-pointer flex-shrink-0">
+          <button type="button" onclick="FixflyAdmin.retryTasksSync()" aria-label="Refresh Tasks" class="w-10 h-10 inline-flex items-center justify-center rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 transition cursor-pointer flex-shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
           </button>
         </div>
 
         ${STATE.bookings.length === 0
-          ? (!STATE.tasksLoadedOnce
+          ? (STATE.tasksSyncing && !displaySyncNotice
               ? `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200 space-y-2">
                    <div class="w-5 h-5 border-2 border-brandBlue border-t-transparent rounded-full animate-spin mx-auto"></div>
                    <div class="text-xs font-semibold text-slate-500">Syncing live tasks...</div>
                  </div>`
-              : `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200">
-                   <div class="text-xs font-semibold text-slate-500">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
-                 </div>`)
+              : (displaySyncNotice
+                  ? `<div id="admin-tasks-error-card" class="bg-white rounded-2xl p-6 text-center border border-amber-200 space-y-3">
+                       <div class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto text-base font-extrabold">!</div>
+                       <div class="text-sm font-extrabold text-brandNavy">Could not load tasks</div>
+                       <div class="text-xs text-slate-500 max-w-xs mx-auto">${esc(displaySyncNotice)}</div>
+                       <button type="button" onclick="FixflyAdmin.retryTasksSync()" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white text-xs font-extrabold shadow-xs transition active:scale-95 cursor-pointer">
+                         ↻ Retry Sync
+                       </button>
+                     </div>`
+                  : `<div class="bg-white rounded-2xl p-6 text-center border border-slate-200">
+                       <div class="text-xs font-semibold text-slate-500">No ${esc(filterTitles[STATE.taskFilter].toLowerCase())} right now.</div>
+                     </div>`))
           : `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cardsHtml}</div>`}
       </div>`;
   }
@@ -4017,6 +4063,7 @@
 
   window.FixflyAdmin = {
     switchOpsTab,
+    retryTasksSync,
     openCmsTab,
     selectTaskFilter,
     setBillingSubTab,

@@ -79,7 +79,7 @@
         { "key": "Access-Control-Allow-Origin", "value": "https://appassets.androidplatform.net" },
         { "key": "Access-Control-Allow-Credentials", "value": "true" },
         { "key": "Access-Control-Allow-Methods", "value": "GET,POST,PATCH,PUT,DELETE,OPTIONS" },
-        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization, X-Fixfly-Admin, X-Idempotency-Key" }
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type, Authorization, X-Fixfly-Admin, X-Idempotency-Key, X-Requested-With" }
       ]
     },
     { "source": "/admin", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
