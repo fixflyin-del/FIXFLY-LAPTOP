@@ -3689,5 +3689,23 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
   assert.ok(monitorKt.includes('POLL_INTERVAL_MS = 45_000L'), 'VendorAlertMonitorService must use 45s daytime polling');
   assert.ok(monitorKt.includes('NIGHT_POLL_INTERVAL_MS = 180_000L'), 'VendorAlertMonitorService must use 3-min quiet night polling');
   assert.ok(monitorKt.includes('QUOTA_BACKOFF_MS = 900_000L') && monitorKt.includes('apiErr.statusCode == 429'), 'VendorAlertMonitorService must back off 15 min on HTTP 429');
+
+  // 8) Re-verification checks: vercel.json must NOT override /api/public or /api/blogs with no-cache,
+  //    and frontend public fetches must omit credentials & cache-busters so Vercel Edge CDN serves HIT!
+  assert.ok((pubResp.headers.get('cdn-cache-control') || '').includes('s-maxage=900'), 'GET /api/public must emit CDN-Cache-Control');
+  assert.ok((blogsResp.headers.get('cdn-cache-control') || '').includes('s-maxage=900'), 'GET /api/blogs must emit CDN-Cache-Control');
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const apiWildcard = (vercelCfg.headers || []).find(h => h.source === '/api/(.*)');
+  assert.ok(apiWildcard && !(apiWildcard.headers || []).some(h => h.key.toLowerCase() === 'cache-control'), 'vercel.json /api/(.*) must NOT override Cache-Control on public CDN routes');
+  assert.ok((vercelCfg.headers || []).some(h => h.source === '/api/public'), 'vercel.json must explicitly configure Edge CDN caching for /api/public');
+  assert.ok((vercelCfg.headers || []).some(h => h.source === '/api/blogs'), 'vercel.json must explicitly configure Edge CDN caching for /api/blogs');
+
+  assert.ok(appJs.includes("credentials: 'omit'") && appJs.includes('fixfly_public_settings_v1'), 'hydratePublicSettings must omit credentials and cache in sessionStorage');
+  const blogStoreJs = fs.readFileSync(path.join(ROOT, 'blog-store.js'), 'utf8');
+  assert.ok(blogStoreJs.includes("cache: 'default', credentials: 'omit'"), 'blog-store.js public GET /api/blogs must allow Edge CDN caching');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'blog-store.js'), 'utf8'), blogStoreJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'blog-store.js'), 'utf8'), blogStoreJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'blog-store.js'), 'utf8'), blogStoreJs);
+  assert.ok(vendorJs.includes('MIN_PING_GAP_MS') && vendorJs.includes("document.visibilityState === 'visible' && state.token && !getNativeBridge()"), 'fixfly-vendor.js must throttle pings and skip visibilitychange ping inside native APK');
 });
 

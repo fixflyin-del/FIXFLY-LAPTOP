@@ -1,7 +1,12 @@
 'use strict';
 
 function setCommonHeaders(res, cacheControl = null) {
-  res.setHeader('Cache-Control', cacheControl || 'no-cache, no-store, must-revalidate');
+  const cc = cacheControl || 'no-cache, no-store, must-revalidate';
+  res.setHeader('Cache-Control', cc);
+  if (cacheControl && String(cacheControl).startsWith('public')) {
+    res.setHeader('CDN-Cache-Control', cc);
+    res.setHeader('Vercel-CDN-Cache-Control', cc);
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Access-Control-Allow-Origin', 'https://appassets.androidplatform.net');
   res.setHeader('Access-Control-Allow-Credentials', 'true');

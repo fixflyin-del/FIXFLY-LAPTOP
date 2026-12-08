@@ -338,9 +338,14 @@
     return { ok: false, notFound: false, status: 0, data: null };
   }
 
-  async function fetchServerJsonSafe(url) {
+  async function fetchServerJsonSafe(url, opts) {
     try {
-      const res = await fetchWithTimeout(cacheBustUrl(url), { cache: 'no-store' }, 8000);
+      const bypass = Boolean(opts && opts.bypassCache);
+      const targetUrl = bypass ? cacheBustUrl(url) : url;
+      const fetchOpts = bypass
+        ? { cache: 'no-store' }
+        : { cache: 'default', credentials: 'omit' };
+      const res = await fetchWithTimeout(targetUrl, fetchOpts, 8000);
       if (!res || !res.ok) return null;
       return await res.json();
     } catch (e) {
@@ -480,7 +485,7 @@
       idbGet(LS_CUSTOM_KEY, []),
       idbGet(LS_DELETED_KEY, []),
       idbGet(LS_PENDING_KEY, []),
-      fetchServerJsonSafe('/api/blogs'),
+      fetchServerJsonSafe('/api/blogs', { bypassCache: Boolean(opts.reconcile || opts.bypassCache) }),
       fetchKvdbKey('custom_blogs', 2),
       fetchKvdbKey('blog_manifest_v2', 2),
       fetchKvdbKey('deleted_blog_slugs', 2)
@@ -612,7 +617,7 @@
     updateSessionCache([clean], []);
 
     // Fetch latest cloud + local + IDB + server state first so we merge safely
-    const current = await loadPersistedBlogs();
+    const current = await loadPersistedBlogs({ bypassCache: true });
     let customBlogs = current.customBlogs.slice();
     let deletedSlugs = current.deletedSlugs.filter(d => d.slug !== clean.slug);
 
@@ -674,7 +679,7 @@
     updateSessionCache([], [{ slug: targetSlug, deletedAt: delAt }]);
     sessionCustomCache.delete(targetSlug);
 
-    const current = await loadPersistedBlogs();
+    const current = await loadPersistedBlogs({ bypassCache: true });
     const customBlogs = current.customBlogs.filter(a => a.slug !== targetSlug);
     const deletedSlugs = current.deletedSlugs.filter(d => d.slug !== targetSlug);
     deletedSlugs.push({ slug: targetSlug, deletedAt: delAt });

@@ -18,16 +18,13 @@ module.exports = async function handler(req, res) {
         return sendError(res, 401, 'Authentication required.');
       }
 
-      let claims = await db.listCollection('warrantyClaims');
-      if (!adminSession) {
-        claims = claims
-          .filter(c => c.customerId === customerSession.customerId)
-          .map(c => {
+      let claims = adminSession
+        ? await db.listCollection('warrantyClaims')
+        : (await db.queryWhere('warrantyClaims', 'customerId', customerSession.customerId)).map(c => {
             const copy = Object.assign({}, c);
             delete copy.internalNotes;
             return copy;
           });
-      }
       claims.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       return sendJson(res, 200, { ok: true, claims });
     }

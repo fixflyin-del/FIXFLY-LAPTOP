@@ -642,11 +642,11 @@ module.exports = async function handler(req, res) {
         if (!existing) return sendError(res, 404, 'Task / booking not found.');
 
         const [invoices, payments, claims, alerts, shortLinks] = await Promise.all([
-          db.listCollection('invoices', inv => inv.bookingId === bookingId),
-          db.listCollection('payments', p => p.bookingId === bookingId),
-          db.listCollection('warrantyClaims', c => c.bookingId === bookingId),
-          db.listCollection('adminNotifications', n => n.bookingId === bookingId),
-          db.listCollection('shortLinks', s => s.bookingId === bookingId)
+          db.queryWhere('invoices', 'bookingId', bookingId),
+          db.queryWhere('payments', 'bookingId', bookingId),
+          db.queryWhere('warrantyClaims', 'bookingId', bookingId),
+          db.queryWhere('adminNotifications', 'bookingId', bookingId),
+          db.queryWhere('shortLinks', 'bookingId', bookingId)
         ]);
 
         await Promise.all([
@@ -682,10 +682,8 @@ module.exports = async function handler(req, res) {
         if (existing.invoiceId) {
           const inv = await db.getDoc('invoices', existing.invoiceId);
           if (inv) {
-            const remainingPayments = await db.listCollection(
-              'payments',
-              p => p.invoiceId === inv.id && p.status !== 'Void' && p.status !== 'Refunded'
-            );
+            const remainingPayments = (await db.queryWhere('payments', 'invoiceId', inv.id))
+              .filter(p => p.status !== 'Void' && p.status !== 'Refunded');
             const amountPaid = roundMoney(remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
             const grandTotal = roundMoney(inv.grandTotal || 0);
             const balanceDue = Math.max(0, roundMoney(grandTotal - amountPaid));
@@ -774,7 +772,9 @@ module.exports = async function handler(req, res) {
         const expenseAmount = roundMoney(rawExpense);
         const expenseNote = String(body.expenseNote !== undefined ? body.expenseNote : (body.taskExpenseNote || '')).trim().slice(0, 300);
 
-        const invs = await db.listCollection('invoices', inv => inv.bookingId === bookingId);
+        const invs = existing.invoiceId
+          ? [await db.getDoc('invoices', existing.invoiceId)].filter(Boolean)
+          : await db.queryWhere('invoices', 'bookingId', bookingId);
         const inv = invs[0] || null;
         const billAmount = roundMoney(Number((inv && inv.grandTotal != null) ? inv.grandTotal : (existing.grandTotal || 0)) || 0);
         const netProfit = roundMoney(billAmount - expenseAmount);

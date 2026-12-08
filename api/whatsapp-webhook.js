@@ -108,7 +108,7 @@ module.exports = async function handler(req, res) {
 
             let customerId = null;
             if (fromNorm.e164) {
-              const foundCust = await db.listCollection('customers', c => c.phoneE164 === fromNorm.e164);
+              const foundCust = await db.queryWhere('customers', 'phoneE164', fromNorm.e164);
               if (foundCust.length > 0) customerId = foundCust[0].id;
             }
 

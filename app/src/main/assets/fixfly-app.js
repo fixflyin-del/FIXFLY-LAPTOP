@@ -1389,7 +1389,27 @@
 
   async function hydratePublicSettings() {
     try {
-      const res = await apiFetch('/api/public');
+      const CACHE_KEY = 'fixfly_public_settings_v1';
+      let res = null;
+      try {
+        const cachedRaw = sessionStorage.getItem(CACHE_KEY);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && parsed.savedAt && (Date.now() - parsed.savedAt) < 600000 && parsed.data) {
+            res = parsed.data;
+          }
+        }
+      } catch (_) {}
+      if (!res) {
+        // Use credentials: 'omit' and no Authorization header so Vercel Edge CDN serves HIT (0 Firestore reads)
+        const httpRes = await fetch(resolveApiUrl('/api/public'), { credentials: 'omit' });
+        if (httpRes && httpRes.ok) {
+          res = await httpRes.json().catch(() => null);
+          if (res && res.settings) {
+            try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), data: res })); } catch (_) {}
+          }
+        }
+      }
       if (res && res.settings) {
         STATE.publicSettings = res.settings;
         const amcIntro = document.getElementById('amc-dynamic-intro');

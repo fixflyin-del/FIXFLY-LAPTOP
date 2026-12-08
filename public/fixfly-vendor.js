@@ -139,7 +139,9 @@
   let pingIntervalId = null;
   let pingInFlight = false;
   let pingPausedUntil = 0;
+  let lastPingAt = 0;
   const WEB_PING_INTERVAL_MS = 45000;
+  const MIN_PING_GAP_MS = 25000;
   const PING_QUOTA_BACKOFF_MS = 15 * 60 * 1000;
   let webAudioCtx = null;
   let webRingCadenceTimer = null;
@@ -273,10 +275,13 @@
     } catch (_) {}
   }
 
-  async function pollAssignmentPingOnce() {
+  async function pollAssignmentPingOnce(force = false) {
     if (!state.token || pingInFlight) return;
-    if (pingPausedUntil > Date.now()) return;
+    const now = Date.now();
+    if (pingPausedUntil > now) return;
+    if (!force && lastPingAt > 0 && (now - lastPingAt) < MIN_PING_GAP_MS) return;
     pingInFlight = true;
+    lastPingAt = now;
     try {
       const data = await apiRequest('/api/vendor?view=ping');
       if (data && data.portalVersion) {
@@ -2675,8 +2680,8 @@
     }
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && state.token) {
-        pollAssignmentPingOnce();
+      if (document.visibilityState === 'visible' && state.token && !getNativeBridge()) {
+        pollAssignmentPingOnce(false);
       }
     });
 

@@ -230,12 +230,10 @@ async function upsertCustomer({ name, phone, email, address }) {
   const safePhone = phone || { e164: '', display: '', digits10: '' };
   const safeEmail = email || '';
   let existing = [];
-  if (safePhone.e164 || safeEmail) {
-    existing = await db.listCollection('customers', c => {
-      if (safePhone.e164 && c.phoneE164 === safePhone.e164) return true;
-      if (!safePhone.e164 && safeEmail && c.email && String(c.email).toLowerCase() === safeEmail) return true;
-      return false;
-    });
+  if (safePhone.e164) {
+    existing = await db.queryWhere('customers', 'phoneE164', safePhone.e164);
+  } else if (safeEmail) {
+    existing = await db.queryWhere('customers', 'email', safeEmail);
   }
 
   const now = new Date().toISOString();

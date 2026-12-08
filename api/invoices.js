@@ -94,10 +94,9 @@ module.exports = async function handler(req, res) {
         return sendError(res, 401, 'Authentication required.');
       }
 
-      let invoices = await db.listCollection('invoices');
-      if (!adminSession) {
-        invoices = invoices.filter(i => i.customerId === customerSession.customerId);
-      }
+      let invoices = adminSession
+        ? await db.listCollection('invoices')
+        : await db.queryWhere('invoices', 'customerId', customerSession.customerId);
       invoices.sort((a, b) => String(b.issuedAt || '').localeCompare(String(a.issuedAt || '')));
       invoices = invoices.map(inv => Object.assign({}, inv, {
         pdfUrl: buildSignedPdfUrl(inv, adminSession ? 'admin' : 'customer')

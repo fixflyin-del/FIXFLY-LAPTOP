@@ -60,9 +60,22 @@
     { "source": "/migrated_blogs.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/data/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     {
+      "source": "/api/public",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=900, stale-while-revalidate=3600" },
+        { "key": "CDN-Cache-Control", "value": "public, s-maxage=900, stale-while-revalidate=3600" }
+      ]
+    },
+    {
+      "source": "/api/blogs",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=900, stale-while-revalidate=3600" },
+        { "key": "CDN-Cache-Control", "value": "public, s-maxage=900, stale-while-revalidate=3600" }
+      ]
+    },
+    {
       "source": "/api/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
         { "key": "Access-Control-Allow-Origin", "value": "https://appassets.androidplatform.net" },
         { "key": "Access-Control-Allow-Credentials", "value": "true" },
         { "key": "Access-Control-Allow-Methods", "value": "GET,POST,PATCH,PUT,DELETE,OPTIONS" },
