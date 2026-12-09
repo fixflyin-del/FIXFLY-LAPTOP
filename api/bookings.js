@@ -17,7 +17,7 @@ const {
   roundMoney,
   getAppBaseUrl
 } = require('./_lib/config');
-const { sendJson, sendError, parseQuery, readJsonBody, getIdempotencyKey } = require('./_lib/http');
+const { sendJson, sendError, parseQuery, readJsonBody, getIdempotencyKey, attachCorsContext, handleCorsPreflight } = require('./_lib/http');
 const {
   ENGINEER_SHARE_PERCENT,
   computeEngineerEarning,
@@ -311,6 +311,10 @@ async function findCustomerBookingsIndexed(session, extraBookingId = null) {
 }
 
 module.exports = async function handler(req, res) {
+  attachCorsContext(req, res);
+  if (req && req.method === 'OPTIONS') {
+    return handleCorsPreflight(req, res);
+  }
   try {
     const adminSession = auth.getAdminSession(req);
     const customerSession = auth.getCustomerSession(req);

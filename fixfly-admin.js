@@ -1407,6 +1407,8 @@
               </div>
             </div>
 
+            ${b.serviceAddress ? `<div class="text-[11px] text-slate-600 line-clamp-1 flex items-center gap-1.5"><span class="flex-shrink-0">📍</span><span class="truncate">${esc(b.serviceAddress)}</span></div>` : ''}
+
             <p class="text-xs text-slate-600 line-clamp-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
               <span class="font-bold text-slate-700">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}
             </p>
@@ -3368,6 +3370,11 @@
             </div>
           </div>
 
+          <div>
+            <label for="nt-address" class="block font-bold text-slate-700 mb-1">Service Address <span class="text-slate-400 font-normal">(Optional)</span></label>
+            <textarea id="nt-address" rows="2" placeholder="e.g. Flat 602, Andheri West, Near Metro Station, Mumbai" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none"></textarea>
+          </div>
+
           <div class="space-y-2">
             <label for="nt-device-model" class="block font-bold text-slate-700">Device Type / Model <span class="text-slate-400 font-normal">(Optional)</span></label>
             <div id="nt-device-chips" class="grid grid-cols-4 gap-1.5">
@@ -3412,6 +3419,7 @@
           customerPhone: ((document.getElementById('nt-phone') || {}).value || '').trim(),
           customerName: ((document.getElementById('nt-name') || {}).value || '').trim(),
           customerEmail: ((document.getElementById('nt-email') || {}).value || '').trim(),
+          serviceAddress: ((document.getElementById('nt-address') || {}).value || '').trim(),
           deviceCategory: STATE.newTaskDeviceType || '',
           deviceModel: ((document.getElementById('nt-device-model') || {}).value || '').trim(),
           issueSummary: ((document.getElementById('nt-issue') || {}).value || '').trim()
@@ -3440,6 +3448,7 @@
               <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Booking ID</div>
               <div class="text-xl font-mono font-extrabold text-brandNavy">${esc(b.bookingCode)}</div>
               <div class="text-[11px] text-slate-600 mt-0.5">${esc(b.customerName)} • ${esc(formatDeviceDisplay(b))}</div>
+              ${b.serviceAddress ? `<div class="text-[11px] text-slate-500 mt-1">📍 ${esc(b.serviceAddress)}</div>` : ''}
             </div>
 
             <!-- Real Notification Delivery Status (Never Faked) -->

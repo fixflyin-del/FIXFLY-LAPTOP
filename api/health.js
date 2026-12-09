@@ -10,6 +10,14 @@ module.exports = async function handler(req, res) {
     return sendError(res, 405, 'Method not allowed.');
   }
   const q = parseQuery(req);
+  if (q.ping === '1' || q.challenge === '1') {
+    return sendJson(res, 200, {
+      ok: true,
+      ping: true,
+      service: 'fixfly-platform',
+      timestamp: new Date().toISOString()
+    });
+  }
   const readiness = getIntegrationReadiness();
   const cfg = await getResolvedNotificationConfig();
   if (cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)) {

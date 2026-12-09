@@ -155,10 +155,14 @@
     return list;
   }
 
-  function getAuthHeaders(extra) {
-    const headers = Object.assign({ 'Content-Type': 'application/json' }, extra || {});
-    const tok = readCustomerToken();
-    if (tok) headers['Authorization'] = 'Bearer ' + tok;
+  function getAuthHeaders(extra, options) {
+    const headers = Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, extra || {});
+    const skipAuth = options && options.skipAuth;
+    if (!skipAuth) {
+      const rawTok = readCustomerToken();
+      const tok = rawTok ? String(rawTok).trim().replace(/[\r\n]+/g, '') : '';
+      if (tok && tok.length <= 2048) headers['Authorization'] = 'Bearer ' + tok;
+    }
     return headers;
   }
 
@@ -172,37 +176,193 @@
     return API_BASE + url;
   }
 
+  function extractApiError(data, fallback) {
+    if (!data) return fallback;
+    const raw = data.error !== undefined ? data.error : data.message;
+    if (!raw) return fallback;
+    if (typeof raw === 'string') {
+      const t = raw.trim();
+      return (!t || t === '[object Object]') ? fallback : t;
+    }
+    if (typeof raw === 'object') {
+      const msg = raw.message || raw.error || raw.detail || '';
+      if (typeof msg === 'string' && msg.trim() && msg.trim() !== '[object Object]') return msg.trim();
+      return fallback;
+    }
+    const s = String(raw).trim();
+    return (!s || s === '[object Object]') ? fallback : s;
+  }
+
+  let edgeChallengePromise = null;
+  let edgeSessionWarmed = false;
+
+  function isSameOriginWeb() {
+    return typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      window.location &&
+      (window.location.protocol === 'https:' || window.location.protocol === 'http:') &&
+      window.location.hostname !== 'appassets.androidplatform.net';
+  }
+
+  function solveVercelChallengeInBrowser() {
+    if (!isSameOriginWeb() || !document.body) return Promise.resolve(false);
+    if (edgeChallengePromise) return edgeChallengePromise;
+
+    edgeChallengePromise = new Promise(resolve => {
+      let done = false;
+      let frame = null;
+      let pollTimer = null;
+      let hardTimer = null;
+
+      function finish(ok) {
+        if (done) return;
+        done = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        if (hardTimer) clearTimeout(hardTimer);
+        if (frame && frame.parentNode) {
+          try { frame.parentNode.removeChild(frame); } catch (e) {}
+        }
+        if (ok) edgeSessionWarmed = true;
+        edgeChallengePromise = null;
+        resolve(ok);
+      }
+
+      try {
+        frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;';
+        frame.src = '/api/health?ping=1&_vc=' + Date.now();
+        document.body.appendChild(frame);
+      } catch (e) {
+        finish(false);
+        return;
+      }
+
+      let checks = 0;
+      async function probeClearance() {
+        if (done) return;
+        checks += 1;
+        try {
+          const r = await fetch('/api/health?ping=1&_vc_chk=' + Date.now(), {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+          });
+          if (r.ok) {
+            const j = await r.json().catch(() => null);
+            if (j && j.ok) {
+              finish(true);
+              return;
+            }
+          }
+        } catch (e) {}
+        if (!done && checks < 7) {
+          pollTimer = setTimeout(probeClearance, 600);
+        }
+      }
+
+      pollTimer = setTimeout(probeClearance, 650);
+      hardTimer = setTimeout(() => finish(false), 4500);
+    });
+
+    return edgeChallengePromise;
+  }
+
+  function warmEdgeSessionSilently() {
+    if (edgeSessionWarmed || !isSameOriginWeb()) return;
+    fetch('/api/health?ping=1', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    }).then(r => {
+      if (r.ok) {
+        edgeSessionWarmed = true;
+      } else if (r.status === 403 || r.status === 429) {
+        solveVercelChallengeInBrowser().catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
   async function apiFetch(url, options) {
-    const opts = Object.assign({ credentials: 'include' }, options || {});
-    opts.headers = getAuthHeaders(opts.headers);
-    const timeoutMs = Number(opts.timeoutMs || 18000);
-    delete opts.timeoutMs;
+    const baseOpts = Object.assign({ credentials: 'include', cache: 'no-store' }, options || {});
+    const timeoutMs = Number(baseOpts.timeoutMs || 18000);
+    const skipAuth = Boolean(baseOpts.skipAuth);
+    const maxAttempts = Number(baseOpts.maxAttempts || 2);
+    delete baseOpts.timeoutMs;
+    delete baseOpts.skipAuth;
+    delete baseOpts.maxAttempts;
 
-    let controller = null;
-    let timer = null;
-    if (typeof AbortController !== 'undefined' && !opts.signal && timeoutMs > 0) {
-      controller = new AbortController();
-      opts.signal = controller.signal;
-      timer = setTimeout(() => {
-        try { controller.abort(); } catch (e) {}
-      }, timeoutMs);
-    }
+    const fullUrl = resolveApiUrl(url);
+    let lastErr = null;
 
-    try {
-      const resp = await fetch(resolveApiUrl(url), opts);
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || ('Request failed (' + resp.status + ')'));
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const opts = Object.assign({}, baseOpts);
+      opts.headers = getAuthHeaders(baseOpts.headers, { skipAuth });
+
+      let controller = null;
+      let timer = null;
+      if (typeof AbortController !== 'undefined' && !opts.signal && timeoutMs > 0) {
+        controller = new AbortController();
+        opts.signal = controller.signal;
+        timer = setTimeout(() => {
+          try { controller.abort(); } catch (e) {}
+        }, timeoutMs);
       }
-      return data;
-    } catch (err) {
-      if (err && err.name === 'AbortError') {
-        throw new Error('Request timed out. Please tap Refresh to try again.');
+
+      try {
+        const resp = await fetch(fullUrl, opts);
+        if (timer) clearTimeout(timer);
+        const text = await resp.text();
+        let data = {};
+        let isJson = false;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+            isJson = Boolean(data && typeof data === 'object');
+          } catch (e) {
+            data = {};
+          }
+        }
+
+        if (!resp.ok) {
+          const mitigated = resp.headers && resp.headers.get ? resp.headers.get('x-vercel-mitigated') : '';
+          const challengeObj = data && data.error && typeof data.error === 'object' && String(data.error.code || '').toLowerCase() === 'challenge';
+          const isEdgeChallenge = Boolean(mitigated) || challengeObj || ((resp.status === 403 || resp.status === 429) && (!isJson || data.ok === undefined));
+
+          if (isEdgeChallenge && attempt < maxAttempts) {
+            await solveVercelChallengeInBrowser();
+            await new Promise(r => setTimeout(r, 450));
+            continue;
+          }
+
+          if (isEdgeChallenge) {
+            throw new Error('Security check interrupted the request. Please refresh this page once and tap Confirm Booking again.');
+          }
+
+          throw new Error(extractApiError(data, 'Request failed (' + resp.status + ')'));
+        }
+
+        edgeSessionWarmed = true;
+        return data;
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        if (err && err.name === 'AbortError') {
+          lastErr = new Error('Request timed out. Please tap Refresh to try again.');
+        } else {
+          lastErr = err;
+        }
+        const isNetErr = err && (err.name === 'TypeError' || /failed to fetch|load failed|networkerror/i.test(String(err.message || '')));
+        if (isNetErr && attempt < maxAttempts) {
+          await new Promise(r => setTimeout(r, 600));
+          continue;
+        }
+        throw lastErr;
       }
-      throw err;
-    } finally {
-      if (timer) clearTimeout(timer);
     }
+    throw lastErr || new Error('Request failed. Please try again.');
   }
 
   function fileToDataUrl(file) {
@@ -420,6 +580,7 @@
     selectBookingDateMode('', 'modal');
 
     prefillBookingFormFromCustomer();
+    warmEdgeSessionSilently();
 
     modal.classList.remove('hidden');
   }
@@ -471,9 +632,9 @@
 
     try {
       const idemKey = 'cust_bkg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      payload.idempotencyKey = idemKey;
       const data = await apiFetch('/api/bookings', {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': idemKey },
         body: JSON.stringify(payload)
       });
 

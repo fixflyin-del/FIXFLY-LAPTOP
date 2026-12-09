@@ -3617,7 +3617,7 @@ test('37. View My Booking infinite-loading fix (no recursive navigate loop), 3 s
     assert.ok(mbIdx > -1, `${rel} must contain #view-my-bookings`);
     const mbSlice = html.slice(mbIdx, mbIdx + 1200);
     assert.equal(mbSlice.includes('+ Book New Repair'), false, `${rel} My Bookings header must NOT contain duplicate "+ Book New Repair" button`);
-    assert.ok(html.includes('/fixfly-app.js?v=20261208a'), `${rel} must load cache-busted /fixfly-app.js?v=20261208a`);
+    assert.ok(/\/fixfly-app\.js\?v=2026\d+[a-z]?/.test(html), `${rel} must load cache-busted /fixfly-app.js?v=...`);
   }
   assert.equal(appJs.includes('+ Book Now</button>'), false, 'My Bookings customer bar must NOT contain duplicate "+ Book Now" button');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
@@ -3789,5 +3789,84 @@ test('39. Permanent Admin APK-Web live sync, global CORS OPTIONS preflight 204, 
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), rootAdminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), rootAdminHtml);
 });
+
+test('40. User booking 403 Vercel challenge auto-recovery, zero-read health ping, body idempotencyKey & Admin Add New Task Service Address field', async () => {
+  // 1) Zero-Firestore-read health ping returns 200 ok JSON immediately
+  const pingRes = await fetch(`${baseUrl}/api/health?ping=1`);
+  assert.equal(pingRes.status, 200);
+  const pingJson = await pingRes.json();
+  assert.equal(pingJson.ok, true);
+  assert.equal(pingJson.ping, true);
+
+  // 2) Customer web booking with idempotencyKey in JSON body succeeds and replays idempotently
+  const idemKey = `cust_body_idem_${Date.now()}`;
+  const custPayload = {
+    action: 'create',
+    source: 'customer_web',
+    idempotencyKey: idemKey,
+    serviceTitle: 'Doorstep Laptop & Computer Repair',
+    customerName: 'Ali Shaikh',
+    customerPhone: '9664972982',
+    customerEmail: 'alishaikh.test@example.com',
+    deviceCategory: 'Laptop',
+    preferredDate: '2026-12-09',
+    preferredTime: 'Flexible Slot',
+    serviceAddress: '625 C wing Amboli Hill Pramukh Palace Mumbai',
+    issueSummary: 'Diagnosis',
+    whatsappOptIn: true
+  };
+  const b1 = await reqJson('/api/bookings', { method: 'POST', body: custPayload });
+  assert.equal(b1.status, 201, 'Customer booking with body idempotencyKey must succeed');
+  assert.equal(b1.data.ok, true);
+  assert.equal(b1.data.booking.serviceAddress, custPayload.serviceAddress);
+
+  const b1Replay = await reqJson('/api/bookings', { method: 'POST', body: custPayload });
+  assert.equal(b1Replay.status, 201);
+  assert.equal(b1Replay.data.idempotentReplay, true);
+  assert.equal(b1Replay.data.booking.id, b1.data.booking.id, 'Retrying with same body idempotencyKey must never create duplicates');
+
+  // 3) Admin manual task creation persists optional Service Address on booking & customer
+  const adminAddr = 'Flat 602, Andheri West, Near Metro Station, Mumbai';
+  const admCreate = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Rohan Mehta',
+      customerPhone: '9820112233',
+      customerEmail: 'rohan.addr@example.com',
+      serviceAddress: adminAddr,
+      deviceCategory: 'Laptop',
+      deviceModel: 'HP Pavilion 15',
+      issueSummary: 'Screen flickering'
+    }
+  });
+  assert.equal(admCreate.status, 201);
+  assert.equal(admCreate.data.booking.serviceAddress, adminAddr, 'Admin-created task must save serviceAddress');
+  assert.equal(admCreate.data.customer.address, adminAddr, 'Admin-created task must also store customer address');
+
+  // 4) Frontend verification: fixfly-app.js 403 challenge solver & warm-up + modal z-index + fixfly-admin.js nt-address field & synced copies
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.ok(appJs.includes('solveVercelChallengeInBrowser') && appJs.includes('warmEdgeSessionSilently'), 'fixfly-app.js must auto-recover from Vercel 403 Security Checkpoint');
+  assert.ok(appJs.includes('x-vercel-mitigated') && appJs.includes('payload.idempotencyKey = idemKey'), 'fixfly-app.js must detect Vercel edge mitigation and send idempotencyKey in body');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="custom-booking-modal"') && indexHtml.includes('backdrop-blur-sm z-[60]'), 'Book Now modal must sit above floating WhatsApp button');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminJs.includes('id="nt-address"') && adminJs.includes("serviceAddress: ((document.getElementById('nt-address') || {}).value || '').trim()"), 'Admin Add New Task modal must include and submit Service Address');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+});
+
 
 
