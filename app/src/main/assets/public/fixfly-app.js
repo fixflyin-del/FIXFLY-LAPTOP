@@ -1305,22 +1305,40 @@
         ? { icon: '✕', title: 'No cancelled bookings', desc: 'You do not have any cancelled service requests.' }
         : { icon: '✨', title: 'Not booked any service yet..', desc: 'No active booking right now. Check Completed or Cancelled tabs for past visits.' });
 
+    const activePillTheme = activeTab === 'completed'
+      ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 shadow-lg shadow-emerald-500/35 ring-1 ring-emerald-400/50'
+      : (activeTab === 'cancelled'
+        ? 'bg-gradient-to-r from-rose-600 to-rose-500 shadow-lg shadow-rose-500/35 ring-1 ring-rose-400/50'
+        : 'bg-gradient-to-r from-brandBlue to-[#1DA1F2] shadow-lg shadow-blue-500/35 ring-1 ring-sky-400/50');
+
     root.innerHTML = `
       <div class="space-y-4 max-w-2xl mx-auto">
-        <!-- 3 Small Slider Tabs: New Booking | Completed | Cancelled -->
-        <div id="mb-slider-tabs" role="tablist" aria-label="Booking status filter" class="relative grid grid-cols-3 p-1 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-inner">
-          <div id="mb-slider-pill" class="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-white shadow-sm border border-slate-200/70 transition-transform duration-300 ease-out" style="width:calc((100% - 8px) / 3); transform:translateX(${tabIndex * 100}%);"></div>
-          <button type="button" role="tab" aria-selected="${activeTab === 'new' ? 'true' : 'false'}" data-mb-tab="new" onclick="FixflyPlatform.setMyBookingsTab('new')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'new' ? 'text-brandBlue' : 'text-slate-500 hover:text-slate-700'}">
-            <span class="truncate">New Booking</span>
-            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'new' ? 'bg-blue-50 text-brandBlue' : 'bg-slate-200/80 text-slate-600'}">${newBookings.length}</span>
+        <!-- 3 Highlighted Colourful Slider Tabs: New Booking | Completed | Cancelled -->
+        <div id="mb-slider-tabs" role="tablist" aria-label="Booking status filter" class="relative grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-white border border-slate-200/90 shadow-md shadow-slate-200/70">
+          <div id="mb-slider-pill" class="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 rounded-xl transition-all duration-300 ease-out ${activePillTheme}" style="width:calc((100% - 24px) / 3); transform:translateX(calc(${tabIndex * 100}% + ${tabIndex * 6}px));"></div>
+
+          <button type="button" role="tab" aria-selected="${activeTab === 'new' ? 'true' : 'false'}" data-mb-tab="new" onclick="FixflyPlatform.setMyBookingsTab('new')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'new' ? 'text-white border-transparent' : 'bg-blue-50/75 text-brandBlue border-blue-100/90 hover:bg-blue-100/80'}">
+            <span class="inline-flex items-center justify-center gap-1.5">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'new' ? 'bg-white/25 text-white border border-white/30' : 'bg-brandBlue text-white shadow-2xs'}">${newBookings.length}</span>
+            </span>
+            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">New Booking</span>
           </button>
-          <button type="button" role="tab" aria-selected="${activeTab === 'completed' ? 'true' : 'false'}" data-mb-tab="completed" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'completed' ? 'text-emerald-700' : 'text-slate-500 hover:text-slate-700'}">
-            <span class="truncate">Completed</span>
-            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/80 text-slate-600'}">${completed.length}</span>
+
+          <button type="button" role="tab" aria-selected="${activeTab === 'completed' ? 'true' : 'false'}" data-mb-tab="completed" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'completed' ? 'text-white border-transparent' : 'bg-emerald-50/75 text-emerald-700 border-emerald-100/90 hover:bg-emerald-100/80'}">
+            <span class="inline-flex items-center justify-center gap-1.5">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'completed' ? 'bg-white/25 text-white border border-white/30' : 'bg-emerald-600 text-white shadow-2xs'}">${completed.length}</span>
+            </span>
+            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">Completed</span>
           </button>
-          <button type="button" role="tab" aria-selected="${activeTab === 'cancelled' ? 'true' : 'false'}" data-mb-tab="cancelled" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="relative z-10 flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition cursor-pointer ${activeTab === 'cancelled' ? 'text-rose-600' : 'text-slate-500 hover:text-slate-700'}">
-            <span class="truncate">Cancelled</span>
-            <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold ${activeTab === 'cancelled' ? 'bg-rose-50 text-rose-600' : 'bg-slate-200/80 text-slate-600'}">${cancelled.length}</span>
+
+          <button type="button" role="tab" aria-selected="${activeTab === 'cancelled' ? 'true' : 'false'}" data-mb-tab="cancelled" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'cancelled' ? 'text-white border-transparent' : 'bg-rose-50/75 text-rose-600 border-rose-100/90 hover:bg-rose-100/80'}">
+            <span class="inline-flex items-center justify-center gap-1.5">
+              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'cancelled' ? 'bg-white/25 text-white border border-white/30' : 'bg-rose-600 text-white shadow-2xs'}">${cancelled.length}</span>
+            </span>
+            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">Cancelled</span>
           </button>
         </div>
 
