@@ -171,13 +171,51 @@
     return { label: 'Not Sent (No Contact)', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
   }
 
-  function getHeaders(extra) {
-    const h = Object.assign({ 'Content-Type': 'application/json', 'X-Fixfly-Admin': '1' }, extra || {});
+  function readAdminToken() {
     try {
-      const tok = sessionStorage.getItem(ADMIN_TOKEN_KEY);
-      if (tok) h['Authorization'] = 'Bearer ' + tok;
+      const s = sessionStorage.getItem(ADMIN_TOKEN_KEY);
+      if (s) return s;
     } catch (e) {}
+    try {
+      const l = localStorage.getItem(ADMIN_TOKEN_KEY);
+      if (l) return l;
+    } catch (e) {}
+    return '';
+  }
+
+  function saveAdminToken(tok) {
+    if (!tok) return;
+    try { sessionStorage.setItem(ADMIN_TOKEN_KEY, tok); } catch (e) {}
+    try { localStorage.setItem(ADMIN_TOKEN_KEY, tok); } catch (e) {}
+  }
+
+  function getHeaders(extra, method) {
+    const m = String(method || 'GET').toUpperCase();
+    const base = { 'Accept': 'application/json', 'X-Fixfly-Admin': '1' };
+    if (m !== 'GET' && m !== 'HEAD') {
+      base['Content-Type'] = 'application/json';
+    }
+    const h = Object.assign(base, extra || {});
+    const tok = readAdminToken();
+    if (tok) h['Authorization'] = 'Bearer ' + tok;
     return h;
+  }
+
+  function extractApiError(data, fallback) {
+    if (!data) return fallback;
+    const raw = data.error !== undefined ? data.error : data.message;
+    if (!raw) return fallback;
+    if (typeof raw === 'string') {
+      const t = raw.trim();
+      return (!t || t === '[object Object]') ? fallback : t;
+    }
+    if (typeof raw === 'object') {
+      const msg = raw.message || raw.error || raw.detail || '';
+      if (typeof msg === 'string' && msg.trim() && msg.trim() !== '[object Object]') return msg.trim();
+      return fallback;
+    }
+    const s = String(raw).trim();
+    return (!s || s === '[object Object]') ? fallback : s;
   }
 
   const API_BASE = (typeof window !== 'undefined' && window.location && (window.location.protocol === 'file:' || window.location.hostname === 'appassets.androidplatform.net'))
@@ -190,12 +228,111 @@
     return API_BASE + url;
   }
 
+  let edgeChallengePromise = null;
+  let edgeSessionWarmed = false;
+
+  function isSameOriginWeb() {
+    return typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      window.location &&
+      (window.location.protocol === 'https:' || window.location.protocol === 'http:') &&
+      window.location.hostname !== 'appassets.androidplatform.net';
+  }
+
+  function solveVercelChallengeInBrowser() {
+    if (!isSameOriginWeb() || !document.body) return Promise.resolve(false);
+    if (edgeChallengePromise) return edgeChallengePromise;
+
+    edgeChallengePromise = new Promise(resolve => {
+      let done = false;
+      let frame = null;
+      let pollTimer = null;
+      let hardTimer = null;
+
+      function finish(ok) {
+        if (done) return;
+        done = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        if (hardTimer) clearTimeout(hardTimer);
+        if (frame && frame.parentNode) {
+          try { frame.parentNode.removeChild(frame); } catch (e) {}
+        }
+        if (ok) {
+          edgeSessionWarmed = true;
+          try {
+            if (window.FixflyAdminNative && typeof window.FixflyAdminNative.flushCookies === 'function') {
+              window.FixflyAdminNative.flushCookies();
+            }
+          } catch (_) {}
+        }
+        edgeChallengePromise = null;
+        resolve(ok);
+      }
+
+      try {
+        frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;';
+        frame.src = '/api/health?ping=1&_vc=' + Date.now();
+        document.body.appendChild(frame);
+      } catch (e) {
+        finish(false);
+        return;
+      }
+
+      let checks = 0;
+      async function probeClearance() {
+        if (done) return;
+        checks += 1;
+        try {
+          const r = await fetch('/api/health?ping=1&_vc_chk=' + Date.now(), {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Accept': 'application/json' }
+          });
+          if (r.ok) {
+            const j = await r.json().catch(() => null);
+            if (j && j.ok) {
+              finish(true);
+              return;
+            }
+          }
+        } catch (e) {}
+        if (!done && checks < 10) {
+          pollTimer = setTimeout(probeClearance, 550);
+        }
+      }
+
+      pollTimer = setTimeout(probeClearance, 600);
+      hardTimer = setTimeout(() => finish(false), 6200);
+    });
+
+    return edgeChallengePromise;
+  }
+
+  function warmEdgeSessionSilently() {
+    if (edgeSessionWarmed || !isSameOriginWeb()) return;
+    fetch('/api/health?ping=1', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' }
+    }).then(r => {
+      if (r.ok) {
+        edgeSessionWarmed = true;
+      } else if (r.status === 403 || r.status === 429) {
+        solveVercelChallengeInBrowser().catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
   async function apiFetch(url, options) {
-    const opts = Object.assign({ credentials: 'include', cache: 'no-store' }, options || {});
-    const method = String(opts.method || 'GET').toUpperCase();
-    const timeoutMs = Number(opts.timeoutMs || 14000);
-    const maxAttempts = method === 'GET' ? 2 : 1;
-    opts.headers = getHeaders(opts.headers);
+    const baseOpts = Object.assign({ credentials: 'include', cache: 'no-store' }, options || {});
+    const method = String(baseOpts.method || 'GET').toUpperCase();
+    const timeoutMs = Number(baseOpts.timeoutMs || 15000);
+    const maxAttempts = Number(baseOpts.maxAttempts || 3);
     const fullUrl = resolveApiUrl(url);
 
     let lastErr = null;
@@ -203,8 +340,11 @@
       let ctrl = null;
       let timer = null;
       try {
-        const fetchOpts = Object.assign({}, opts);
+        const fetchOpts = Object.assign({}, baseOpts);
         delete fetchOpts.timeoutMs;
+        delete fetchOpts.maxAttempts;
+        fetchOpts.headers = getHeaders(baseOpts.headers, method);
+
         if (typeof AbortController !== 'undefined' && !fetchOpts.signal) {
           ctrl = new AbortController();
           fetchOpts.signal = ctrl.signal;
@@ -212,22 +352,55 @@
         }
         const resp = await fetch(fullUrl, fetchOpts);
         if (timer) clearTimeout(timer);
-        const data = await resp.json().catch(() => ({}));
+
+        const rawText = await resp.text();
+        let data = {};
+        let isJson = false;
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText);
+            isJson = Boolean(data && typeof data === 'object');
+          } catch (e) {
+            data = {};
+          }
+        }
+
         if (!resp.ok) {
-          const errMsg = String(data.error || ('Request failed (' + resp.status + ')'));
+          const mitigated = resp.headers && resp.headers.get ? resp.headers.get('x-vercel-mitigated') : '';
+          const challengeObj = data && data.error && typeof data.error === 'object' && String(data.error.code || '').toLowerCase() === 'challenge';
+          const isEdgeChallenge = Boolean(mitigated) || challengeObj || ((resp.status === 403 || resp.status === 429) && (!isJson || data.ok === undefined));
+
+          if (isEdgeChallenge && attempt < maxAttempts) {
+            await solveVercelChallengeInBrowser();
+            await new Promise(r => setTimeout(r, 380));
+            continue;
+          }
+
+          if (isEdgeChallenge) {
+            const challengeErr = new Error('Connection security check interrupted sync. Pull down or tap Retry to refresh.');
+            challengeErr.status = resp.status;
+            challengeErr.isEdgeChallenge = true;
+            throw challengeErr;
+          }
+
+          const errMsg = extractApiError(data, 'Request failed (' + resp.status + ')');
           const err = new Error(errMsg);
           err.status = resp.status;
           const isQuota = resp.status === 429 || /resource_exhausted|quota exceeded/i.test(errMsg);
-          if (attempt < maxAttempts && !isQuota && resp.status >= 500) {
+          if (attempt < maxAttempts && method === 'GET' && !isQuota && resp.status >= 500) {
             lastErr = err;
             await new Promise(r => setTimeout(r, 350));
             continue;
           }
           throw err;
         }
+        edgeSessionWarmed = true;
         return data;
       } catch (err) {
         if (timer) clearTimeout(timer);
+        if (err && (err.isEdgeChallenge || (err.status && err.status < 500))) {
+          throw err;
+        }
         const rawMsg = String((err && err.message) || '');
         const isAbort = err && (err.name === 'AbortError' || rawMsg.toLowerCase().includes('abort'));
         const isNetworkFail = !err || err.name === 'TypeError' || /failed to fetch|load failed|networkerror|network request failed/i.test(rawMsg);
@@ -238,8 +411,8 @@
         } else {
           lastErr = err;
         }
-        if (attempt < maxAttempts) {
-          await new Promise(r => setTimeout(r, 600));
+        if (attempt < maxAttempts && (method === 'GET' || isNetworkFail)) {
+          await new Promise(r => setTimeout(r, 550));
           continue;
         }
         throw lastErr;
@@ -796,6 +969,7 @@
       renderAlertsUi();
     }
     STATE.tasksLoadedOnce = true;
+    STATE.lastTasksSyncError = '';
     saveCachedTasksBundle(Object.assign({}, bundle, { bookings: STATE.allBookings, counts: STATE.taskCounts }));
 
     const nextDigest = computeBookingsDigest(STATE.allBookings, STATE.taskCounts);
@@ -925,6 +1099,7 @@
       renderTasksHome();
     }
     try {
+      await solveVercelChallengeInBrowser().catch(() => false);
       await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: true });
     } catch (e) {
       // Error state is already rendered cleanly by refreshTasksBundle
@@ -1132,16 +1307,14 @@
     // Paint Tasks immediately (either instant 0ms cached tasks or clean compact loading card!)
     renderTasksHome();
 
-    // Refresh session token in background — NEVER block initial Tasks load on /api/auth
-    apiFetch('/api/auth?scope=admin', { timeoutMs: 8000 }).then(res => {
-      if (res && res.token) {
-        try { sessionStorage.setItem(ADMIN_TOKEN_KEY, res.token); } catch (e) {}
-      }
+    // Fetch single superfast tasks_bundle ONCE on open (auto-recovers from any Vercel 403 checkpoint!)
+    await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: true }).catch(() => {});
+
+    // Refresh session cookie/token quietly AFTER main tasks sync succeeds (avoids cold-start parallel 403 race)
+    apiFetch('/api/auth?scope=admin', { timeoutMs: 10000 }).then(res => {
+      if (res && res.token) saveAdminToken(res.token);
       if (res && res.admin) STATE.admin = res.admin;
     }).catch(() => {});
-
-    // Fetch single superfast tasks_bundle ONCE on open (NO background auto-refresh polling!)
-    await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: true }).catch(() => {});
   }
 
   // ==================== LIVE BOOKING NOTIFICATIONS & BACKGROUND AUTO-SYNC ====================
@@ -3239,9 +3412,9 @@
     }
 
     try {
+      payload.idempotencyKey = STATE.quickIdemKey || ('qd_' + Date.now());
       const res = await apiFetch('/api/bookings', {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': STATE.quickIdemKey || ('qd_' + Date.now()) },
         body: JSON.stringify(payload)
       });
       if (res && res.booking) {
@@ -4248,9 +4421,9 @@
     try {
       const res = await apiFetch('/api/bookings', {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': 'adm_create_' + Date.now() },
         body: JSON.stringify({
           action: 'create',
+          idempotencyKey: 'adm_create_' + Date.now(),
           source: 'admin_manual',
           customerPhone: ((document.getElementById('nt-phone') || {}).value || '').trim(),
           customerName: ((document.getElementById('nt-name') || {}).value || '').trim(),
@@ -4512,10 +4685,10 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Generating Invoice...'; }
 
     try {
+      const completePayload = Object.assign({ idempotencyKey: STATE.completeIdemKey }, gatherCompletePayload('complete'));
       const res = await apiFetch('/api/bookings', {
         method: 'POST',
-        headers: { 'X-Idempotency-Key': STATE.completeIdemKey },
-        body: JSON.stringify(gatherCompletePayload('complete'))
+        body: JSON.stringify(completePayload)
       });
       const completedId = (STATE.modalBooking && STATE.modalBooking.id) || (res.booking && res.booking.id) || '';
       if (completedId) delete STATE.hydratedBookingsById[completedId];

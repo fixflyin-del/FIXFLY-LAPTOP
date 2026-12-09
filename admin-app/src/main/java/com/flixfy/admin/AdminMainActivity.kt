@@ -175,6 +175,15 @@ private class FixflyAdminNativeBridge(
   fun setPullBlocked(blocked: Boolean) {
     mainHandler.post { onPullBlockedChanged(blocked) }
   }
+
+  @JavascriptInterface
+  fun flushCookies() {
+    mainHandler.post {
+      try {
+        CookieManager.getInstance().flush()
+      } catch (_: Exception) {}
+    }
+  }
 }
 
 /**
@@ -454,10 +463,6 @@ fun FixflyAdminWebViewContainer(
           setBackgroundColor(AndroidColor.parseColor("#F4F7FB"))
 
           val wvRef = this
-          try {
-            clearCache(true)
-          } catch (_: Exception) {}
-
           val cookieManager = CookieManager.getInstance()
           cookieManager.setAcceptCookie(true)
           cookieManager.setAcceptThirdPartyCookies(wvRef, true)
@@ -477,6 +482,10 @@ fun FixflyAdminWebViewContainer(
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             javaScriptCanOpenWindowsAutomatically = true
+            val defaultUa = userAgentString ?: ""
+            if (defaultUa.isNotBlank()) {
+              userAgentString = defaultUa.replace("; wv", "").replace(Regex("Version/[0-9.]+\\s*"), "")
+            }
           }
 
           val nativeBridge = FixflyAdminNativeBridge(

@@ -4091,6 +4091,35 @@ test('42. Clean Admin Header (Burger + Transparent Logo + Wallet), Slide-out Dra
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
 });
 
+test('43. Permanent Admin 403 Vercel Challenge Auto-Recovery, Sanitized Admin APK WebView User-Agent & Body Idempotency Keys', async () => {
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminMainKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
+
+  // 1) Admin JS auto-detects and solves Vercel 403/429 edge challenges for GET & POST/PATCH/DELETE via /api/health?ping=1 iframe
+  assert.ok(adminJs.includes('function solveVercelChallengeInBrowser()'), 'fixfly-admin.js must include solveVercelChallengeInBrowser');
+  assert.ok(adminJs.includes("resp.headers.get('x-vercel-mitigated')") && adminJs.includes('isEdgeChallenge'), 'fixfly-admin.js apiFetch must detect Vercel 403/429 edge challenges');
+  assert.ok(adminJs.includes('/api/health?ping=1&_vc='), 'fixfly-admin.js challenge solver must use zero-read /api/health?ping=1');
+  assert.ok(adminJs.includes('FixflyAdminNative.flushCookies'), 'fixfly-admin.js must flush Android cookies after solving challenge');
+  assert.ok(adminJs.includes("if (m !== 'GET' && m !== 'HEAD')") && adminJs.includes("base['Content-Type'] = 'application/json'"), 'GET requests must not attach unnecessary Content-Type JSON header');
+  assert.equal(adminJs.includes("'X-Idempotency-Key'"), false, 'fixfly-admin.js should pass idempotencyKey in JSON body instead of custom X-Idempotency-Key header');
+
+  // 2) Admin APK WebView strips "; wv" and "Version/x.x" from User-Agent (preventing Vercel Bot Protection 403) and exposes flushCookies()
+  assert.ok(adminMainKt.includes('replace("; wv", "")') && adminMainKt.includes('Version/[0-9.]+'), 'AdminMainActivity.kt must sanitize WebView User-Agent to prevent Vercel 403 challenges');
+  assert.ok(adminMainKt.includes('fun flushCookies()') && adminMainKt.includes('CookieManager.getInstance().flush()'), 'AdminMainActivity.kt must expose flushCookies() JS interface');
+
+  // 3) Verify cache-buster & byte-for-byte parity across root, public/, and Admin APK assets
+  assert.ok(adminHtml.includes('/fixfly-admin.js?v=20261210a'), 'admin.html must bump fixfly-admin.js version');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+
+  // 4) Zero background polling preserved
+  const adminIntervals = adminJs.match(/setInterval\(/g) || [];
+  assert.equal(adminIntervals.length, 1, 'fixfly-admin.js must keep strictly 1 setInterval (ringtone pulse only)');
+});
+
 
 
 
