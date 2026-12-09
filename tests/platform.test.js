@@ -867,8 +867,8 @@ test('15. Zero mock/sample customer data and Android multi-image + authenticated
   assert.ok(phoneInputTag && /\brequired\b/i.test(phoneInputTag), 'Customer WhatsApp field must be mandatory');
   assert.ok(addrInputTag && /\brequired\b/i.test(addrInputTag), 'Customer Address field must be mandatory');
 
-  // Verify Admin Console live notification bell & Android WebView OAuth user-agent fix
-  assert.ok(adminHtml.includes('id="admin-alerts-btn"') && adminHtml.includes('id="admin-alerts-badge"'), 'admin.html must have live booking notification bell');
+  // Verify Admin Console clean header/drawer/FAB navigation & Android WebView OAuth user-agent fix
+  assert.ok(adminHtml.includes('id="admin-burger-btn"') && adminHtml.includes('id="admin-mobile-drawer"') && adminHtml.includes('id="admin-fab-add-task"'), 'admin.html must have clean burger menu, drawer, and floating Add Task FAB');
   assert.ok(mainActivity.includes('accounts.google.com') && mainActivity.includes('replace("; wv", "")'), 'Android MainActivity must support Firebase Google OAuth in WebView');
 
   for (const rel of ['public/index.html', '404.html', 'my-bookings/index.html', 'amc/index.html', 'app/src/main/assets/index.html']) {
@@ -1099,11 +1099,11 @@ test('19. Redesigned Admin Panel UI/UX structure & synced assets across root, pu
   assert.equal(rootJs, pubJs, 'public/fixfly-admin.js must match root fixfly-admin.js');
   assert.equal(rootJs, apkJs, 'admin-app/src/main/assets/fixfly-admin.js must match root fixfly-admin.js');
 
-  // Verify App-like Compact Mobile-first UI elements (only compact + icon button in header; NO FAB, NO home CTA, NO Tasks Dashboard text)
+  // Verify App-like Compact Mobile-first UI elements (clean header with burger + logo + wallet, floating round + Add Task FAB, NO home CTA, NO Tasks Dashboard text)
   assert.ok(rootHtml.includes('id="admin-bottom-nav"'), 'Admin Panel must include mobile bottom navigation');
-  assert.ok(rootHtml.includes('id="admin-header-add-btn"'), 'Admin Panel must include compact + icon button in header');
-  assert.equal(rootHtml.includes('id="admin-mobile-fab"'), false, 'Floating + Add Task FAB must be removed');
-  assert.equal(rootHtml.includes('>Add New Task<'), false, 'Header + button must be icon-only without Add New Task text');
+  assert.ok(rootHtml.includes('id="admin-fab-add-task"'), 'Admin Panel must include floating round + Add Task FAB');
+  assert.equal(rootHtml.includes('id="admin-header-add-btn"'), false, 'Header + button must be removed from top bar');
+  assert.equal(rootHtml.includes('>Add New Task<'), false, 'Add button must be icon-only without Add New Task text');
 
   // Verify 3 compact task tabs & zero extra Add Task buttons or dashboard header copy on home
   assert.ok(rootJs.includes('id="task-tab-pending"'), 'Dashboard must render Pending tab');
@@ -1958,8 +1958,8 @@ test('28. Dedicated Payment & Profit tab, live Header Total Earning auto-sync, E
   // 5) Verify UI wiring: Header Net Profit button (after subtracting all expenses), Desktop Sidebar Payment button, Mobile 5-tab bottom nav Payment tab, 2 top tabs, Engineer/Month/Year filters & direct inline Expense input
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
   const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
-  assert.ok(adminHtml.includes('id="admin-header-earning-btn"') && adminHtml.includes('id="admin-header-earning-val"'), 'Header must include live Net Profit button');
-  assert.ok(adminHtml.includes('>Net Profit<'), 'Header pill label must be Net Profit');
+  assert.ok(adminHtml.includes('id="admin-header-earning-btn"') && adminHtml.includes('id="admin-header-earning-val"'), 'Header must include live Net Profit wallet button');
+  assert.ok(adminHtml.includes('>Wallet<'), 'Header pill label must be Wallet');
   assert.equal(adminHtml.includes('>Total Earning<'), false, 'Header pill label must no longer read Total Earning');
   assert.ok(adminJs.includes('valEl.textContent = formatInr(netProfitVal)'), 'Header pill must display final Net Profit after subtracting all expenses');
   assert.ok(adminHtml.includes("FixflyAdmin.switchOpsTab('payment')") && adminHtml.includes('data-anav="payment"'), 'Mobile bottom nav & header Net Profit button must route to Payment tab');
@@ -3931,16 +3931,20 @@ test('41. Admin closed/completed task transfers immediately to Completed tab (fr
   assert.ok(adminJs.includes('function applyLocalBookingMutation(') && adminJs.includes('STATE.recentMutations'), 'fixfly-admin.js must apply instant local booking mutations and protect against stale container overwrites');
   assert.ok(adminJs.includes("STATE.taskFilter = 'completed';") && adminJs.includes("await switchOpsTab('tasks', { fresh: true });"), 'submitCompleteTask must move immediately to Completed tab and sync fresh=1');
   assert.ok(adminJs.includes('function initAdminPullToRefresh()') && adminJs.includes('admin-ptr-indicator') && adminJs.includes('refreshCurrentTab({ fresh: true, fromPull: true })'), 'Admin portal must include mobile/app pull-to-refresh');
+  assert.ok(adminJs.includes('if (e.cancelable) e.preventDefault();') && adminJs.includes('{ passive: false }'), 'Admin JS pull-to-refresh must use passive:false + preventDefault to avoid Android WebView touchcancel');
   const adminIntervals = adminJs.match(/setInterval\(/g) || [];
   assert.equal(adminIntervals.length, 1, 'fixfly-admin.js must only use setInterval for ringtone pulse, never background API polling');
   assert.ok(adminJs.includes('STATE.ringInterval = setInterval('), 'Single setInterval in fixfly-admin.js must be STATE.ringInterval');
 
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
-  assert.ok(adminHtml.includes('overscroll-behavior-y: contain'), 'admin.html must prevent native browser bounce clash with in-app pull-to-refresh');
+  assert.ok(adminHtml.includes('overscroll-behavior-y: none'), 'admin.html must prevent native WebView elastic overscroll clash with pull-to-refresh');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  const adminMainKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
+  assert.ok(adminMainKt.includes('class AdminPullToRefreshHostLayout') && adminMainKt.includes('FixflyAdminNative') && adminMainKt.includes('admin_native_ptr_pill'), 'Admin APK must include native Android pull-to-refresh host and JS bridge');
 
   // 4) Verify User My Bookings Pull-to-Refresh + fresh=1 support + synced copies + zero setInterval
   const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
@@ -3949,6 +3953,142 @@ test('41. Admin closed/completed task transfers immediately to Completed tab (fr
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
+});
+
+test('42. Clean Admin Header (Burger + Transparent Logo + Wallet), Slide-out Drawer, Floating + FAB, and Direct One-Step Complete / Reschedule API & UI', async () => {
+  // 1) Direct Complete in a single atomic request (no prior booking created)
+  const directCompKey = 'dc-idem-' + Date.now();
+  const directComp = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': directCompKey },
+    body: {
+      action: 'direct_complete',
+      customerName: 'Rohan Direct Complete',
+      customerPhone: '9820612345',
+      customerEmail: 'rohan.direct@example.com',
+      serviceAddress: 'Shop 12, Link Road, Goregaon West, Mumbai',
+      deviceCategory: 'Laptop',
+      deviceModel: 'MacBook Pro M1',
+      issueSummary: 'Battery swollen & keyboard repair',
+      engineerName: 'Amit Verma',
+      resolutionNote: 'Replaced OEM battery and cleaned thermal fan.',
+      serviceCharge: 600,
+      discount: 100,
+      serviceWarrantyCode: '90_days',
+      paymentMethod: 'UPI',
+      amountPaid: 3000,
+      markPaidInFull: true,
+      spares: [
+        { partName: 'OEM MacBook Battery', quantity: 1, unitPrice: 2500, warrantyCode: '180_days' }
+      ]
+    }
+  });
+  assert.equal(directComp.status, 201, 'direct_complete must return 201');
+  assert.equal(directComp.data.ok, true);
+  assert.equal(directComp.data.booking.status, 'Completed', 'Direct complete booking must immediately have status Completed');
+  assert.equal(directComp.data.booking.serviceAddress, 'Shop 12, Link Road, Goregaon West, Mumbai');
+  assert.equal(directComp.data.booking.resolutionNote, 'Replaced OEM battery and cleaned thermal fan.');
+  assert.ok(directComp.data.invoice && directComp.data.invoice.invoiceNumber, 'direct_complete must generate a Non-GST PDF invoice');
+  assert.equal(directComp.data.invoice.grandTotal, 3000, 'Invoice total must be spares (2500) + service (600) - discount (100) = 3000');
+  assert.equal(directComp.data.invoice.paymentStatus, 'Paid');
+
+  // Verify idempotency replay does not duplicate booking or invoice
+  const directCompReplay = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': directCompKey },
+    body: {
+      action: 'direct_complete',
+      customerName: 'Rohan Direct Complete',
+      customerPhone: '9820612345'
+    }
+  });
+  assert.equal(directCompReplay.status, 201);
+  assert.equal(directCompReplay.data.idempotentReplay, true);
+  assert.equal(directCompReplay.data.booking.id, directComp.data.booking.id);
+
+  // 2) Direct Reschedule in a single atomic request (no prior booking created)
+  const directReschedKey = 'dr-idem-' + Date.now();
+  const directResched = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': directReschedKey },
+    body: {
+      action: 'direct_reschedule',
+      customerName: 'Neha Direct Reschedule',
+      customerPhone: '9820698765',
+      customerEmail: 'neha.resched@example.com',
+      serviceAddress: 'Bandra Kurla Complex, Mumbai',
+      deviceCategory: 'Desktop / PC',
+      deviceModel: 'Custom Workstation',
+      issueSummary: 'PSU replacement needed',
+      engineerName: 'Naresh Rao',
+      reason: 'Customer requested next day morning visit after part delivery',
+      newDate: '2026-12-28',
+      newTime: '10:00 AM - 01:00 PM',
+      images: [
+        { fileName: 'psu_check.jpg', url: 'https://res.cloudinary.com/demo/image/upload/v1/fixfly/psu_check.jpg' }
+      ]
+    }
+  });
+  assert.equal(directResched.status, 201, 'direct_reschedule must return 201');
+  assert.equal(directResched.data.ok, true);
+  assert.equal(directResched.data.booking.status, 'Rescheduled', 'Direct reschedule booking must immediately have status Rescheduled');
+  assert.equal(directResched.data.booking.rescheduleReason, 'Customer requested next day morning visit after part delivery');
+  assert.equal(directResched.data.booking.preferredDate, '2026-12-28');
+  assert.equal(directResched.data.booking.preferredTime, '10:00 AM - 01:00 PM');
+  assert.equal(directResched.data.booking.serviceAddress, 'Bandra Kurla Complex, Mumbai');
+  assert.equal((directResched.data.booking.rescheduleImages || []).length, 1);
+
+  // Verify idempotency replay for direct_reschedule
+  const directReschedReplay = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': directReschedKey },
+    body: {
+      action: 'direct_reschedule',
+      customerName: 'Neha Direct Reschedule',
+      customerPhone: '9820698765',
+      reason: 'Customer requested next day morning visit after part delivery',
+      newDate: '2026-12-28',
+      newTime: '10:00 AM - 01:00 PM'
+    }
+  });
+  assert.equal(directReschedReplay.status, 201);
+  assert.equal(directReschedReplay.data.idempotentReplay, true);
+  assert.equal(directReschedReplay.data.booking.id, directResched.data.booking.id);
+
+  // Verify both direct records appear immediately in fresh=1 tasks_bundle under their proper statuses
+  const freshBundle = await reqJson('/api/admin?view=tasks_bundle&fresh=1', {
+    headers: { 'X-Fixfly-Admin': '1' }
+  });
+  assert.equal(freshBundle.status, 200);
+  assert.ok(freshBundle.data.bookings.some(b => b.id === directComp.data.booking.id && b.status === 'Completed'), 'Direct completed task must appear in Completed');
+  assert.ok(freshBundle.data.bookings.some(b => b.id === directResched.data.booking.id && b.status === 'Rescheduled'), 'Direct rescheduled task must appear in Rescheduled');
+
+  // 3) Static UI & synced asset verification for clean Header, Burger Drawer, Floating + FAB & Bottom-Right Direct Tab
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const headerBlock = (adminHtml.match(/<header[\s\S]*?<\/header>/) || [''])[0];
+  assert.ok(headerBlock.includes('id="admin-burger-btn"'), 'Header must have left Burger Menu button');
+  assert.ok(headerBlock.includes('<svg') && headerBlock.includes('Fix') && headerBlock.includes('Fly'), 'Header must include transparent inline SVG FixFly logo without background box');
+  assert.ok(headerBlock.includes('id="admin-header-earning-btn"') && headerBlock.includes('Wallet'), 'Header must include Earning Wallet button');
+  assert.equal(headerBlock.includes('id="admin-header-add-btn"'), false, 'Header must NOT have + Add Task button');
+  assert.equal(headerBlock.includes('id="admin-alerts-btn"'), false, 'Header must NOT have Notification Bell icon');
+  assert.equal(headerBlock.includes('Fixfly Admin'), false, 'Header must NOT display Fixfly Admin text');
+  assert.equal(headerBlock.includes('>Site<'), false, 'Header must NOT display User Site link');
+
+  assert.ok(adminHtml.includes('id="admin-mobile-drawer"') && adminHtml.includes('id="admin-drawer-content"'), 'admin.html must include slide-out Burger Menu Drawer');
+  assert.ok(adminHtml.includes('id="admin-fab-add-task"'), 'admin.html must include floating round + Add Task FAB');
+  const bottomNavBlock = (adminHtml.match(/<nav id="admin-bottom-nav"[\s\S]*?<\/nav>/) || [''])[0];
+  assert.equal(bottomNavBlock.includes('data-anav="more"'), false, 'Bottom nav must remove More tab');
+  assert.ok(bottomNavBlock.includes('data-anav="quick"') && bottomNavBlock.includes('Direct'), 'Bottom nav last tab must be Direct (data-anav="quick")');
+
+  assert.ok(adminJs.includes('function renderQuickDirectTab(') && adminJs.includes('async function submitQuickDirectAction(') && adminJs.includes('function openMobileDrawer()'), 'fixfly-admin.js must implement Direct tab and Burger Drawer');
+  assert.equal(adminJs.includes("switchOpsTab('more')"), false, 'fixfly-admin.js must not route subview back buttons to removed More tab');
+
+  // Verify exact parity across root, Vercel public/, and standalone Admin APK WebView assets
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
 });
 
 

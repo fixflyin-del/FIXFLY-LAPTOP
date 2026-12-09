@@ -61,6 +61,12 @@
     completeIdemKey: null,
     completeSubmitting: false,
     rescheduleImages: [],
+    quickMode: 'complete', // 'complete' | 'reschedule'
+    quickDeviceType: 'Laptop',
+    quickSpares: [],
+    quickRescheduleImages: [],
+    quickSubmitting: false,
+    quickIdemKey: null,
     alerts: [],
     unreadAlertsCount: 0,
     newAmcCount: 0,
@@ -941,39 +947,59 @@
 
   let ptrInitialized = false;
   function initAdminPullToRefresh() {
-    if (ptrInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (ptrInitialized || typeof window === 'undefined' || typeof document === 'undefined' || !document.body) return;
     ptrInitialized = true;
+
+    // When running inside the updated Admin Android APK with native pull-to-refresh,
+    // defer touch handling to the native Material 3 pull-to-refresh container to avoid duplicate spinners.
+    if (window.FixflyAdminNative && typeof window.FixflyAdminNative.isNativePullToRefreshAvailable === 'function') {
+      try {
+        if (window.FixflyAdminNative.isNativePullToRefreshAvailable()) {
+          if (typeof window.FixflyAdminNative.setPullBlocked === 'function') {
+            window.FixflyAdminNative.setPullBlocked(false);
+          }
+          return;
+        }
+      } catch (_) {}
+    }
 
     let indicator = document.getElementById('admin-ptr-indicator');
     if (!indicator) {
       indicator = document.createElement('div');
       indicator.id = 'admin-ptr-indicator';
       indicator.setAttribute('aria-live', 'polite');
-      indicator.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-[75] pointer-events-none opacity-0 transition-opacity duration-200';
-      indicator.innerHTML = `
-        <div id="admin-ptr-pill" class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/95 backdrop-blur border border-slate-200 shadow-lg text-xs font-extrabold text-brandNavy">
-          <span id="admin-ptr-icon" class="w-4 h-4 inline-flex items-center justify-center text-brandBlue transition-transform duration-150">↓</span>
-          <span id="admin-ptr-text">Pull to refresh</span>
-        </div>`;
+      indicator.style.cssText = 'position:fixed;top:0;left:50%;transform:translate(-50%,-72px);z-index:95;display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:9999px;background:#10243E;color:#ffffff;border:1px solid rgba(56,189,248,0.35);font-size:12px;font-weight:800;box-shadow:0 12px 28px rgba(16,36,62,0.32);pointer-events:none;opacity:0;transition:transform 0.18s ease,opacity 0.18s ease;white-space:nowrap;';
+      indicator.innerHTML = '<span id="admin-ptr-icon" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;font-size:14px;color:#36BDF5;transition:transform 0.15s ease;">↓</span><span id="admin-ptr-text">Pull to refresh</span>';
       document.body.appendChild(indicator);
     }
 
-    const THRESHOLD = 68;
-    const MAX_PULL = 115;
+    const THRESHOLD = 54;
+    const MAX_PULL = 110;
     let startY = 0;
     let startX = 0;
     let pulling = false;
     let triggered = false;
     let refreshing = false;
 
+    function getScrollTop() {
+      return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    }
+
     function isPullBlocked(target) {
       if (refreshing) return true;
       const pinGate = document.getElementById('admin-pin-gate');
-      if (pinGate && pinGate.style.display !== 'none') return true;
+      if (pinGate && !pinGate.classList.contains('hidden') && pinGate.style.display !== 'none') {
+        try {
+          if (window.getComputedStyle(pinGate).display !== 'none') return true;
+        } catch (_) {
+          return true;
+        }
+      }
       const modalHost = document.getElementById('fixfly-ops-modal-host');
       if (modalHost && !modalHost.classList.contains('hidden')) return true;
-      const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
-      if (scrollTop > 2) return true;
+      const drawer = document.getElementById('admin-mobile-drawer');
+      if (drawer && !drawer.classList.contains('hidden')) return true;
+      if (getScrollTop() > 2) return true;
       let node = target;
       while (node && node !== document.body && node !== document.documentElement) {
         const tag = node.tagName ? node.tagName.toUpperCase() : '';
@@ -985,33 +1011,35 @@
     }
 
     function updateIndicator(pullPx, mode) {
-      const pill = document.getElementById('admin-ptr-pill');
       const icon = document.getElementById('admin-ptr-icon');
       const text = document.getElementById('admin-ptr-text');
-      if (!indicator || !pill || !icon || !text) return;
+      if (!indicator || !icon || !text) return;
       if (mode === 'hide') {
+        indicator.style.transition = 'transform 0.18s ease,opacity 0.18s ease';
         indicator.style.opacity = '0';
-        indicator.style.transform = 'translate(-50%, -18px)';
+        indicator.style.transform = 'translate(-50%,-72px)';
         return;
       }
       if (mode === 'loading') {
+        indicator.style.transition = 'transform 0.18s ease,opacity 0.18s ease';
         indicator.style.opacity = '1';
-        indicator.style.transform = 'translate(-50%, 6px)';
-        icon.innerHTML = '<span class="w-3.5 h-3.5 border-2 border-brandBlue border-t-transparent rounded-full animate-spin inline-block"></span>';
+        indicator.style.transform = 'translate(-50%,68px)';
+        icon.innerHTML = '<span class="animate-spin" style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.35);border-top-color:#36BDF5;border-radius:9999px;"></span>';
         icon.style.transform = 'rotate(0deg)';
         text.textContent = 'Refreshing live data...';
         return;
       }
       const progress = Math.min(1, pullPx / THRESHOLD);
-      const offsetY = Math.min(24, Math.round(pullPx * 0.32)) - 10;
-      indicator.style.opacity = String(Math.max(0.2, progress));
-      indicator.style.transform = 'translate(-50%, ' + offsetY + 'px)';
+      const topOffset = Math.min(108, Math.max(22, Math.round(22 + pullPx * 0.85)));
+      indicator.style.transition = 'none';
+      indicator.style.opacity = String(Math.max(0.25, progress));
+      indicator.style.transform = 'translate(-50%,' + topOffset + 'px)';
       icon.textContent = '↓';
       icon.style.transform = pullPx >= THRESHOLD ? 'rotate(180deg)' : 'rotate(0deg)';
       text.textContent = pullPx >= THRESHOLD ? 'Release to refresh' : 'Pull to refresh';
     }
 
-    window.addEventListener('touchstart', (e) => {
+    document.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       if (isPullBlocked(e.target)) {
         pulling = false;
@@ -1023,34 +1051,35 @@
       triggered = false;
     }, { passive: true });
 
-    window.addEventListener('touchmove', (e) => {
-      if (!pulling || !e.touches || e.touches.length !== 1) return;
+    document.addEventListener('touchmove', (e) => {
+      if (!pulling || refreshing || !e.touches || e.touches.length !== 1) return;
+      if (getScrollTop() > 2) {
+        pulling = false;
+        triggered = false;
+        updateIndicator(0, 'hide');
+        return;
+      }
       const dy = e.touches[0].clientY - startY;
       const dx = Math.abs(e.touches[0].clientX - startX);
-      if (dy <= 0 || dx > dy) {
+      if (dy <= 6 || dx > dy * 1.15) {
         if (dy < -8) {
           pulling = false;
+          triggered = false;
           updateIndicator(0, 'hide');
         }
         return;
       }
-      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
-      if (scrollTop > 2) {
-        pulling = false;
-        updateIndicator(0, 'hide');
-        return;
+      // Prevent Android WebView / mobile Chrome overscroll glow from firing touchcancel and hijacking the pull gesture
+      if (e.cancelable) e.preventDefault();
+      const damped = Math.min(MAX_PULL, (dy - 6) * 0.62);
+      if (damped >= THRESHOLD && !triggered) {
+        triggered = true;
+        try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+      } else if (damped < THRESHOLD) {
+        triggered = false;
       }
-      if (dy > 14) {
-        const damped = Math.min(MAX_PULL, (dy - 14) * 0.65);
-        if (damped >= THRESHOLD && !triggered) {
-          triggered = true;
-          try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
-        } else if (damped < THRESHOLD) {
-          triggered = false;
-        }
-        updateIndicator(damped, 'pull');
-      }
-    }, { passive: true });
+      updateIndicator(damped, 'pull');
+    }, { passive: false });
 
     async function finishPull() {
       if (!pulling) return;
@@ -1069,12 +1098,16 @@
         showToast((err && err.message) || 'Could not refresh right now.', true);
       } finally {
         refreshing = false;
-        setTimeout(() => updateIndicator(0, 'hide'), 180);
+        setTimeout(() => updateIndicator(0, 'hide'), 220);
       }
     }
 
-    window.addEventListener('touchend', finishPull, { passive: true });
-    window.addEventListener('touchcancel', () => {
+    document.addEventListener('touchend', finishPull, { passive: true });
+    document.addEventListener('touchcancel', () => {
+      if (triggered && !refreshing) {
+        finishPull();
+        return;
+      }
       pulling = false;
       triggered = false;
       if (!refreshing) updateIndicator(0, 'hide');
@@ -1291,6 +1324,12 @@
           icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>'
         },
         {
+          id: 'quick',
+          label: 'Direct Complete / Reschedule',
+          action: "FixflyAdmin.switchOpsTab('quick')",
+          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>'
+        },
+        {
           id: 'amc',
           label: 'AMC Enquiries',
           action: "FixflyAdmin.switchOpsTab('amc')",
@@ -1363,11 +1402,88 @@
     if (tabId === 'customers') return 'customers';
     if (tabId === 'payment' || tabId === 'payments') return 'payment';
     if (['billing', 'invoices'].includes(tabId)) return 'billing';
-    return 'more';
+    if (tabId === 'quick') return 'quick';
+    return '';
+  }
+
+  function renderMobileDrawer() {
+    const body = document.getElementById('admin-drawer-content');
+    const dot = document.getElementById('admin-burger-amc-dot');
+    const amcBadgeCount = Number(STATE.newAmcCount || 0);
+    if (dot) dot.classList.toggle('hidden', amcBadgeCount <= 0);
+    if (!body) return;
+
+    const currentKey = STATE.activeTab === 'cms'
+      ? ('cms:' + (STATE.activeCmsSubTab || 'software'))
+      : STATE.activeTab;
+
+    const groupsHtml = DESKTOP_SIDEBAR_GROUPS.map(group => `
+      <div class="mb-3 last:mb-0">
+        <div class="px-3 mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">${esc(group.title)}</div>
+        <div class="space-y-1">
+          ${group.items.map(item => {
+            const isActive = currentKey === item.id;
+            const badgeHtml = (item.id === 'amc' && amcBadgeCount > 0)
+              ? `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center">${amcBadgeCount > 99 ? '99+' : amcBadgeCount}</span>`
+              : '';
+            return `
+              <button type="button" onclick="FixflyAdmin.closeMobileDrawer(); ${item.action}" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${isActive ? 'bg-brandNavy text-white shadow-xs' : 'text-slate-700 hover:bg-slate-100'}">
+                <span class="${isActive ? 'text-sky-300' : 'text-slate-400'}">${item.icon}</span>
+                <span class="truncate">${esc(item.label)}</span>
+                ${badgeHtml}
+              </button>`;
+          }).join('')}
+        </div>
+      </div>`).join('');
+
+    body.innerHTML = groupsHtml + `
+      <div class="pt-2 mt-2 border-t border-slate-100">
+        <a href="/" target="_blank" rel="noopener" onclick="FixflyAdmin.closeMobileDrawer()" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-brandBlue hover:bg-blue-50 transition">
+          <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+          <span>Open Live Website</span>
+        </a>
+      </div>`;
+  }
+
+  function openMobileDrawer() {
+    renderMobileDrawer();
+    const drawer = document.getElementById('admin-mobile-drawer');
+    if (drawer) {
+      drawer.classList.remove('hidden');
+      drawer.setAttribute('aria-hidden', 'false');
+    }
+    try {
+      if (window.FixflyAdminNative && typeof window.FixflyAdminNative.setPullBlocked === 'function') {
+        window.FixflyAdminNative.setPullBlocked(true);
+      }
+    } catch (_) {}
+  }
+
+  function closeMobileDrawer() {
+    const drawer = document.getElementById('admin-mobile-drawer');
+    if (drawer) {
+      drawer.classList.add('hidden');
+      drawer.setAttribute('aria-hidden', 'true');
+    }
+    try {
+      if (window.FixflyAdminNative && typeof window.FixflyAdminNative.setPullBlocked === 'function') {
+        window.FixflyAdminNative.setPullBlocked(false);
+      }
+    } catch (_) {}
+  }
+
+  function toggleMobileDrawer() {
+    const drawer = document.getElementById('admin-mobile-drawer');
+    if (!drawer || drawer.classList.contains('hidden')) {
+      openMobileDrawer();
+    } else {
+      closeMobileDrawer();
+    }
   }
 
   function renderDesktopSidebar() {
     const sidebar = document.getElementById('admin-desktop-sidebar');
+    renderMobileDrawer();
     if (!sidebar) return;
 
     const currentKey = STATE.activeTab === 'cms'
@@ -1405,7 +1521,7 @@
   function renderNavState() {
     const activePrimary = getPrimaryNavKey(STATE.activeTab);
 
-    // Desktop always-visible left sidebar
+    // Desktop always-visible left sidebar + mobile burger drawer
     renderDesktopSidebar();
 
     // Mobile bottom bar
@@ -1416,6 +1532,12 @@
         btn.classList.toggle('is-active', match);
         btn.setAttribute('aria-current', match ? 'page' : 'false');
       });
+    }
+
+    // Floating Add Task FAB (hide on Quick Direct form tab so it never covers Submit button)
+    const fab = document.getElementById('admin-fab-add-task');
+    if (fab) {
+      fab.classList.toggle('hidden', STATE.activeTab === 'quick');
     }
   }
 
@@ -1430,7 +1552,7 @@
       content.classList.remove('hidden');
       content.innerHTML = `
         <div class="md:hidden flex items-center justify-between bg-white rounded-2xl p-3.5 border border-slate-200">
-          <button type="button" onclick="FixflyAdmin.switchOpsTab('more')" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue">← Back to More</button>
+          <button type="button" onclick="FixflyAdmin.openMobileDrawer()" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue">☰ Menu</button>
           <span class="text-xs font-bold text-slate-500">Website CMS</span>
         </div>`;
     }
@@ -1551,6 +1673,17 @@
           updateHeaderEarningBadge(Number(payRes.summary.totalEarning || 0), Number(payRes.summary.totalProfit || 0));
         }
         renderBillingTab();
+      } else if (tabId === 'quick') {
+        if (!Array.isArray(STATE.engineers) || STATE.engineers.length === 0) {
+          try {
+            const engRes = await apiFetch('/api/admin?view=engineers');
+            STATE.engineers = engRes.engineers || [];
+          } catch (_) {}
+        }
+        if (!STATE.quickIdemKey) {
+          STATE.quickIdemKey = 'qd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        }
+        renderQuickDirectTab();
       } else if (tabId === 'more') {
         STATE.overview = await apiFetch('/api/admin?view=overview' + freshQs);
         if (STATE.overview && typeof STATE.overview.newAmcCount === 'number') {
@@ -2716,7 +2849,431 @@
       </div>`;
   }
 
-  // ==================== 4. MORE HUB (CLEAN APP MENU FOR ALL EXTRA TOOLS) ====================
+  // ==================== 4. QUICK DIRECT COMPLETE / DIRECT RESCHEDULE (NO PRE-BOOKING NEEDED) ====================
+  function setQuickDirectMode(mode) {
+    STATE.quickMode = mode === 'reschedule' ? 'reschedule' : 'complete';
+    STATE.quickIdemKey = 'qd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    // Preserve typed customer fields while toggling mode
+    const draft = {
+      name: ((document.getElementById('qd-name') || {}).value || ''),
+      phone: ((document.getElementById('qd-phone') || {}).value || ''),
+      email: ((document.getElementById('qd-email') || {}).value || ''),
+      address: ((document.getElementById('qd-address') || {}).value || ''),
+      model: ((document.getElementById('qd-model') || {}).value || ''),
+      issue: ((document.getElementById('qd-issue') || {}).value || ''),
+      engineerId: ((document.getElementById('qd-engineer') || {}).value || '')
+    };
+    renderQuickDirectTab(draft);
+  }
+
+  function selectQuickDevice(device) {
+    STATE.quickDeviceType = device || 'Laptop';
+    document.querySelectorAll('.qd-device-chip').forEach(btn => {
+      const active = btn.getAttribute('data-device') === STATE.quickDeviceType;
+      btn.className = 'qd-device-chip px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ' +
+        (active ? 'bg-brandNavy text-white border-brandNavy shadow-xs' : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300');
+    });
+  }
+
+  function renderQuickSparesList() {
+    const container = document.getElementById('qd-spares-list');
+    if (!container) return;
+    if (!STATE.quickSpares.length) {
+      container.innerHTML = '<div class="text-[11px] text-slate-400 py-1">No spare parts added yet. Tap <strong>+ Add Spare</strong> if any part was replaced.</div>';
+      updateQuickLiveSummary();
+      return;
+    }
+    container.innerHTML = STATE.quickSpares.map((row, idx) => `
+      <div class="grid grid-cols-12 gap-1.5 items-center bg-slate-50 p-2 rounded-xl border border-slate-200">
+        <input type="text" placeholder="Part name (e.g. SSD / Battery)" value="${esc(row.partName)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'partName', this.value)" class="col-span-5 text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+        <input type="number" min="0" step="1" placeholder="Price ₹" value="${esc(row.unitCost)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'unitCost', this.value)" class="col-span-3 text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+        <select onchange="FixflyAdmin.updateQuickSpare(${idx}, 'warrantyCode', this.value)" class="col-span-3 text-[11px] bg-white border border-slate-300 rounded-lg px-1.5 py-1.5">
+          ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${row.warrantyCode === o.code ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+        </select>
+        <button type="button" onclick="FixflyAdmin.removeQuickSpare(${idx})" aria-label="Remove spare" class="col-span-1 text-rose-500 font-extrabold text-sm cursor-pointer">✕</button>
+      </div>`).join('');
+    updateQuickLiveSummary();
+  }
+
+  function addQuickSpareRow() {
+    STATE.quickSpares.push({ partName: '', quantity: 1, unitCost: '', warrantyCode: '90_days' });
+    renderQuickSparesList();
+  }
+
+  function updateQuickSpare(idx, field, val) {
+    if (!STATE.quickSpares[idx]) return;
+    STATE.quickSpares[idx][field] = val;
+    updateQuickLiveSummary();
+  }
+
+  function removeQuickSpare(idx) {
+    STATE.quickSpares.splice(idx, 1);
+    renderQuickSparesList();
+  }
+
+  function updateQuickLiveSummary() {
+    const el = document.getElementById('qd-live-summary');
+    if (!el) return;
+    const svc = Math.max(0, Number((document.getElementById('qd-service-charge') || {}).value || 0) || 0);
+    const disc = Math.max(0, Number((document.getElementById('qd-discount') || {}).value || 0) || 0);
+    const spares = STATE.quickSpares.reduce((sum, r) => {
+      const c = Math.max(0, Number(r.unitCost || 0) || 0);
+      return sum + (r.partName && r.partName.trim() ? c : 0);
+    }, 0);
+    const grand = Math.max(0, svc + spares - disc);
+    el.innerHTML = `
+      <div class="flex items-center justify-between text-xs text-slate-600">
+        <span>Spares (${esc(formatInr(spares))}) + Service (${esc(formatInr(svc))})${disc > 0 ? ' - Disc (' + esc(formatInr(disc)) + ')' : ''}</span>
+        <span class="text-base font-extrabold text-emerald-700 font-heading">${esc(formatInr(grand))}</span>
+      </div>`;
+  }
+
+  async function handleQuickRescheduleFiles(input) {
+    const prev = document.getElementById('qd-rs-preview');
+    const err = document.getElementById('qd-error');
+    const statusEl = document.getElementById('qd-rs-upload-status');
+    const submitBtn = document.getElementById('qd-submit-btn');
+    if (err) err.classList.add('hidden');
+    STATE.quickRescheduleImages = [];
+    if (prev) prev.innerHTML = '';
+    if (statusEl) { statusEl.classList.add('hidden'); statusEl.textContent = ''; }
+
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    if (files.length > 2) {
+      if (err) { err.textContent = 'Maximum 2 optional photos allowed.'; err.classList.remove('hidden'); }
+      input.value = '';
+      return;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    if (statusEl) {
+      statusEl.className = 'text-[11px] font-bold text-brandBlue mt-1.5';
+      statusEl.textContent = 'Uploading photo(s) to cloud...';
+    }
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        let uploaded = null;
+        if (window.FixflyCloudinary && typeof window.FixflyCloudinary.uploadImage === 'function') {
+          try {
+            uploaded = await window.FixflyCloudinary.uploadImage(f, { folder: 'fixfly/reschedules' });
+          } catch (_) {
+            uploaded = null;
+          }
+        }
+        if (uploaded && uploaded.url) {
+          STATE.quickRescheduleImages.push({
+            url: uploaded.url,
+            publicId: uploaded.publicId || '',
+            fileName: uploaded.fileName || f.name
+          });
+          if (prev) {
+            prev.innerHTML += `<img src="${esc(uploaded.url)}" alt="Photo" class="w-16 h-16 object-cover rounded-xl border border-emerald-300">`;
+          }
+        } else {
+          const parsed = await fileToDataUrl(f);
+          STATE.quickRescheduleImages.push(parsed);
+          if (prev) {
+            prev.innerHTML += `<img src="${esc(parsed.dataUrl)}" alt="Photo" class="w-16 h-16 object-cover rounded-xl border border-slate-200">`;
+          }
+        }
+      }
+      if (statusEl) {
+        statusEl.className = 'text-[11px] font-bold text-emerald-700 mt-1.5';
+        statusEl.textContent = `✓ ${STATE.quickRescheduleImages.length} photo(s) ready`;
+      }
+    } catch (e) {
+      if (err) { err.textContent = e.message || 'Image upload failed.'; err.classList.remove('hidden'); }
+      STATE.quickRescheduleImages = [];
+      input.value = '';
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
+  function renderQuickDirectTab(draft) {
+    const el = document.getElementById('ops-admin-content');
+    if (!el) return;
+    const d = draft || {};
+    const isComplete = STATE.quickMode !== 'reschedule';
+    const devices = ['Laptop', 'MacBook', 'Desktop', 'All-in-One', 'Gaming PC'];
+    const engList = Array.isArray(STATE.engineers) ? STATE.engineers : [];
+
+    el.innerHTML = `
+      <div class="space-y-3.5 pb-10">
+        <!-- Header + Mode Switcher -->
+        <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-2xs space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base sm:text-lg font-extrabold text-brandNavy font-heading">Direct One-Step Action</h2>
+              <p class="text-[11px] sm:text-xs text-slate-500">Complete &amp; bill or reschedule directly without creating a booking first.</p>
+            </div>
+            <span class="w-9 h-9 rounded-2xl ${isComplete ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'} inline-flex items-center justify-center flex-shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 border border-slate-200/80">
+            <button type="button" id="qd-tab-complete" onclick="FixflyAdmin.setQuickDirectMode('complete')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${isComplete ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:text-brandNavy'}">
+              <span>✓</span><span>Direct Complete</span>
+            </button>
+            <button type="button" id="qd-tab-reschedule" onclick="FixflyAdmin.setQuickDirectMode('reschedule')" class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${!isComplete ? 'bg-amber-500 text-white shadow-sm' : 'text-slate-600 hover:text-brandNavy'}">
+              <span>🗓</span><span>Direct Reschedule</span>
+            </button>
+          </div>
+        </div>
+
+        <form id="qd-direct-form" onsubmit="FixflyAdmin.submitQuickDirectAction(event)" class="space-y-3.5 text-xs">
+          <!-- Customer & Device Card -->
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-2xs space-y-3">
+            <div class="text-xs font-extrabold uppercase tracking-wider text-brandBlue">1. Customer &amp; Device Details</div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Customer Name *</label>
+                <input type="text" id="qd-name" value="${esc(d.name || '')}" required placeholder="e.g. Rahul Sharma" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy font-semibold focus:bg-white focus:border-brandBlue focus:outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">WhatsApp Number</label>
+                <input type="tel" id="qd-phone" value="${esc(d.phone || '')}" placeholder="10-digit mobile number" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy font-semibold focus:bg-white focus:border-brandBlue focus:outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Email ID</label>
+                <input type="email" id="qd-email" value="${esc(d.email || '')}" placeholder="customer@email.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Engineer (Optional)</label>
+                <select id="qd-engineer" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy font-semibold focus:bg-white focus:border-brandBlue focus:outline-none">
+                  <option value="">-- Select Engineer --</option>
+                  ${engList.map(eng => `<option value="${esc(eng.id)}" ${d.engineerId === eng.id ? 'selected' : ''}>${esc(eng.name)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Service Address</label>
+              <textarea id="qd-address" rows="2" placeholder="Flat / Building, Area, Landmark, City..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">${esc(d.address || '')}</textarea>
+            </div>
+
+            <div>
+              <label class="block font-bold text-slate-700 mb-1.5">Device Type</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${devices.map(dev => `
+                  <button type="button" data-device="${esc(dev)}" onclick="FixflyAdmin.selectQuickDevice('${esc(dev)}')" class="qd-device-chip px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${STATE.quickDeviceType === dev ? 'bg-brandNavy text-white border-brandNavy shadow-xs' : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300'}">${esc(dev)}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Device Model (Optional)</label>
+                <input type="text" id="qd-model" value="${esc(d.model || '')}" placeholder="e.g. HP Pavilion 15 / MacBook Air" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Issue / Service Summary</label>
+                <input type="text" id="qd-issue" value="${esc(d.issue || '')}" placeholder="e.g. Screen replacement / SSD upgrade" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">
+              </div>
+            </div>
+          </div>
+
+          ${isComplete ? `
+            <!-- Direct Complete & Billing Card -->
+            <div class="bg-white rounded-3xl p-4 sm:p-5 border border-emerald-200/90 shadow-2xs space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">2. Spare Parts, Price &amp; Billing</div>
+                <button type="button" onclick="FixflyAdmin.addQuickSpareRow()" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-extrabold text-[11px] cursor-pointer">+ Add Spare</button>
+              </div>
+
+              <div id="qd-spares-list" class="space-y-2"></div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Service Charge (₹)</label>
+                  <input type="number" id="qd-service-charge" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-extrabold text-brandNavy">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Service Warranty</label>
+                  <select id="qd-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2.5 font-semibold text-brandNavy">
+                    ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${o.code === '30_days' ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Discount (₹)</label>
+                  <input type="number" id="qd-discount" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Payment Mode</label>
+                  <select id="qd-payment-method" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2.5 font-semibold text-brandNavy">
+                    <option value="UPI">UPI (Paid)</option>
+                    <option value="Cash">Cash (Paid)</option>
+                    <option value="Bank Transfer">Bank Transfer (Paid)</option>
+                    <option value="Card">Card (Paid)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Billing Resolution Note (Work Performed) *</label>
+                <textarea id="qd-resolution" rows="2" required placeholder="e.g. Installed 512GB NVMe SSD, thermal paste applied & tested OK." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-emerald-500 focus:outline-none"></textarea>
+              </div>
+
+              <div id="qd-live-summary" class="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200"></div>
+            </div>
+          ` : `
+            <!-- Direct Reschedule Card -->
+            <div class="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200/90 shadow-2xs space-y-3">
+              <div class="text-xs font-extrabold uppercase tracking-wider text-amber-700">2. Reschedule Schedule &amp; Reason</div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Reschedule Reason *</label>
+                <textarea id="qd-rs-reason" rows="2" required placeholder="e.g. Spare part ordered / Customer requested next slot..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-amber-500 focus:outline-none"></textarea>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">New Visit Date *</label>
+                  <input type="date" id="qd-rs-date" min="${esc(getTodayYmd())}" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Time Slot *</label>
+                  <input type="text" id="qd-rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
+                </div>
+              </div>
+
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Optional Photos (Max 2 — Cloud Hosted)</label>
+                <input type="file" id="qd-rs-images" accept="image/jpeg,image/png,image/webp" multiple onchange="FixflyAdmin.handleQuickRescheduleFiles(this)" class="w-full text-xs">
+                <div id="qd-rs-upload-status" class="hidden text-[11px] font-bold mt-1.5"></div>
+                <div id="qd-rs-preview" class="flex gap-2 mt-2"></div>
+              </div>
+            </div>
+          `}
+
+          <div id="qd-error" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-xs"></div>
+
+          <button type="submit" id="qd-submit-btn" class="w-full py-3.5 rounded-2xl font-extrabold text-sm text-white shadow-lg transition active:scale-[0.98] cursor-pointer ${isComplete ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25' : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/25'}">
+            ${isComplete ? '✓ Complete Task & Generate Paid Invoice' : '🗓 Save Direct Reschedule & Notify Customer'}
+          </button>
+        </form>
+      </div>`;
+
+    if (isComplete) renderQuickSparesList();
+  }
+
+  async function submitQuickDirectAction(event) {
+    event.preventDefault();
+    if (STATE.quickSubmitting) return;
+    const errEl = document.getElementById('qd-error');
+    const btn = document.getElementById('qd-submit-btn');
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+
+    const isComplete = STATE.quickMode !== 'reschedule';
+    const baseFields = {
+      customerName: ((document.getElementById('qd-name') || {}).value || '').trim(),
+      customerPhone: ((document.getElementById('qd-phone') || {}).value || '').trim(),
+      customerEmail: ((document.getElementById('qd-email') || {}).value || '').trim(),
+      serviceAddress: ((document.getElementById('qd-address') || {}).value || '').trim(),
+      deviceCategory: STATE.quickDeviceType || 'Laptop',
+      deviceModel: ((document.getElementById('qd-model') || {}).value || '').trim(),
+      issueSummary: ((document.getElementById('qd-issue') || {}).value || '').trim(),
+      assignedEngineerId: ((document.getElementById('qd-engineer') || {}).value || '').trim()
+    };
+
+    if (!baseFields.customerName) {
+      if (errEl) { errEl.textContent = 'Please enter customer name.'; errEl.classList.remove('hidden'); }
+      return;
+    }
+
+    let payload;
+    if (isComplete) {
+      const items = STATE.quickSpares
+        .filter(r => r && String(r.partName || '').trim())
+        .map(r => ({
+          partName: String(r.partName).trim(),
+          quantity: 1,
+          unitCost: Math.max(0, Number(r.unitCost || 0) || 0),
+          warrantyCode: r.warrantyCode || 'none'
+        }));
+      const serviceCharge = Math.max(0, Number((document.getElementById('qd-service-charge') || {}).value || 0) || 0);
+      const discount = Math.max(0, Number((document.getElementById('qd-discount') || {}).value || 0) || 0);
+      const sparesSum = items.reduce((s, it) => s + it.unitCost, 0);
+      const grandTotal = Math.max(0, serviceCharge + sparesSum - discount);
+      const resolutionNote = ((document.getElementById('qd-resolution') || {}).value || '').trim();
+      if (!resolutionNote) {
+        if (errEl) { errEl.textContent = 'Resolution note (work performed) is required.'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      payload = Object.assign({}, baseFields, {
+        action: 'direct_complete',
+        items,
+        serviceCharge,
+        otherCharges: 0,
+        discount,
+        amountPaid: grandTotal,
+        paymentMethod: ((document.getElementById('qd-payment-method') || {}).value || 'UPI'),
+        serviceWarrantyCode: ((document.getElementById('qd-service-warranty') || {}).value || 'none'),
+        resolutionNote
+      });
+    } else {
+      const reason = ((document.getElementById('qd-rs-reason') || {}).value || '').trim();
+      const newDate = ((document.getElementById('qd-rs-date') || {}).value || '').trim();
+      const newTime = ((document.getElementById('qd-rs-time') || {}).value || '').trim();
+      if (!reason || !newDate || !newTime) {
+        if (errEl) { errEl.textContent = 'Reschedule reason, new date, and time slot are required.'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      payload = Object.assign({}, baseFields, {
+        action: 'direct_reschedule',
+        reason,
+        newDate,
+        newTime,
+        images: STATE.quickRescheduleImages
+      });
+    }
+
+    STATE.quickSubmitting = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = isComplete ? 'Completing & Generating Invoice...' : 'Saving Direct Reschedule...';
+    }
+
+    try {
+      const res = await apiFetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'X-Idempotency-Key': STATE.quickIdemKey || ('qd_' + Date.now()) },
+        body: JSON.stringify(payload)
+      });
+      if (res && res.booking) {
+        applyLocalBookingMutation({ upsertBooking: res.booking });
+      }
+      STATE.quickSpares = [];
+      STATE.quickRescheduleImages = [];
+      STATE.quickIdemKey = 'qd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+
+      if (isComplete) {
+        STATE.taskFilter = 'completed';
+        showToast('Direct task completed! Invoice ' + ((res.invoice && res.invoice.invoiceNumber) || '') + ' created.');
+      } else {
+        STATE.taskFilter = 'pending';
+        showToast('Direct reschedule saved (' + ((res.booking && res.booking.bookingCode) || '') + ') & customer notified!');
+      }
+      await switchOpsTab('tasks', { fresh: true });
+    } catch (e) {
+      if (errEl) {
+        errEl.textContent = e.message || 'Action failed. Please try again.';
+        errEl.classList.remove('hidden');
+      }
+    } finally {
+      STATE.quickSubmitting = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = isComplete ? '✓ Complete Task & Generate Paid Invoice' : '🗓 Save Direct Reschedule & Notify Customer';
+      }
+    }
+  }
+
+  // ==================== 5. MORE HUB (CLEAN APP MENU FOR ALL EXTRA TOOLS) ====================
   function renderMoreHub() {
     const el = document.getElementById('ops-admin-content');
     const k = (STATE.overview && STATE.overview.kpis) || {};
@@ -2766,7 +3323,7 @@
   function backToMoreBar(title) {
     return `
       <div class="md:hidden flex items-center justify-between bg-white rounded-2xl p-3.5 border border-slate-200">
-        <button type="button" onclick="FixflyAdmin.switchOpsTab('more')" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue cursor-pointer">← Back</button>
+        <button type="button" onclick="FixflyAdmin.openMobileDrawer()" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue cursor-pointer">☰ Menu</button>
         <span class="text-xs font-extrabold text-brandNavy">${esc(title)}</span>
       </div>`;
   }
@@ -3584,6 +4141,11 @@
     host.onclick = null;
     host.innerHTML = html;
     host.classList.remove('hidden');
+    try {
+      if (window.FixflyAdminNative && typeof window.FixflyAdminNative.setPullBlocked === 'function') {
+        window.FixflyAdminNative.setPullBlocked(true);
+      }
+    } catch (_) {}
   }
 
   function closeModal() {
@@ -3594,6 +4156,11 @@
     }
     STATE.modalBooking = null;
     STATE.rescheduleImages = [];
+    try {
+      if (window.FixflyAdminNative && typeof window.FixflyAdminNative.setPullBlocked === 'function') {
+        window.FixflyAdminNative.setPullBlocked(false);
+      }
+    } catch (_) {}
   }
 
   // ==================== MODAL 1: + ADD NEW TASK (ALL FIELDS OPTIONAL) ====================
@@ -4364,6 +4931,17 @@
     switchOpsTab,
     refreshCurrentTab,
     retryTasksSync,
+    toggleMobileDrawer,
+    openMobileDrawer,
+    closeMobileDrawer,
+    setQuickDirectMode,
+    selectQuickDevice,
+    addQuickSpareRow,
+    updateQuickSpare,
+    removeQuickSpare,
+    updateQuickLiveSummary,
+    handleQuickRescheduleFiles,
+    submitQuickDirectAction,
     openCmsTab,
     selectTaskFilter,
     setBillingSubTab,

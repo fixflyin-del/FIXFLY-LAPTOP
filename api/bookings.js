@@ -897,6 +897,537 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, payload);
       }
 
+      // ==================== DIRECT ONE-STEP COMPLETE & BILL (NO PRE-BOOKING REQUIRED) ====================
+      if (action === 'direct_complete') {
+        if (!adminSession) return sendError(res, 401, 'Admin authentication required.');
+
+        if (idemKey) {
+          const cached = await db.getIdempotencyRecord('direct_complete:' + idemKey);
+          if (cached && cached.response) {
+            return sendJson(res, 201, Object.assign({}, cached.response, { idempotentReplay: true }));
+          }
+        }
+
+        const rawCustomerName = String(body.customerName || '').trim();
+        const rawPhoneStr = String(body.customerPhone || '').trim();
+        const phone = rawPhoneStr ? normalizePhone(rawPhoneStr) : { e164: '', display: '', digits10: '' };
+        if (rawPhoneStr && !phone.e164) {
+          return sendError(res, 400, 'WhatsApp number format looks invalid. Enter a valid 10-digit mobile number or leave it blank.');
+        }
+        const email = normalizeEmail(body.customerEmail);
+        const customerName = rawCustomerName || 'Walk-in Customer';
+        const serviceAddress = String(body.serviceAddress || '').trim();
+        const rawDevice = String(body.deviceCategory || '').trim();
+        const deviceModel = String(body.deviceModel || '').trim();
+        const deviceCategoryMap = {
+          'laptop': 'Laptop',
+          'macbook': 'MacBook',
+          'desktop': 'Desktop PC',
+          'desktop pc': 'Desktop PC',
+          'all-in-one': 'All-in-One PC',
+          'all-in-one pc': 'All-in-One PC',
+          'gaming pc': 'Gaming PC'
+        };
+        const deviceCategory = rawDevice
+          ? (deviceCategoryMap[rawDevice.toLowerCase()] || rawDevice)
+          : (deviceModel ? 'Computer / Device' : 'Laptop');
+        const serviceTitle = String(body.serviceTitle || (deviceModel ? `${deviceModel} Repair` : `${deviceCategory} Repair`)).trim();
+        const issueSummary = String(body.issueSummary || '').trim() || 'Direct Service & Billing';
+        const resolutionNote = String(body.resolutionNote || '').trim();
+        if (!resolutionNote) return sendError(res, 400, 'Resolution note (work performed) is required.');
+
+        let calc;
+        try {
+          calc = validateAndComputeBilling(body);
+        } catch (err) {
+          return sendError(res, 400, err.message);
+        }
+
+        const upserted = await upsertCustomer({
+          name: customerName,
+          phone,
+          email,
+          address: serviceAddress
+        });
+        const customer = upserted.customer;
+
+        let assignedEngineerId = '';
+        let assignedEngineerName = String(body.engineerName || '').trim();
+        let assignedEngineerPhoneShared = '';
+        if (body.assignedEngineerId) {
+          const eng = await db.getDoc('engineers', body.assignedEngineerId);
+          if (eng) {
+            assignedEngineerId = eng.id;
+            assignedEngineerName = eng.name || assignedEngineerName;
+            assignedEngineerPhoneShared = eng.phone || '';
+          }
+        }
+        if (!assignedEngineerName) assignedEngineerName = 'Fixfly Engineer';
+
+        const seq = await db.nextCounter('booking');
+        const year = getTodayIstYmd().slice(0, 4);
+        const bookingCode = `FF-${year}-${String(seq).padStart(4, '0')}`;
+        const bookingId = db.newId('bkg');
+        const now = new Date().toISOString();
+        const todayYmd = getTodayIstYmd();
+
+        const settings = await db.getPublicSettings();
+        const invSeq = await db.nextCounter('invoice');
+        const prefix = String(settings.invoicePrefix || 'FF-INV').replace(/[^A-Za-z0-9-]/g, '') || 'FF-INV';
+        const invoiceNumber = `${prefix}-${year}-${String(invSeq).padStart(4, '0')}`;
+        const invoiceId = db.newId('inv');
+
+        const paymentMethod = String(body.paymentMethod || (calc.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid')).trim();
+        const paymentReference = String(body.paymentReference || '').trim();
+
+        const completedBooking = await db.setDoc('bookings', bookingId, {
+          bookingCode,
+          bookingType: 'Standard Service',
+          isWarrantySupport: false,
+          originalBookingId: null,
+          originalBookingCode: null,
+          warrantyClaimId: null,
+          warrantyClaimCode: null,
+          source: 'admin_direct_complete',
+          status: 'Completed',
+          completedAt: now,
+          completedByActor: 'admin',
+          customerId: customer.id,
+          customerUid: customer.firebaseUid || null,
+          customerName: customer.name,
+          customerPhone: customer.phoneDisplay || '',
+          customerPhoneE164: customer.phoneE164 || '',
+          customerEmail: customer.email || '',
+          deviceCategory,
+          deviceModel,
+          serviceId: '',
+          serviceTitle,
+          issueSummary,
+          serviceAddress,
+          preferredDate: todayYmd,
+          preferredDateLabel: todayYmd,
+          preferredTime: 'Direct Visit',
+          previousDate: null,
+          previousTime: null,
+          whatsappOptIn: body.whatsappOptIn !== false,
+          assignedEngineerId,
+          assignedEngineerName,
+          assignedEngineerPhoneShared,
+          resolutionNote,
+          cancellationReason: '',
+          cancellationCustomerNote: '',
+          invoiceId,
+          invoiceNumber,
+          serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
+          otherCharges: calc.otherCharges,
+          subtotal: calc.subtotal,
+          discount: calc.discount,
+          grandTotal: calc.grandTotal,
+          amountPaid: calc.amountPaid,
+          balanceDue: calc.balanceDue,
+          paymentStatus: calc.paymentStatus,
+          paymentMethod,
+          paymentReference,
+          engineerCollectionMode: calc.paymentStatus === 'Paid' ? (paymentMethod === 'UPI' ? 'UPI' : 'Cash') : 'Payment Pending',
+          engineerPaymentStatus: calc.paymentStatus === 'Paid' ? 'Collected' : 'Pending',
+          engineerSharePercent: ENGINEER_SHARE_PERCENT,
+          engineerEarningAmount: computeEngineerEarning(calc.grandTotal),
+          serviceWarrantyCode: calc.serviceWarrantyCode,
+          serviceWarrantyLabel: calc.serviceWarrantyLabel,
+          serviceWarrantyStart: calc.serviceWarrantyStart,
+          serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        const savedItems = [];
+        for (const it of calc.items) {
+          const saved = await db.setSubDoc('bookings', bookingId, 'items', db.newId('itm'), Object.assign({}, it, {
+            bookingId,
+            customerId: customer.id,
+            createdAt: now
+          }));
+          savedItems.push(saved);
+        }
+
+        if (body.internalNotes && String(body.internalNotes).trim()) {
+          await db.setSubDoc('bookings', bookingId, 'privateAdmin', db.newId('note'), {
+            note: String(body.internalNotes).trim(),
+            createdBy: adminSession.email || 'Admin',
+            createdAt: now
+          });
+        }
+
+        await upsertEngineerEarningLedger(completedBooking, {
+          serviceCharge: calc.serviceCharge,
+          sparePartsCharge: calc.sparesTotal,
+          finalBillingAmount: calc.grandTotal,
+          resolutionNote,
+          completedAt: now
+        });
+
+        const invoiceDraft = {
+          id: invoiceId,
+          invoiceNumber,
+          invoiceType: 'Standard Service Invoice',
+          nonGstMode: true,
+          currency: 'INR',
+          bookingId,
+          bookingCode,
+          customerId: customer.id,
+          customerName: customer.name,
+          customerPhone: customer.phoneDisplay || '',
+          customerEmail: customer.email || '',
+          serviceCharge: calc.serviceCharge,
+          otherCharges: calc.otherCharges,
+          sparesTotal: calc.sparesTotal,
+          subtotal: calc.subtotal,
+          discount: calc.discount,
+          grandTotal: calc.grandTotal,
+          amountPaid: calc.amountPaid,
+          balanceDue: calc.balanceDue,
+          paymentStatus: calc.paymentStatus,
+          paymentMethod,
+          paymentReference,
+          serviceWarrantyCode: calc.serviceWarrantyCode,
+          serviceWarrantyLabel: calc.serviceWarrantyLabel,
+          serviceWarrantyStart: calc.serviceWarrantyStart,
+          serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          issuedAt: now,
+          updatedAt: now
+        };
+
+        const pdfBuffer = await generateStandardInvoicePdfBuffer({
+          invoice: invoiceDraft,
+          booking: completedBooking,
+          items: savedItems,
+          settings
+        });
+
+        const storedPdf = await storage.savePrivateBuffer({
+          buffer: pdfBuffer,
+          mime: 'application/pdf',
+          fileName: `${invoiceNumber}.pdf`,
+          ownerCustomerId: customer.id,
+          bookingId,
+          purpose: 'invoice'
+        });
+
+        const initialDl = auth.signDownloadToken({
+          invoiceId,
+          customerId: customer.id,
+          actor: 'customer'
+        });
+        const invoice = await db.setDoc('invoices', invoiceId, Object.assign({}, invoiceDraft, {
+          pdfFileId: storedPdf.id,
+          pdfTemplateVersion: 3,
+          pdfUrl: `/api/invoices?invoiceId=${encodeURIComponent(invoiceId)}&format=pdf&dl=${encodeURIComponent(initialDl)}`
+        }));
+
+        if (calc.amountPaid > 0) {
+          await db.setDoc('payments', db.newId('pay'), {
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            bookingId,
+            bookingCode,
+            customerId: customer.id,
+            customerName: customer.name,
+            amount: calc.amountPaid,
+            method: paymentMethod,
+            status: 'Received',
+            referenceNo: paymentReference,
+            notes: 'Direct one-step task completion & payment recorded.',
+            recordedBy: adminSession.email || 'Admin',
+            paidAt: now,
+            createdAt: now
+          });
+        }
+
+        await db.setSubDoc('bookings', bookingId, 'events', db.newId('evt'), {
+          type: 'completed',
+          actorLabel: adminSession.email || 'Admin',
+          note: `Direct task completed. Standard Service Invoice ${invoiceNumber} issued (Total Rs. ${calc.grandTotal}, Paid Rs. ${calc.amountPaid}).`,
+          createdAt: now
+        });
+
+        const accessLink = auth.createDirectBookingTrackLink(customer, completedBooking, req);
+        const absoluteInvoiceLink = invoice && invoice.pdfUrl
+          ? `${getAppBaseUrl(req)}${invoice.pdfUrl}`
+          : accessLink.url;
+        const notifications = await notifyBookingEvent('booking_completed', {
+          booking: completedBooking,
+          customer,
+          invoice,
+          accessLink,
+          accessUrl: accessLink.url,
+          invoiceLink: absoluteInvoiceLink,
+          pdfBuffer,
+          req
+        });
+
+        const updatedWithNotif = await db.setDoc('bookings', bookingId, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: accessLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
+        const payload = { ok: true, booking: hydrated, invoice, customer, notifications };
+        if (idemKey) {
+          await db.saveIdempotencyRecord('direct_complete:' + idemKey, payload);
+        }
+        return sendJson(res, 201, payload);
+      }
+
+      // ==================== DIRECT ONE-STEP RESCHEDULE (NO PRE-BOOKING REQUIRED) ====================
+      if (action === 'direct_reschedule') {
+        if (!adminSession) return sendError(res, 401, 'Admin authentication required.');
+
+        if (idemKey) {
+          const cached = await db.getIdempotencyRecord('direct_reschedule:' + idemKey);
+          if (cached && cached.response) {
+            return sendJson(res, 201, Object.assign({}, cached.response, { idempotentReplay: true }));
+          }
+        }
+
+        const reason = String(body.reason || '').trim();
+        const newDate = String(body.newDate || '').trim();
+        const newTime = String(body.newTime || '').trim();
+        if (!reason || !newDate || !newTime) {
+          return sendError(res, 400, 'Reschedule reason, new date, and new time slot are required.');
+        }
+
+        const rawCustomerName = String(body.customerName || '').trim();
+        const rawPhoneStr = String(body.customerPhone || '').trim();
+        const phone = rawPhoneStr ? normalizePhone(rawPhoneStr) : { e164: '', display: '', digits10: '' };
+        if (rawPhoneStr && !phone.e164) {
+          return sendError(res, 400, 'WhatsApp number format looks invalid. Enter a valid 10-digit mobile number or leave it blank.');
+        }
+        const email = normalizeEmail(body.customerEmail);
+        const customerName = rawCustomerName || 'Walk-in Customer';
+        const serviceAddress = String(body.serviceAddress || '').trim();
+        const rawDevice = String(body.deviceCategory || '').trim();
+        const deviceModel = String(body.deviceModel || '').trim();
+        const deviceCategoryMap = {
+          'laptop': 'Laptop',
+          'macbook': 'MacBook',
+          'desktop': 'Desktop PC',
+          'desktop pc': 'Desktop PC',
+          'all-in-one': 'All-in-One PC',
+          'all-in-one pc': 'All-in-One PC',
+          'gaming pc': 'Gaming PC'
+        };
+        const deviceCategory = rawDevice
+          ? (deviceCategoryMap[rawDevice.toLowerCase()] || rawDevice)
+          : (deviceModel ? 'Computer / Device' : 'Laptop');
+        const serviceTitle = String(body.serviceTitle || (deviceModel ? `${deviceModel} Repair` : `${deviceCategory} Repair`)).trim();
+        const issueSummary = String(body.issueSummary || '').trim() || reason;
+
+        const rawImages = Array.isArray(body.images)
+          ? body.images
+          : (Array.isArray(body.rescheduleImages) ? body.rescheduleImages : []);
+        if (rawImages.length > 2) {
+          return sendError(res, 400, 'Maximum 2 optional images can be attached to a reschedule event.');
+        }
+
+        const upserted = await upsertCustomer({
+          name: customerName,
+          phone,
+          email,
+          address: serviceAddress
+        });
+        const customer = upserted.customer;
+
+        let assignedEngineerId = '';
+        let assignedEngineerName = '';
+        let assignedEngineerPhoneShared = '';
+        if (body.assignedEngineerId) {
+          const eng = await db.getDoc('engineers', body.assignedEngineerId);
+          if (eng) {
+            assignedEngineerId = eng.id;
+            assignedEngineerName = eng.name || '';
+            assignedEngineerPhoneShared = eng.phone || '';
+          }
+        }
+
+        const seq = await db.nextCounter('booking');
+        const year = getTodayIstYmd().slice(0, 4);
+        const bookingCode = `FF-${year}-${String(seq).padStart(4, '0')}`;
+        const bookingId = db.newId('bkg');
+        const now = new Date().toISOString();
+
+        const storedImages = [];
+        const preferServerCloudinary = Boolean(
+          process.env.VERCEL === '1' ||
+          (process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET)
+        );
+        for (let i = 0; i < rawImages.length; i++) {
+          const rawItem = rawImages[i];
+          const directUrl = rawItem && typeof rawItem === 'object' ? String(rawItem.url || '').trim() : '';
+          if (directUrl && storage.isValidCloudinaryImageUrl(directUrl)) {
+            const safeName = String(rawItem.fileName || `reschedule_${i + 1}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+            storedImages.push({
+              fileId: String(rawItem.publicId || rawItem.fileId || db.newId('cld')),
+              url: directUrl,
+              fileName: safeName,
+              provider: 'cloudinary'
+            });
+            continue;
+          }
+          let parsed;
+          try {
+            parsed = storage.parseDataUrlImage(rawItem, `reschedule_${i + 1}.png`);
+          } catch (err) {
+            return sendError(res, 400, err.message);
+          }
+          let uploadedCloud = null;
+          if (preferServerCloudinary) {
+            try {
+              const rawDataUrl = typeof rawItem === 'string' ? rawItem : rawItem.dataUrl;
+              uploadedCloud = await storage.uploadDataUrlToCloudinary({
+                dataUrl: rawDataUrl,
+                fileName: parsed.fileName,
+                folder: 'fixfly/reschedules'
+              });
+            } catch (cloudErr) {
+              console.warn('[Fixfly Direct Reschedule] Cloudinary fallback:', cloudErr.message);
+            }
+          }
+          if (uploadedCloud && uploadedCloud.url) {
+            storedImages.push({
+              fileId: uploadedCloud.fileId,
+              url: uploadedCloud.url,
+              fileName: uploadedCloud.fileName,
+              provider: 'cloudinary'
+            });
+          } else {
+            const saved = await storage.savePrivateBuffer({
+              buffer: parsed.buffer,
+              mime: parsed.mime,
+              fileName: parsed.fileName,
+              ownerCustomerId: customer.id,
+              bookingId,
+              purpose: 'reschedule'
+            });
+            storedImages.push({ fileId: saved.id, url: saved.url, fileName: saved.fileName });
+          }
+        }
+
+        const rescheduledBooking = await db.setDoc('bookings', bookingId, {
+          bookingCode,
+          bookingType: 'Standard Service',
+          isWarrantySupport: false,
+          originalBookingId: null,
+          originalBookingCode: null,
+          warrantyClaimId: null,
+          warrantyClaimCode: null,
+          source: 'admin_direct_reschedule',
+          status: 'Rescheduled',
+          customerId: customer.id,
+          customerUid: customer.firebaseUid || null,
+          customerName: customer.name,
+          customerPhone: customer.phoneDisplay || '',
+          customerPhoneE164: customer.phoneE164 || '',
+          customerEmail: customer.email || '',
+          deviceCategory,
+          deviceModel,
+          serviceId: '',
+          serviceTitle,
+          issueSummary,
+          serviceAddress,
+          preferredDate: newDate,
+          preferredDateLabel: newDate,
+          preferredTime: newTime,
+          previousDate: null,
+          previousTime: null,
+          whatsappOptIn: body.whatsappOptIn !== false,
+          assignedEngineerId,
+          assignedEngineerName,
+          assignedEngineerPhoneShared,
+          resolutionNote: '',
+          rescheduleReason: reason,
+          rescheduleImages: storedImages,
+          cancellationReason: '',
+          cancellationCustomerNote: '',
+          invoiceId: null,
+          invoiceNumber: null,
+          subtotal: 0,
+          discount: 0,
+          grandTotal: 0,
+          amountPaid: 0,
+          balanceDue: 0,
+          paymentStatus: 'Unpaid',
+          serviceCharge: 0,
+          serviceWarrantyCode: 'none',
+          serviceWarrantyLabel: 'No Warranty',
+          serviceWarrantyStart: null,
+          serviceWarrantyExpiry: null,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        await db.setSubDoc('bookings', bookingId, 'events', db.newId('evt'), {
+          type: 'rescheduled',
+          oldDate: null,
+          oldTime: null,
+          newDate,
+          newTime,
+          reason,
+          images: storedImages,
+          actorLabel: adminSession.email || 'Admin',
+          createdAt: now
+        });
+
+        if (rescheduledBooking.assignedEngineerId) {
+          await emitEngineerAssignmentSignal(rescheduledBooking, 'assigned_on_create').catch(() => {});
+        }
+
+        if (body.internalNotes && String(body.internalNotes).trim()) {
+          await db.setSubDoc('bookings', bookingId, 'privateAdmin', db.newId('note'), {
+            note: String(body.internalNotes).trim(),
+            createdBy: adminSession.email || 'Admin',
+            createdAt: now
+          });
+        }
+
+        const accessLink = auth.createDirectBookingTrackLink(customer, rescheduledBooking, req);
+        const notifications = await notifyBookingEvent('booking_rescheduled', {
+          booking: rescheduledBooking,
+          customer,
+          accessLink,
+          accessUrl: accessLink.url,
+          extraNote: reason,
+          rescheduleImages: storedImages,
+          req
+        });
+
+        const updatedWithNotif = await db.setDoc('bookings', bookingId, {
+          notificationSummary: {
+            whatsappStatus: (notifications.whatsapp && notifications.whatsapp.status) || 'skipped',
+            whatsappError: (notifications.whatsapp && (notifications.whatsapp.error || notifications.whatsapp.reason)) || '',
+            whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
+            emailStatus: (notifications.email && notifications.email.status) || 'skipped',
+            emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+            trackingUrl: accessLink.url,
+            updatedAt: now
+          }
+        }, true);
+
+        const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
+        const payload = { ok: true, booking: hydrated, customer, notifications };
+        if (idemKey) {
+          await db.saveIdempotencyRecord('direct_reschedule:' + idemKey, payload);
+        }
+        return sendJson(res, 201, payload);
+      }
+
       return sendError(res, 400, 'Unsupported booking POST action.');
     }
 

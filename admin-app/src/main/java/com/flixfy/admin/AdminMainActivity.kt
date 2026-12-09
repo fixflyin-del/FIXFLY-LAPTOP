@@ -8,8 +8,13 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -18,6 +23,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,19 +33,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,26 +59,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val LIVE_ADMIN_ORIGIN = "https://fixfly.in"
 private const val LIVE_ADMIN_URL = "$LIVE_ADMIN_ORIGIN/admin"
 
 private val FixflyNavy = Color(0xFF10243E)
 private val FixflyBlue = Color(0xFF0879D1)
+private val FixflySky = Color(0xFF36BDF5)
 private val FixflyCanvas = Color(0xFFF4F7FB)
 private val FixflySlateMuted = Color(0xFF64748B)
 
@@ -76,7 +95,7 @@ private val FixflySlateMuted = Color(0xFF64748B)
  *
  * Loads the live Fixfly Admin Portal directly from `https://fixfly.in/admin` so Web and APK
  * stay permanently in sync with zero cross-origin/CORS errors and instant server updates.
- * Manual refresh only — zero background auto-polling to keep Firebase Firestore read quota clean.
+ * Includes native Android Pull-to-Refresh wired directly to live fresh=1 data sync.
  */
 class AdminMainActivity : ComponentActivity() {
   private val launchTargetUrl = mutableStateOf(LIVE_ADMIN_URL)
@@ -137,6 +156,115 @@ class AdminMainActivity : ComponentActivity() {
 private fun appendCacheBuster(url: String): String {
   val sep = if (url.contains("?")) "&" else "?"
   return "$url${sep}_v=${System.currentTimeMillis()}"
+}
+
+private class FixflyAdminNativeBridge(
+  private val mainHandler: Handler,
+  private val onRefreshDone: () -> Unit,
+  private val onPullBlockedChanged: (Boolean) -> Unit
+) {
+  @JavascriptInterface
+  fun isNativePullToRefreshAvailable(): Boolean = true
+
+  @JavascriptInterface
+  fun onRefreshComplete() {
+    mainHandler.post { onRefreshDone() }
+  }
+
+  @JavascriptInterface
+  fun setPullBlocked(blocked: Boolean) {
+    mainHandler.post { onPullBlockedChanged(blocked) }
+  }
+}
+
+/**
+ * Native Android pull-down container wrapping the Admin WebView so swipe-down from the top
+ * works reliably on every Android device without WebView touchcancel interference.
+ */
+private class AdminPullToRefreshHostLayout(context: Context) : FrameLayout(context) {
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+  private val density = context.resources.displayMetrics.density
+  private val triggerPx = 68f * density
+  private val maxPullPx = 128f * density
+
+  var targetWebView: WebView? = null
+  var pullBlocked: Boolean = false
+  var isRefreshing: Boolean = false
+  var onPullUpdate: ((progress: Float, ready: Boolean) -> Unit)? = null
+  var onPullCancel: (() -> Unit)? = null
+  var onTriggerRefresh: (() -> Unit)? = null
+
+  private var startX = 0f
+  private var startY = 0f
+  private var tracking = false
+  private var dragging = false
+  private var currentPullPx = 0f
+
+  private fun canStartPull(): Boolean {
+    if (isRefreshing || pullBlocked) return false
+    val wv = targetWebView ?: return false
+    return wv.scrollY <= 2 && !wv.canScrollVertically(-1)
+  }
+
+  override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        startX = ev.x
+        startY = ev.y
+        dragging = false
+        currentPullPx = 0f
+        tracking = canStartPull()
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!tracking) return false
+        if (!canStartPull()) {
+          tracking = false
+          return false
+        }
+        val dy = ev.y - startY
+        val dx = abs(ev.x - startX)
+        if (dy > touchSlop && dy > dx * 1.2f) {
+          dragging = true
+          parent?.requestDisallowInterceptTouchEvent(true)
+          return true
+        } else if (dy < -touchSlop || dx > touchSlop * 1.5f) {
+          tracking = false
+        }
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        tracking = false
+        dragging = false
+      }
+    }
+    return false
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(ev: MotionEvent): Boolean {
+    if (!dragging) return super.onTouchEvent(ev)
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_MOVE -> {
+        val dy = (ev.y - startY).coerceAtLeast(0f)
+        currentPullPx = (dy * 0.58f).coerceIn(0f, maxPullPx)
+        val progress = (currentPullPx / triggerPx).coerceIn(0f, 1.35f)
+        onPullUpdate?.invoke(progress, currentPullPx >= triggerPx)
+        return true
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        val shouldTrigger = currentPullPx >= triggerPx && !isRefreshing
+        dragging = false
+        tracking = false
+        currentPullPx = 0f
+        if (shouldTrigger) {
+          onTriggerRefresh?.invoke()
+        } else {
+          onPullCancel?.invoke()
+        }
+        return true
+      }
+    }
+    return true
+  }
 }
 
 private fun enqueueAdminDownload(
@@ -202,11 +330,17 @@ fun FixflyAdminWebViewContainer(
   modifier: Modifier = Modifier
 ) {
   var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+  var hostLayoutInstance by remember { mutableStateOf<AdminPullToRefreshHostLayout?>(null) }
   var canGoBack by remember { mutableStateOf(false) }
   var loadProgress by remember { mutableIntStateOf(0) }
   var loadError by remember { mutableStateOf<String?>(null) }
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
   var lastLoadedTarget by remember { mutableStateOf("") }
+
+  var pullProgress by remember { mutableFloatStateOf(0f) }
+  var pullReady by remember { mutableStateOf(false) }
+  var isRefreshing by remember { mutableStateOf(false) }
+  val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
   val singlePhotoPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia()
@@ -238,6 +372,18 @@ fun FixflyAdminWebViewContainer(
     }
   }
 
+  // Safety timeout so native refresh pill can never stay stuck if network stalls
+  LaunchedEffect(isRefreshing) {
+    hostLayoutInstance?.isRefreshing = isRefreshing
+    if (isRefreshing) {
+      delay(10_000L)
+      isRefreshing = false
+      pullProgress = 0f
+      pullReady = false
+      hostLayoutInstance?.isRefreshing = false
+    }
+  }
+
   BackHandler(enabled = true) {
     val wv = webViewInstance
     if (wv != null && wv.canGoBack()) {
@@ -253,6 +399,37 @@ fun FixflyAdminWebViewContainer(
       pendingFileCallback = null
       webViewInstance?.destroy()
       webViewInstance = null
+      hostLayoutInstance = null
+    }
+  }
+
+  fun triggerNativeRefresh() {
+    val wv = webViewInstance ?: return
+    isRefreshing = true
+    pullProgress = 0f
+    pullReady = false
+    hostLayoutInstance?.isRefreshing = true
+    loadError = null
+
+    val script = """
+      (function(){
+        try {
+          if (window.FixflyAdmin && typeof window.FixflyAdmin.refreshCurrentTab === 'function') {
+            Promise.resolve(window.FixflyAdmin.refreshCurrentTab({ fresh: true, fromPull: true }))
+              .then(function(){ if (window.FixflyAdminNative) window.FixflyAdminNative.onRefreshComplete(); })
+              .catch(function(){ if (window.FixflyAdminNative) window.FixflyAdminNative.onRefreshComplete(); });
+            return 'js';
+          }
+        } catch (e) {}
+        return 'reload';
+      })();
+    """.trimIndent()
+
+    wv.evaluateJavascript(script) { result ->
+      if (result == null || !result.contains("js")) {
+        try { wv.clearCache(true) } catch (_: Exception) {}
+        wv.reload()
+      }
     }
   }
 
@@ -262,21 +439,28 @@ fun FixflyAdminWebViewContainer(
         .fillMaxSize()
         .testTag("admin_live_webview"),
       factory = { context ->
-        WebView(context).apply {
+        val host = AdminPullToRefreshHostLayout(context).apply {
           layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+          )
+        }
+
+        val webView = WebView(context).apply {
+          layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
           )
           setBackgroundColor(AndroidColor.parseColor("#F4F7FB"))
 
-          val webView = this
+          val wvRef = this
           try {
             clearCache(true)
           } catch (_: Exception) {}
 
           val cookieManager = CookieManager.getInstance()
           cookieManager.setAcceptCookie(true)
-          cookieManager.setAcceptThirdPartyCookies(webView, true)
+          cookieManager.setAcceptThirdPartyCookies(wvRef, true)
 
           settings.apply {
             javaScriptEnabled = true
@@ -294,6 +478,20 @@ fun FixflyAdminWebViewContainer(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             javaScriptCanOpenWindowsAutomatically = true
           }
+
+          val nativeBridge = FixflyAdminNativeBridge(
+            mainHandler = mainHandler,
+            onRefreshDone = {
+              isRefreshing = false
+              pullProgress = 0f
+              pullReady = false
+              host.isRefreshing = false
+            },
+            onPullBlockedChanged = { blocked ->
+              host.pullBlocked = blocked
+            }
+          )
+          addJavascriptInterface(nativeBridge, "FixflyAdminNative")
 
           setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             if (!url.isNullOrBlank()) {
@@ -339,7 +537,7 @@ fun FixflyAdminWebViewContainer(
               val uri = request?.url ?: return false
               val url = uri.toString()
               val scheme = uri.scheme?.lowercase().orEmpty()
-              val host = uri.host?.lowercase().orEmpty()
+              val hostName = uri.host?.lowercase().orEmpty()
               val path = uri.path?.lowercase().orEmpty()
 
               if (url.contains("/api/invoices", ignoreCase = true) && url.contains("format=pdf", ignoreCase = true)) {
@@ -364,7 +562,7 @@ fun FixflyAdminWebViewContainer(
                   try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
                   true
                 }
-                (scheme == "https" || scheme == "http") && (host == "fixfly.in" || host == "www.fixfly.in") -> {
+                (scheme == "https" || scheme == "http") && (hostName == "fixfly.in" || hostName == "www.fixfly.in") -> {
                   val isAdminPath = path == "/admin" ||
                     path == "/admin.html" ||
                     path == "/admin-portal" ||
@@ -396,6 +594,8 @@ fun FixflyAdminWebViewContainer(
             ) {
               super.onReceivedError(view, request, error)
               if (request?.isForMainFrame == true) {
+                isRefreshing = false
+                host.isRefreshing = false
                 val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
                 loadError = desc ?: "Unable to connect to Fixfly Admin server. Check internet connection and tap Retry."
               }
@@ -405,17 +605,36 @@ fun FixflyAdminWebViewContainer(
               super.onPageFinished(view, url)
               canGoBack = view?.canGoBack() == true
               loadProgress = 100
+              isRefreshing = false
+              host.isRefreshing = false
               cookieManager.flush()
             }
           }
 
           lastLoadedTarget = targetUrl
           loadUrl(appendCacheBuster(targetUrl))
-          webViewInstance = this
         }
+
+        host.targetWebView = webView
+        host.onPullUpdate = { progress, ready ->
+          pullProgress = progress
+          pullReady = ready
+        }
+        host.onPullCancel = {
+          pullProgress = 0f
+          pullReady = false
+        }
+        host.onTriggerRefresh = {
+          triggerNativeRefresh()
+        }
+        host.addView(webView)
+
+        webViewInstance = webView
+        hostLayoutInstance = host
+        host
       },
-      update = { wv ->
-        canGoBack = wv.canGoBack()
+      update = { host ->
+        canGoBack = host.targetWebView?.canGoBack() == true
       }
     )
 
@@ -429,6 +648,55 @@ fun FixflyAdminWebViewContainer(
         color = FixflyBlue,
         trackColor = Color.Transparent
       )
+    }
+
+    if ((pullProgress > 0.08f || isRefreshing) && loadError == null) {
+      val yDp = if (isRefreshing) 64f else (18f + (pullProgress.coerceIn(0f, 1.25f) * 56f))
+      val pillAlpha = if (isRefreshing) 1f else pullProgress.coerceIn(0.25f, 1f)
+      Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = FixflyNavy,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .offset { IntOffset(0, (yDp * density).roundToInt()) }
+          .alpha(pillAlpha)
+          .testTag("admin_native_ptr_pill")
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          if (isRefreshing) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(15.dp),
+              color = FixflySky,
+              strokeWidth = 2.dp
+            )
+            Text(
+              text = "Refreshing live data...",
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold
+            )
+          } else {
+            Text(
+              text = "↓",
+              color = FixflySky,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.rotate(if (pullReady) 180f else 0f)
+            )
+            Text(
+              text = if (pullReady) "Release to refresh" else "Pull to refresh",
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+        }
+      }
     }
 
     if (loadError != null) {
