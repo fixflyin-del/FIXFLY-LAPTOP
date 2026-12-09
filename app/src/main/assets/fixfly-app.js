@@ -899,6 +899,7 @@
   async function loadMyBookingsData(opts) {
     const silent = Boolean(opts && opts.silent);
     const resetToNew = Boolean(opts && opts.resetTab);
+    const isFresh = Boolean(opts && opts.fresh);
 
     if (extractUrlTrackToken() || pendingRedeemPromise) {
       const ok = await redeemUrlTokenIfPresent();
@@ -910,7 +911,7 @@
       }
     }
 
-    if (loadInFlightPromise && !silent) {
+    if (loadInFlightPromise && !silent && !isFresh) {
       return loadInFlightPromise;
     }
 
@@ -940,7 +941,10 @@
           }
         } else {
           STATE.customer = sessionRes.customer;
-          const bRes = await apiFetch('/api/bookings?scope=customer');
+          const bookingsUrl = isFresh
+            ? ('/api/bookings?scope=customer&fresh=1&_ts=' + Date.now())
+            : '/api/bookings?scope=customer';
+          const bRes = await apiFetch(bookingsUrl);
           const serverList = Array.isArray(bRes.bookings) ? bRes.bookings : [];
           const cachedForSameCustomer = (cached && cached.customer && cached.customer.id === STATE.customer.id)
             ? cached.bookings
@@ -1535,7 +1539,7 @@
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="FixflyPlatform.loadMyBookingsData()" title="Refresh bookings" aria-label="Refresh bookings" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center transition cursor-pointer">↻</button>
+            <button type="button" onclick="FixflyPlatform.loadMyBookingsData({ fresh: true })" title="Refresh bookings" aria-label="Refresh bookings" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center transition cursor-pointer">↻</button>
             <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-2.5 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer">Switch</button>
           </div>
         </div>
@@ -1791,6 +1795,132 @@
     }
   }
 
+  let userPtrInitialized = false;
+  function initUserPullToRefresh() {
+    if (userPtrInitialized || typeof document === 'undefined' || !document.body) return;
+    userPtrInitialized = true;
+
+    let indicator = document.getElementById('user-ptr-indicator');
+    if (!indicator) {
+      indicator = document.createElement('div');
+      indicator.id = 'user-ptr-indicator';
+      indicator.setAttribute('aria-live', 'polite');
+      indicator.style.cssText = 'position:fixed;top:0;left:50%;transform:translate(-50%,-72px);z-index:85;display:inline-flex;align-items:center;gap:8px;padding:8px 15px;border-radius:9999px;background:#0F2544;color:#ffffff;font-size:12px;font-weight:700;box-shadow:0 10px 26px rgba(15,37,68,0.28);pointer-events:none;opacity:0;transition:transform 0.18s ease,opacity 0.18s ease;white-space:nowrap;';
+      indicator.innerHTML = '<span id="user-ptr-icon" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;font-size:13px;transition:transform 0.16s ease;">↓</span><span id="user-ptr-label">Pull to refresh</span>';
+      document.body.appendChild(indicator);
+    }
+
+    const THRESHOLD = 68;
+    const MAX_PULL = 112;
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    let pullDist = 0;
+    let refreshing = false;
+
+    function isMyBookingsVisible() {
+      const v = document.getElementById('view-my-bookings');
+      return Boolean(v && !v.classList.contains('hidden'));
+    }
+
+    function isOverlayOpen() {
+      const ids = ['custom-booking-modal', 'fixfly-warranty-claim-modal', 'fixfly-image-lightbox'];
+      return ids.some(id => {
+        const el = document.getElementById(id);
+        return Boolean(el && !el.classList.contains('hidden'));
+      });
+    }
+
+    function setVisual(y, text, spinning, ready) {
+      const iconEl = document.getElementById('user-ptr-icon');
+      const labelEl = document.getElementById('user-ptr-label');
+      if (labelEl) labelEl.textContent = text;
+      if (iconEl) {
+        if (spinning) {
+          iconEl.innerHTML = '<span class="animate-spin" style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.35);border-top-color:#38BDF8;border-radius:9999px;"></span>';
+        } else {
+          iconEl.textContent = '↓';
+          iconEl.style.transform = ready ? 'rotate(180deg)' : 'rotate(0deg)';
+        }
+      }
+      if (y <= 0 && !spinning) {
+        indicator.style.opacity = '0';
+        indicator.style.transform = 'translate(-50%,-72px)';
+      } else {
+        const topOffset = Math.min(76, Math.max(14, y));
+        indicator.style.opacity = '1';
+        indicator.style.transform = 'translate(-50%,' + topOffset + 'px)';
+      }
+    }
+
+    function getScrollTop() {
+      return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    }
+
+    document.addEventListener('touchstart', function (e) {
+      if (refreshing || !e.touches || e.touches.length !== 1) return;
+      if (!isMyBookingsVisible() || isOverlayOpen()) return;
+      if (getScrollTop() > 2) return;
+      const target = e.target;
+      if (target && target.closest && target.closest('input, textarea, select, [data-no-ptr]')) return;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      pulling = true;
+      pullDist = 0;
+      indicator.style.transition = 'none';
+    }, { passive: true });
+
+    document.addEventListener('touchmove', function (e) {
+      if (!pulling || refreshing || !e.touches || e.touches.length !== 1) return;
+      if (getScrollTop() > 2) {
+        pulling = false;
+        pullDist = 0;
+        indicator.style.transition = 'transform 0.18s ease,opacity 0.18s ease';
+        setVisual(0, 'Pull to refresh', false, false);
+        return;
+      }
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 6 || dx > dy * 1.15) {
+        if (dy < -8) {
+          pulling = false;
+          pullDist = 0;
+          setVisual(0, 'Pull to refresh', false, false);
+        }
+        return;
+      }
+      if (e.cancelable) e.preventDefault();
+      pullDist = Math.min(MAX_PULL, dy * 0.55);
+      const ready = pullDist >= THRESHOLD;
+      setVisual(pullDist, ready ? 'Release to refresh' : 'Pull to refresh', false, ready);
+    }, { passive: false });
+
+    function handleRelease() {
+      if (!pulling) return;
+      pulling = false;
+      indicator.style.transition = 'transform 0.18s ease,opacity 0.18s ease';
+      if (pullDist >= THRESHOLD && !refreshing) {
+        refreshing = true;
+        pullDist = 0;
+        setVisual(58, 'Refreshing bookings...', true, false);
+        Promise.resolve(loadMyBookingsData({ fresh: true }))
+          .catch(() => {})
+          .finally(() => {
+            setTimeout(() => {
+              refreshing = false;
+              setVisual(0, 'Pull to refresh', false, false);
+            }, 260);
+          });
+      } else {
+        pullDist = 0;
+        setVisual(0, 'Pull to refresh', false, false);
+      }
+    }
+
+    document.addEventListener('touchend', handleRelease, { passive: true });
+    document.addEventListener('touchcancel', handleRelease, { passive: true });
+  }
+
   async function init() {
     const hasTrackToken = Boolean(extractUrlTrackToken());
     const isMyBookingsPath = (window.location.pathname || '').toLowerCase().includes('my-bookings')
@@ -1815,6 +1945,7 @@
     }
     prefillBookingFormFromCustomer();
     startLiveBookingSync();
+    initUserPullToRefresh();
   }
 
   function openImageLightbox(url, caption) {

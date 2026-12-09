@@ -3868,5 +3868,89 @@ test('40. User booking 403 Vercel challenge auto-recovery, zero-read health ping
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
 });
 
+test('41. Admin closed/completed task transfers immediately to Completed tab (fresh=1 + local mutation guard) and mobile/app Pull-to-Refresh works across Admin & User portals', async () => {
+  // 1) Create a new task, complete it, and verify fresh=1 tasks_bundle reflects Completed status & counts immediately
+  const created = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Close Transfer Tester',
+      customerPhone: '9820776655',
+      customerEmail: 'closetransfer@example.com',
+      serviceAddress: 'Malad West, Mumbai',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Dell Inspiron 15',
+      issueSummary: 'SSD upgrade'
+    }
+  });
+  assert.equal(created.status, 201);
+  const bookingId = created.data.booking.id;
+
+  const beforeBundle = await reqJson('/api/admin?view=tasks_bundle&fresh=1', {
+    headers: { 'X-Fixfly-Admin': '1' }
+  });
+  assert.equal(beforeBundle.status, 200);
+  const beforeRow = beforeBundle.data.bookings.find(b => b.id === bookingId);
+  assert.ok(beforeRow && beforeRow.status === 'New', 'Newly created task must start in Pending/New');
+  const beforeCompletedCount = Number(beforeBundle.data.counts.completed || 0);
+
+  const compRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1' },
+    body: {
+      action: 'complete',
+      bookingId,
+      resolutionNote: 'NVMe SSD installed & verified',
+      serviceCharge: 599,
+      amountPaid: 599,
+      serviceWarrantyCode: '90_days'
+    }
+  });
+  assert.equal(compRes.status, 200);
+  assert.equal(compRes.data.booking.status, 'Completed');
+
+  const afterBundle = await reqJson('/api/admin?view=tasks_bundle&fresh=1', {
+    headers: { 'X-Fixfly-Admin': '1' }
+  });
+  assert.equal(afterBundle.status, 200);
+  const afterRow = afterBundle.data.bookings.find(b => b.id === bookingId);
+  assert.ok(afterRow && afterRow.status === 'Completed', 'Completed task must immediately appear with status Completed in fresh=1 tasks_bundle');
+  assert.equal(Number(afterBundle.data.counts.completed || 0), beforeCompletedCount + 1, 'Completed tab count must increment immediately');
+
+  // 2) Verify api/admin.js & api/bookings.js support fresh=1 cache bypass
+  const adminApiJs = fs.readFileSync(path.join(ROOT, 'api', 'admin.js'), 'utf8');
+  assert.ok(adminApiJs.includes("q.fresh === '1'") && adminApiJs.includes("db.listCollection('bookings', null, listOpts)"), 'api/admin.js must pass { fresh: true } when fresh=1');
+  const bookingsApiJs = fs.readFileSync(path.join(ROOT, 'api', 'bookings.js'), 'utf8');
+  assert.ok(bookingsApiJs.includes("q.fresh === '1'") && bookingsApiJs.includes('fresh: true'), 'api/bookings.js must bypass warm cache when fresh=1');
+
+  // 3) Verify fixfly-admin.js instant local transfer, stale-overwrite guard, no-store fetch, Pull-to-Refresh & zero setInterval
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminJs.includes("cache: 'no-store'"), 'Admin apiFetch must disable browser HTTP caching');
+  assert.ok(adminJs.includes('function applyLocalBookingMutation(') && adminJs.includes('STATE.recentMutations'), 'fixfly-admin.js must apply instant local booking mutations and protect against stale container overwrites');
+  assert.ok(adminJs.includes("STATE.taskFilter = 'completed';") && adminJs.includes("await switchOpsTab('tasks', { fresh: true });"), 'submitCompleteTask must move immediately to Completed tab and sync fresh=1');
+  assert.ok(adminJs.includes('function initAdminPullToRefresh()') && adminJs.includes('admin-ptr-indicator') && adminJs.includes('refreshCurrentTab({ fresh: true, fromPull: true })'), 'Admin portal must include mobile/app pull-to-refresh');
+  const adminIntervals = adminJs.match(/setInterval\(/g) || [];
+  assert.equal(adminIntervals.length, 1, 'fixfly-admin.js must only use setInterval for ringtone pulse, never background API polling');
+  assert.ok(adminJs.includes('STATE.ringInterval = setInterval('), 'Single setInterval in fixfly-admin.js must be STATE.ringInterval');
+
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(adminHtml.includes('overscroll-behavior-y: contain'), 'admin.html must prevent native browser bounce clash with in-app pull-to-refresh');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  // 4) Verify User My Bookings Pull-to-Refresh + fresh=1 support + synced copies + zero setInterval
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  assert.ok(appJs.includes('function initUserPullToRefresh()') && appJs.includes('user-ptr-indicator') && appJs.includes('/api/bookings?scope=customer&fresh=1&_ts='), 'fixfly-app.js must include My Bookings pull-to-refresh with fresh=1 live reload');
+  assert.equal(appJs.includes('setInterval('), false, 'fixfly-app.js must preserve zero background setInterval polling');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
+});
+
+
 
 

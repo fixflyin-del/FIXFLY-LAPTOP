@@ -39,14 +39,16 @@ module.exports = async function handler(req, res) {
     if (req.method === 'GET') {
       const q = parseQuery(req);
       const view = String(q.view || 'overview').trim().toLowerCase();
+      const isFresh = q.fresh === '1' || q.fresh === 'true';
+      const listOpts = isFresh ? { fresh: true } : null;
 
       if (view === 'tasks_bundle') {
         const [bookingsRaw, engineersRaw, alertsRaw, amcEnquiries, invoices] = await Promise.all([
-          db.listCollection('bookings'),
-          db.listCollection('engineers'),
-          db.listCollection('adminNotifications'),
-          db.listCollection('amcEnquiries'),
-          db.listCollection('invoices')
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('engineers', null, listOpts),
+          db.listCollection('adminNotifications', null, listOpts),
+          db.listCollection('amcEnquiries', null, listOpts),
+          db.listCollection('invoices', null, listOpts)
         ]);
 
         const bookings = bookingsRaw
@@ -119,12 +121,12 @@ module.exports = async function handler(req, res) {
 
       if (view === 'overview') {
         const [bookings, customers, invoices, claims, alerts, amcEnquiries] = await Promise.all([
-          db.listCollection('bookings'),
-          db.listCollection('customers'),
-          db.listCollection('invoices'),
-          db.listCollection('warrantyClaims'),
-          db.listCollection('adminNotifications'),
-          db.listCollection('amcEnquiries')
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('customers', null, listOpts),
+          db.listCollection('invoices', null, listOpts),
+          db.listCollection('warrantyClaims', null, listOpts),
+          db.listCollection('adminNotifications', null, listOpts),
+          db.listCollection('amcEnquiries', null, listOpts)
         ]);
 
         const today = getTodayIstYmd();
@@ -201,9 +203,9 @@ module.exports = async function handler(req, res) {
 
       if (view === 'customers') {
         const [customers, bookings, invoices] = await Promise.all([
-          db.listCollection('customers'),
-          db.listCollection('bookings'),
-          db.listCollection('invoices')
+          db.listCollection('customers', null, listOpts),
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('invoices', null, listOpts)
         ]);
 
         const search = String(q.q || '').trim().toLowerCase();
@@ -246,10 +248,10 @@ module.exports = async function handler(req, res) {
 
       if (view === 'payments') {
         const [payments, invoices, bookings, engineers] = await Promise.all([
-          db.listCollection('payments'),
-          db.listCollection('invoices'),
-          db.listCollection('bookings'),
-          db.listCollection('engineers')
+          db.listCollection('payments', null, listOpts),
+          db.listCollection('invoices', null, listOpts),
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('engineers', null, listOpts)
         ]);
         const cancelledIds = new Set(bookings.filter(b => b.status === 'Cancelled').map(b => b.id));
         const outstandingInvoices = invoices
@@ -353,22 +355,22 @@ module.exports = async function handler(req, res) {
       }
 
       if (view === 'engineers') {
-        const engineers = (await db.listCollection('engineers')).map(sanitizeEngineerForAdmin);
+        const engineers = (await db.listCollection('engineers', null, listOpts)).map(sanitizeEngineerForAdmin);
         engineers.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
         return sendJson(res, 200, { ok: true, engineers });
       }
 
       if (view === 'amc') {
-        const enquiries = await db.listCollection('amcEnquiries');
+        const enquiries = await db.listCollection('amcEnquiries', null, listOpts);
         enquiries.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         return sendJson(res, 200, { ok: true, enquiries });
       }
 
       if (view === 'reports') {
         const [bookings, invoices, payments] = await Promise.all([
-          db.listCollection('bookings'),
-          db.listCollection('invoices'),
-          db.listCollection('payments')
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('invoices', null, listOpts),
+          db.listCollection('payments', null, listOpts)
         ]);
         const dateFrom = String(q.dateFrom || '').trim();
         const dateTo = String(q.dateTo || '').trim();
@@ -424,10 +426,10 @@ module.exports = async function handler(req, res) {
 
       if (view === 'alerts') {
         const [alerts, amcEnquiries, bookings, invoices] = await Promise.all([
-          db.listCollection('adminNotifications'),
-          db.listCollection('amcEnquiries'),
-          db.listCollection('bookings'),
-          db.listCollection('invoices')
+          db.listCollection('adminNotifications', null, listOpts),
+          db.listCollection('amcEnquiries', null, listOpts),
+          db.listCollection('bookings', null, listOpts),
+          db.listCollection('invoices', null, listOpts)
         ]);
         const invMap = new Map();
         for (const inv of invoices) {
@@ -479,9 +481,9 @@ module.exports = async function handler(req, res) {
 
       if (view === 'notifications') {
         const [logs, inboundMessages, adminAlerts] = await Promise.all([
-          db.listCollection('notificationLogs'),
-          db.listCollection('whatsappMessages'),
-          db.listCollection('adminNotifications')
+          db.listCollection('notificationLogs', null, listOpts),
+          db.listCollection('whatsappMessages', null, listOpts),
+          db.listCollection('adminNotifications', null, listOpts)
         ]);
         logs.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
         inboundMessages.sort((a, b) => String(b.receivedAt || b.createdAt || '').localeCompare(String(a.receivedAt || a.createdAt || '')));

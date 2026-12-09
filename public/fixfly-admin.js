@@ -185,7 +185,7 @@
   }
 
   async function apiFetch(url, options) {
-    const opts = Object.assign({ credentials: 'include' }, options || {});
+    const opts = Object.assign({ credentials: 'include', cache: 'no-store' }, options || {});
     const method = String(opts.method || 'GET').toUpperCase();
     const timeoutMs = Number(opts.timeoutMs || 14000);
     const maxAttempts = method === 'GET' ? 2 : 1;
@@ -729,12 +729,54 @@
     if (incomingAlerts.length > 0) persistSeenAlerts();
     STATE.alertsInitialized = true;
 
-    STATE.allBookings = bundle.bookings;
-    STATE.taskCounts = bundle.counts || null;
+    const nowMs = Date.now();
+    const recentMap = STATE.recentMutations || {};
+    let mergedBookings = bundle.bookings.slice();
+    let reconciled = false;
+
+    Object.keys(recentMap).forEach(bid => {
+      const entry = recentMap[bid];
+      if (!entry || (nowMs - entry.at) > 90000) {
+        delete recentMap[bid];
+        return;
+      }
+      if (entry.deleted) {
+        const idx = mergedBookings.findIndex(x => x && x.id === bid);
+        if (idx >= 0) {
+          mergedBookings.splice(idx, 1);
+          reconciled = true;
+        }
+        return;
+      }
+      if (entry.booking) {
+        const idx = mergedBookings.findIndex(x => x && x.id === bid);
+        const incoming = idx >= 0 ? mergedBookings[idx] : null;
+        const incomingUpdated = incoming ? String(incoming.updatedAt || '') : '';
+        const localUpdated = String(entry.booking.updatedAt || '');
+        const serverIsNewer = Boolean(incoming && incomingUpdated && localUpdated && incomingUpdated > localUpdated);
+        if (serverIsNewer) {
+          delete recentMap[bid];
+        } else if (!incoming || incoming.status !== entry.booking.status || (localUpdated && incomingUpdated < localUpdated)) {
+          if (idx >= 0) {
+            mergedBookings[idx] = Object.assign({}, incoming, entry.booking);
+          } else {
+            mergedBookings.unshift(entry.booking);
+          }
+          reconciled = true;
+        }
+      }
+    });
+
+    STATE.allBookings = mergedBookings;
+    STATE.taskCounts = reconciled ? recomputeTaskCountsFromList(mergedBookings) : (bundle.counts || recomputeTaskCountsFromList(mergedBookings));
     if (Array.isArray(bundle.engineers)) STATE.engineers = bundle.engineers;
     if (bundle.kpis) {
       STATE.overview = Object.assign({}, STATE.overview || {}, {
-        kpis: bundle.kpis,
+        kpis: Object.assign({}, bundle.kpis, reconciled ? {
+          pendingTasks: STATE.taskCounts.pending,
+          completedBookings: STATE.taskCounts.completed,
+          cancelledBookings: STATE.taskCounts.cancelled
+        } : {}),
         newAmcCount: bundle.newAmcCount
       });
     }
@@ -748,7 +790,7 @@
       renderAlertsUi();
     }
     STATE.tasksLoadedOnce = true;
-    saveCachedTasksBundle(bundle);
+    saveCachedTasksBundle(Object.assign({}, bundle, { bookings: STATE.allBookings, counts: STATE.taskCounts }));
 
     const nextDigest = computeBookingsDigest(STATE.allBookings, STATE.taskCounts);
     const changed = nextDigest !== STATE.lastTasksDigest;
@@ -781,13 +823,75 @@
     }
   }
 
+  function recomputeTaskCountsFromList(list) {
+    const arr = Array.isArray(list) ? list : [];
+    let pending = 0;
+    let completed = 0;
+    let cancelled = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const st = arr[i] && arr[i].status;
+      if (st === 'Completed') completed += 1;
+      else if (st === 'Cancelled') cancelled += 1;
+      else if (['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(st)) pending += 1;
+    }
+    return { pending, completed, cancelled, total: arr.length };
+  }
+
+  function applyLocalBookingMutation(opts) {
+    const o = opts || {};
+    if (!STATE.recentMutations) STATE.recentMutations = {};
+    const list = Array.isArray(STATE.allBookings) ? STATE.allBookings.slice() : [];
+    if (o.removeBookingId) {
+      const idx = list.findIndex(x => x && x.id === o.removeBookingId);
+      if (idx >= 0) list.splice(idx, 1);
+      STATE.recentMutations[o.removeBookingId] = { deleted: true, at: Date.now() };
+    }
+    if (o.upsertBooking && o.upsertBooking.id) {
+      const b = Object.assign({}, o.upsertBooking, {
+        updatedAt: o.upsertBooking.updatedAt || new Date().toISOString()
+      });
+      const idx = list.findIndex(x => x && x.id === b.id);
+      if (idx >= 0) {
+        list[idx] = Object.assign({}, list[idx], b);
+      } else {
+        list.unshift(b);
+      }
+      STATE.recentMutations[b.id] = { booking: list[idx >= 0 ? idx : 0], at: Date.now() };
+    }
+    STATE.allBookings = list;
+    STATE.taskCounts = recomputeTaskCountsFromList(list);
+    if (STATE.overview && STATE.overview.kpis) {
+      STATE.overview.kpis.pendingTasks = STATE.taskCounts.pending;
+      STATE.overview.kpis.completedBookings = STATE.taskCounts.completed;
+      STATE.overview.kpis.cancelledBookings = STATE.taskCounts.cancelled;
+    }
+    STATE.tasksLoadedOnce = true;
+    STATE.lastTasksDigest = computeBookingsDigest(STATE.allBookings, STATE.taskCounts);
+    saveCachedTasksBundle({
+      bookings: STATE.allBookings,
+      counts: STATE.taskCounts,
+      engineers: STATE.engineers,
+      newAmcCount: STATE.newAmcCount,
+      totalEarning: STATE.totalEarning,
+      totalProfit: STATE.totalProfit
+    });
+    if (STATE.activeTab === 'tasks') {
+      applyLocalTasksFilterAndRender();
+    } else {
+      renderDesktopSidebar();
+    }
+  }
+
   async function refreshTasksBundle(options) {
     const opts = options || {};
     if (STATE.tasksSyncing && !opts.force) return;
     STATE.tasksSyncing = true;
     STATE.lastTasksSyncError = '';
     try {
-      const bundle = await apiFetch('/api/admin?view=tasks_bundle', { timeoutMs: 14000 });
+      const url = opts.fresh
+        ? ('/api/admin?view=tasks_bundle&fresh=1&_ts=' + Date.now())
+        : '/api/admin?view=tasks_bundle';
+      const bundle = await apiFetch(url, { timeoutMs: 14000 });
       STATE.tasksSyncing = false;
       STATE.lastTasksSyncError = '';
       applyTasksBundle(bundle, { forceRender: Boolean(opts.forceRender) });
@@ -815,10 +919,166 @@
       renderTasksHome();
     }
     try {
-      await refreshTasksBundle({ force: true, forceRender: true, silent: false });
+      await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: true });
     } catch (e) {
       // Error state is already rendered cleanly by refreshTasksBundle
     }
+  }
+
+  async function refreshCurrentTab(options) {
+    const opts = Object.assign({ fresh: true }, options || {});
+    const tabId = STATE.activeTab || 'tasks';
+    if (tabId === 'cms') {
+      if (typeof window.switchTab === 'function') window.switchTab(STATE.activeCmsSubTab);
+      return;
+    }
+    if (tabId === 'tasks') {
+      await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: Boolean(opts.fresh) });
+      return;
+    }
+    await switchOpsTab(tabId, { fresh: Boolean(opts.fresh) });
+  }
+
+  let ptrInitialized = false;
+  function initAdminPullToRefresh() {
+    if (ptrInitialized || typeof window === 'undefined' || typeof document === 'undefined') return;
+    ptrInitialized = true;
+
+    let indicator = document.getElementById('admin-ptr-indicator');
+    if (!indicator) {
+      indicator = document.createElement('div');
+      indicator.id = 'admin-ptr-indicator';
+      indicator.setAttribute('aria-live', 'polite');
+      indicator.className = 'fixed top-16 left-1/2 -translate-x-1/2 z-[75] pointer-events-none opacity-0 transition-opacity duration-200';
+      indicator.innerHTML = `
+        <div id="admin-ptr-pill" class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/95 backdrop-blur border border-slate-200 shadow-lg text-xs font-extrabold text-brandNavy">
+          <span id="admin-ptr-icon" class="w-4 h-4 inline-flex items-center justify-center text-brandBlue transition-transform duration-150">↓</span>
+          <span id="admin-ptr-text">Pull to refresh</span>
+        </div>`;
+      document.body.appendChild(indicator);
+    }
+
+    const THRESHOLD = 68;
+    const MAX_PULL = 115;
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    let triggered = false;
+    let refreshing = false;
+
+    function isPullBlocked(target) {
+      if (refreshing) return true;
+      const pinGate = document.getElementById('admin-pin-gate');
+      if (pinGate && pinGate.style.display !== 'none') return true;
+      const modalHost = document.getElementById('fixfly-ops-modal-host');
+      if (modalHost && !modalHost.classList.contains('hidden')) return true;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      if (scrollTop > 2) return true;
+      let node = target;
+      while (node && node !== document.body && node !== document.documentElement) {
+        const tag = node.tagName ? node.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+        if (node.scrollTop && node.scrollTop > 2) return true;
+        node = node.parentNode;
+      }
+      return false;
+    }
+
+    function updateIndicator(pullPx, mode) {
+      const pill = document.getElementById('admin-ptr-pill');
+      const icon = document.getElementById('admin-ptr-icon');
+      const text = document.getElementById('admin-ptr-text');
+      if (!indicator || !pill || !icon || !text) return;
+      if (mode === 'hide') {
+        indicator.style.opacity = '0';
+        indicator.style.transform = 'translate(-50%, -18px)';
+        return;
+      }
+      if (mode === 'loading') {
+        indicator.style.opacity = '1';
+        indicator.style.transform = 'translate(-50%, 6px)';
+        icon.innerHTML = '<span class="w-3.5 h-3.5 border-2 border-brandBlue border-t-transparent rounded-full animate-spin inline-block"></span>';
+        icon.style.transform = 'rotate(0deg)';
+        text.textContent = 'Refreshing live data...';
+        return;
+      }
+      const progress = Math.min(1, pullPx / THRESHOLD);
+      const offsetY = Math.min(24, Math.round(pullPx * 0.32)) - 10;
+      indicator.style.opacity = String(Math.max(0.2, progress));
+      indicator.style.transform = 'translate(-50%, ' + offsetY + 'px)';
+      icon.textContent = '↓';
+      icon.style.transform = pullPx >= THRESHOLD ? 'rotate(180deg)' : 'rotate(0deg)';
+      text.textContent = pullPx >= THRESHOLD ? 'Release to refresh' : 'Pull to refresh';
+    }
+
+    window.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      if (isPullBlocked(e.target)) {
+        pulling = false;
+        return;
+      }
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      pulling = true;
+      triggered = false;
+    }, { passive: true });
+
+    window.addEventListener('touchmove', (e) => {
+      if (!pulling || !e.touches || e.touches.length !== 1) return;
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 0 || dx > dy) {
+        if (dy < -8) {
+          pulling = false;
+          updateIndicator(0, 'hide');
+        }
+        return;
+      }
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollTop > 2) {
+        pulling = false;
+        updateIndicator(0, 'hide');
+        return;
+      }
+      if (dy > 14) {
+        const damped = Math.min(MAX_PULL, (dy - 14) * 0.65);
+        if (damped >= THRESHOLD && !triggered) {
+          triggered = true;
+          try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+        } else if (damped < THRESHOLD) {
+          triggered = false;
+        }
+        updateIndicator(damped, 'pull');
+      }
+    }, { passive: true });
+
+    async function finishPull() {
+      if (!pulling) return;
+      pulling = false;
+      if (!triggered) {
+        updateIndicator(0, 'hide');
+        return;
+      }
+      triggered = false;
+      refreshing = true;
+      updateIndicator(THRESHOLD, 'loading');
+      try {
+        await refreshCurrentTab({ fresh: true, fromPull: true });
+        showToast('Live data refreshed ✓');
+      } catch (err) {
+        showToast((err && err.message) || 'Could not refresh right now.', true);
+      } finally {
+        refreshing = false;
+        setTimeout(() => updateIndicator(0, 'hide'), 180);
+      }
+    }
+
+    window.addEventListener('touchend', finishPull, { passive: true });
+    window.addEventListener('touchcancel', () => {
+      pulling = false;
+      triggered = false;
+      if (!refreshing) updateIndicator(0, 'hide');
+    }, { passive: true });
   }
 
   // ==================== DIRECT OPEN ADMIN BOOT (MANUAL REFRESH ONLY — ZERO AUTO-POLLING) ====================
@@ -832,6 +1092,7 @@
     if (alertsWrap) alertsWrap.classList.remove('hidden');
     if (bottomNav) bottomNav.classList.remove('hidden');
 
+    initAdminPullToRefresh();
     loadCachedTasksBundle();
     renderNavState();
     STATE.tasksSyncing = true;
@@ -847,7 +1108,7 @@
     }).catch(() => {});
 
     // Fetch single superfast tasks_bundle ONCE on open (NO background auto-refresh polling!)
-    await refreshTasksBundle({ force: true, forceRender: true, silent: false }).catch(() => {});
+    await refreshTasksBundle({ force: true, forceRender: true, silent: false, fresh: true }).catch(() => {});
   }
 
   // ==================== LIVE BOOKING NOTIFICATIONS & BACKGROUND AUTO-SYNC ====================
@@ -1188,16 +1449,17 @@
     renderNavState();
     const cms = document.getElementById('legacy-cms-container');
     if (cms) cms.classList.add('hidden');
-    // 0ms INSTANT local filter when tasks are already loaded (ZERO spinner flash!)
+    // 0ms INSTANT local filter when tasks are already loaded (ZERO spinner flash, zero stale overwrite, zero extra Firestore reads!)
     if (STATE.tasksLoadedOnce) {
       applyLocalTasksFilterAndRender();
-      refreshTasksBundle({ silent: true }).catch(() => {});
       return;
     }
-    await switchOpsTab('tasks');
+    await switchOpsTab('tasks', { fresh: true });
   }
 
-  async function switchOpsTab(tabId) {
+  async function switchOpsTab(tabId, options) {
+    const opts = options || {};
+    const freshQs = opts.fresh ? ('&fresh=1&_ts=' + Date.now()) : '';
     // Map legacy aliases seamlessly to the clean app layout
     if (tabId === 'overview' || tabId === 'open' || tabId === 'rescheduled') {
       STATE.taskFilter = 'pending';
@@ -1235,7 +1497,7 @@
       if (STATE.tasksLoadedOnce) {
         applyLocalTasksFilterAndRender();
         try {
-          await refreshTasksBundle({ force: true, forceRender: true, silent: true });
+          await refreshTasksBundle({ force: true, forceRender: true, silent: true, fresh: Boolean(opts.fresh) });
         } catch (err) {
           if (reqSeq === STATE.tabReqSeq) applyLocalTasksFilterAndRender(err.message);
         }
@@ -1244,7 +1506,7 @@
       STATE.tasksSyncing = true;
       renderTasksHome();
       try {
-        await refreshTasksBundle({ force: true, forceRender: true });
+        await refreshTasksBundle({ force: true, forceRender: true, fresh: Boolean(opts.fresh) });
       } catch (err) {
         if (reqSeq === STATE.tabReqSeq) applyLocalTasksFilterAndRender(err.message);
       }
@@ -1261,12 +1523,12 @@
 
     try {
       if (tabId === 'customers') {
-        const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : ''));
+        const res = await apiFetch('/api/admin?view=customers' + (STATE.searchQuery ? '&q=' + encodeURIComponent(STATE.searchQuery) : '') + freshQs);
         if (reqSeq !== STATE.tabReqSeq) return;
         STATE.customers = res.customers || [];
         renderCustomersTab();
       } else if (tabId === 'payment') {
-        const payRes = await apiFetch('/api/admin?view=payments');
+        const payRes = await apiFetch('/api/admin?view=payments' + freshQs);
         STATE.payments = payRes.payments || [];
         STATE.outstandingInvoices = payRes.outstandingInvoices || [];
         STATE.paymentCompletedTasks = payRes.completedTasks || [];
@@ -1279,8 +1541,8 @@
         renderPaymentPage();
       } else if (tabId === 'billing') {
         const [invRes, payRes] = await Promise.all([
-          apiFetch('/api/invoices'),
-          apiFetch('/api/admin?view=payments')
+          apiFetch('/api/invoices' + (opts.fresh ? ('?fresh=1&_ts=' + Date.now()) : '')),
+          apiFetch('/api/admin?view=payments' + freshQs)
         ]);
         STATE.invoices = invRes.invoices || [];
         STATE.payments = payRes.payments || [];
@@ -1290,7 +1552,7 @@
         }
         renderBillingTab();
       } else if (tabId === 'more') {
-        STATE.overview = await apiFetch('/api/admin?view=overview');
+        STATE.overview = await apiFetch('/api/admin?view=overview' + freshQs);
         if (STATE.overview && typeof STATE.overview.newAmcCount === 'number') {
           STATE.newAmcCount = STATE.overview.newAmcCount;
           renderDesktopSidebar();
@@ -1300,15 +1562,15 @@
         }
         renderMoreHub();
       } else if (tabId === 'services') {
-        const res = await apiFetch('/api/admin?view=services');
+        const res = await apiFetch('/api/admin?view=services' + freshQs);
         STATE.services = res.services || [];
         renderServicesTab();
       } else if (tabId === 'engineers') {
-        const res = await apiFetch('/api/admin?view=engineers');
+        const res = await apiFetch('/api/admin?view=engineers' + freshQs);
         STATE.engineers = res.engineers || [];
         renderEngineersTab();
       } else if (tabId === 'amc') {
-        const res = await apiFetch('/api/admin?view=amc');
+        const res = await apiFetch('/api/admin?view=amc' + freshQs);
         STATE.amcEnquiries = res.enquiries || [];
         STATE.newAmcCount = STATE.amcEnquiries.filter(q => (q.status || 'New') === 'New').length;
         renderDesktopSidebar();
@@ -1317,10 +1579,11 @@
         const qs = new URLSearchParams({ view: 'reports' });
         if (STATE.reportFilters.dateFrom) qs.set('dateFrom', STATE.reportFilters.dateFrom);
         if (STATE.reportFilters.dateTo) qs.set('dateTo', STATE.reportFilters.dateTo);
+        if (opts.fresh) { qs.set('fresh', '1'); qs.set('_ts', String(Date.now())); }
         const [rRes, wRes, nRes] = await Promise.all([
           apiFetch('/api/admin?' + qs.toString()),
           apiFetch('/api/warranty'),
-          apiFetch('/api/admin?view=notifications')
+          apiFetch('/api/admin?view=notifications' + freshQs)
         ]);
         STATE.reports = rRes;
         STATE.warrantyClaims = wRes.claims || [];
@@ -1328,7 +1591,7 @@
         STATE.whatsappMessages = nRes.whatsappMessages || [];
         renderReportsAndWarrantyTab();
       } else if (tabId === 'settings') {
-        const res = await apiFetch('/api/admin?view=settings');
+        const res = await apiFetch('/api/admin?view=settings' + freshQs);
         STATE.settings = res.settings || {};
         STATE.readiness = res.readiness || {};
         STATE.integrationConfig = res.integrationConfig || {};
@@ -1682,8 +1945,11 @@
       const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
       showToast('Status updated to ' + newStatus + mailNote);
       delete STATE.hydratedBookingsById[bookingId];
+      if (newStatus === 'Completed') STATE.taskFilter = 'completed';
+      else if (newStatus === 'Cancelled') STATE.taskFilter = 'cancelled';
+      if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
       closeModal();
-      await switchOpsTab('tasks');
+      await switchOpsTab('tasks', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -1701,8 +1967,9 @@
       const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
       showToast('Engineer & note saved' + mailNote);
       delete STATE.hydratedBookingsById[bookingId];
+      if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
       closeModal();
-      await switchOpsTab('tasks');
+      await switchOpsTab('tasks', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -1768,11 +2035,13 @@
         })
       });
       delete STATE.hydratedBookingsById[bookingId];
+      STATE.taskFilter = 'pending';
+      if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
       closeModal();
       showToast(res.earningReversed
         ? 'Task reopened to New & prior engineer earning reversed.'
         : 'Task reopened and moved to New Tasks.');
-      await switchOpsTab(STATE.currentTab === 'payments' ? 'payments' : 'tasks');
+      await switchOpsTab(STATE.activeTab === 'payment' ? 'payment' : 'tasks', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -3484,7 +3753,8 @@
           </div>`;
       }
       STATE.taskFilter = 'pending';
-      switchOpsTab('tasks').catch(() => {});
+      if (b && b.id) applyLocalBookingMutation({ upsertBooking: b });
+      switchOpsTab('tasks', { fresh: true }).catch(() => {});
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -3576,7 +3846,9 @@
   }
 
   function openCompleteModal(bookingId) {
-    const b = STATE.bookings.find(x => x.id === bookingId);
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
     STATE.completeSpares = [];
@@ -3678,11 +3950,17 @@
         headers: { 'X-Idempotency-Key': STATE.completeIdemKey },
         body: JSON.stringify(gatherCompletePayload('complete'))
       });
-      if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
-      closeModal();
-      showToast('Task completed! Invoice ' + (res.invoice && res.invoice.invoiceNumber) + ' created.');
+      const completedId = (STATE.modalBooking && STATE.modalBooking.id) || (res.booking && res.booking.id) || '';
+      if (completedId) delete STATE.hydratedBookingsById[completedId];
+      const completedPatch = res.booking
+        ? Object.assign({}, res.booking, { status: 'Completed' })
+        : (STATE.modalBooking ? Object.assign({}, STATE.modalBooking, { status: 'Completed', invoiceNumber: (res.invoice && res.invoice.invoiceNumber) || STATE.modalBooking.invoiceNumber }) : null);
       STATE.taskFilter = 'completed';
-      await switchOpsTab('tasks');
+      STATE.activeTab = 'tasks';
+      if (completedPatch) applyLocalBookingMutation({ upsertBooking: completedPatch });
+      closeModal();
+      showToast('Task completed! Invoice ' + ((res.invoice && res.invoice.invoiceNumber) || '') + ' created.');
+      await switchOpsTab('tasks', { fresh: true });
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -3693,7 +3971,9 @@
 
   // ==================== MODAL 3: RESCHEDULE TASK ====================
   function openRescheduleModal(bookingId) {
-    const b = STATE.bookings.find(x => x.id === bookingId);
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
     STATE.rescheduleImages = [];
@@ -3816,7 +4096,7 @@
     const btn = document.getElementById('rs-submit');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
         body: JSON.stringify({
           action: 'reschedule',
@@ -3829,10 +4109,11 @@
         })
       });
       if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
+      STATE.taskFilter = 'pending';
+      if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
       closeModal();
       showToast('Task rescheduled.');
-      STATE.taskFilter = 'pending';
-      await switchOpsTab('tasks');
+      await switchOpsTab('tasks', { fresh: true });
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -3842,7 +4123,9 @@
 
   // ==================== MODAL 4: CANCEL TASK ====================
   function openCancelModal(bookingId) {
-    const b = STATE.bookings.find(x => x.id === bookingId);
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
     openModalShell(`
@@ -3868,7 +4151,7 @@
     const btn = document.getElementById('cn-submit');
     if (btn) { btn.disabled = true; btn.textContent = 'Cancelling...'; }
     try {
-      await apiFetch('/api/bookings', {
+      const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
         body: JSON.stringify({
           action: 'cancel',
@@ -3879,10 +4162,14 @@
         })
       });
       if (STATE.modalBooking && STATE.modalBooking.id) delete STATE.hydratedBookingsById[STATE.modalBooking.id];
+      const cancelledPatch = res && res.booking
+        ? Object.assign({}, res.booking, { status: 'Cancelled' })
+        : (STATE.modalBooking ? Object.assign({}, STATE.modalBooking, { status: 'Cancelled' }) : null);
+      STATE.taskFilter = 'cancelled';
+      if (cancelledPatch) applyLocalBookingMutation({ upsertBooking: cancelledPatch });
       closeModal();
       showToast('Task cancelled.');
-      STATE.taskFilter = 'cancelled';
-      await switchOpsTab('tasks');
+      await switchOpsTab('tasks', { fresh: true });
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
@@ -4055,12 +4342,15 @@
         body: JSON.stringify(payload)
       });
 
-      if (target.entityType === 'booking') delete STATE.hydratedBookingsById[target.entityId];
+      if (target.entityType === 'booking') {
+        delete STATE.hydratedBookingsById[target.entityId];
+        applyLocalBookingMutation({ removeBookingId: target.entityId });
+      }
       const nextTab = (target.entityType === 'booking' && STATE.activeTab === 'payment') ? 'payment' : spec.tab;
       STATE.pendingPermanentDelete = null;
       closeModal();
       showToast(spec.okMsg);
-      await switchOpsTab(nextTab);
+      await switchOpsTab(nextTab, { fresh: true });
     } catch (e) {
       if (btn) {
         btn.disabled = false;
@@ -4072,6 +4362,7 @@
 
   window.FixflyAdmin = {
     switchOpsTab,
+    refreshCurrentTab,
     retryTasksSync,
     openCmsTab,
     selectTaskFilter,

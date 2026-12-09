@@ -281,22 +281,23 @@ function customerOwnsBooking(booking, session) {
   return false;
 }
 
-async function findCustomerBookingsIndexed(session, extraBookingId = null) {
+async function findCustomerBookingsIndexed(session, extraBookingId = null, fresh = false) {
   if (!session) return [];
+  const qOpts = fresh ? { fresh: true } : null;
   const queries = [];
   if (extraBookingId) {
     queries.push(db.getDoc('bookings', extraBookingId).then(d => (d ? [d] : [])));
   }
   if (session.customerId) {
-    queries.push(db.queryWhere('bookings', 'customerId', session.customerId));
+    queries.push(db.queryWhere('bookings', 'customerId', session.customerId, qOpts));
   }
   const phoneE164 = String(session.phoneE164 || '').trim();
   if (phoneE164) {
-    queries.push(db.queryWhere('bookings', 'customerPhoneE164', phoneE164));
+    queries.push(db.queryWhere('bookings', 'customerPhoneE164', phoneE164, qOpts));
   }
   const emailLower = String(session.email || '').trim().toLowerCase();
   if (emailLower) {
-    queries.push(db.queryWhere('bookings', 'customerEmail', emailLower));
+    queries.push(db.queryWhere('bookings', 'customerEmail', emailLower, qOpts));
   }
   const results = await Promise.all(queries);
   const byId = new Map();
@@ -322,6 +323,7 @@ module.exports = async function handler(req, res) {
     // ==================== GET BOOKINGS ====================
     if (req.method === 'GET') {
       const q = parseQuery(req);
+      const isFresh = q.fresh === '1' || q.fresh === 'true';
       const isCustomerScope = q.scope === 'customer' || (!adminSession && Boolean(customerSession));
 
       if (!adminSession && !customerSession) {
@@ -341,7 +343,7 @@ module.exports = async function handler(req, res) {
           return sendJson(res, 200, { ok: true, booking: hydrated });
         }
 
-        const mine = await findCustomerBookingsIndexed(customerSession);
+        const mine = await findCustomerBookingsIndexed(customerSession, null, isFresh);
         mine.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
         const hydrated = await hydrateBookingsBatch(mine, { includePrivateAdmin: false });
         return sendJson(res, 200, { ok: true, bookings: hydrated });
@@ -357,7 +359,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, { ok: true, booking: hydrated });
       }
 
-      const allRows = await db.listCollection('bookings');
+      const allRows = await db.listCollection('bookings', null, isFresh ? { fresh: true } : null);
       const counts = {
         pending: allRows.filter(b => ['New', 'Confirmed', 'In Progress', 'Rescheduled'].includes(b.status)).length,
         completed: allRows.filter(b => b.status === 'Completed').length,
