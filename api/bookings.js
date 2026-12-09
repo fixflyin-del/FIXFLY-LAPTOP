@@ -486,11 +486,13 @@ module.exports = async function handler(req, res) {
 
         let assignedEngineerId = '';
         let assignedEngineerName = '';
+        let assignedEngineerPhoneShared = '';
         if (body.assignedEngineerId) {
           const eng = await db.getDoc('engineers', body.assignedEngineerId);
           if (eng) {
             assignedEngineerId = eng.id;
             assignedEngineerName = eng.name || '';
+            assignedEngineerPhoneShared = eng.phone || '';
           }
         }
 
@@ -530,7 +532,7 @@ module.exports = async function handler(req, res) {
           whatsappOptIn: body.whatsappOptIn !== false,
           assignedEngineerId,
           assignedEngineerName,
-          assignedEngineerPhoneShared: '',
+          assignedEngineerPhoneShared,
           resolutionNote: '',
           cancellationReason: '',
           cancellationCustomerNote: '',
