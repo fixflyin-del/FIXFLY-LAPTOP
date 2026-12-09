@@ -1069,12 +1069,147 @@
     return '💻';
   }
 
-  function statusAccentBarClass(status) {
-    if (status === 'Completed') return 'from-emerald-500 to-teal-400';
-    if (status === 'Cancelled') return 'from-rose-500 to-red-400';
-    if (status === 'Rescheduled') return 'from-amber-400 to-orange-400';
-    if (status === 'In Progress') return 'from-indigo-500 to-brandBlue';
-    return 'from-brandBlue to-brandSky';
+  function getBookingDisplayStatus(b, displayDate) {
+    const rawStatus = String((b && b.status) || 'New').trim();
+    const hasEngineer = Boolean(b && String(b.assignedEngineerName || '').trim());
+    const engName = hasEngineer ? String(b.assignedEngineerName).trim() : '';
+
+    if (rawStatus === 'Completed') {
+      const doneDate = b && b.completedAt ? formatDate(b.completedAt) : '';
+      return {
+        label: 'Completed',
+        headline: 'Service Completed',
+        subtext: doneDate ? ('Completed on ' + doneDate + ' • Invoice & warranty ready below') : 'Your service is completed • Invoice & warranty ready below',
+        accentBar: 'from-emerald-500 via-teal-500 to-emerald-400',
+        pillClass: 'bg-gradient-to-r from-emerald-600 to-teal-500 text-white border-emerald-500/40 shadow-sm shadow-emerald-500/25',
+        bannerClass: 'bg-gradient-to-r from-emerald-50 to-teal-50/80 border-emerald-200/90',
+        dotClass: 'bg-emerald-500',
+        pulse: false,
+        titleClass: 'text-emerald-800',
+        subClass: 'text-emerald-700/90'
+      };
+    }
+
+    if (rawStatus === 'Cancelled') {
+      return {
+        label: 'Cancelled',
+        headline: 'Booking Cancelled',
+        subtext: (b && b.cancellationReason) ? ('Reason: ' + String(b.cancellationReason)) : 'This service request has been cancelled',
+        accentBar: 'from-rose-500 via-red-500 to-rose-400',
+        pillClass: 'bg-gradient-to-r from-rose-600 to-red-500 text-white border-rose-500/40 shadow-sm shadow-rose-500/25',
+        bannerClass: 'bg-gradient-to-r from-rose-50 to-red-50/80 border-rose-200/90',
+        dotClass: 'bg-rose-500',
+        pulse: false,
+        titleClass: 'text-rose-800',
+        subClass: 'text-rose-700/90'
+      };
+    }
+
+    if (rawStatus === 'Rescheduled') {
+      const slotInfo = [displayDate, b && b.preferredTime].filter(Boolean).join(' • ');
+      return {
+        label: 'Rescheduled',
+        headline: hasEngineer ? 'Rescheduled • Engineer Assigned' : 'Visit Rescheduled',
+        subtext: hasEngineer
+          ? (engName + ' will visit on ' + (slotInfo || 'your updated slot'))
+          : ('Updated visit schedule: ' + (slotInfo || 'Pending confirmation')),
+        accentBar: 'from-amber-500 via-orange-500 to-amber-400',
+        pillClass: 'bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-500/40 shadow-sm shadow-amber-500/25',
+        bannerClass: 'bg-gradient-to-r from-amber-50 to-orange-50/80 border-amber-200/90',
+        dotClass: 'bg-amber-500',
+        pulse: true,
+        titleClass: 'text-amber-900',
+        subClass: 'text-amber-800/90'
+      };
+    }
+
+    if (rawStatus === 'In Progress') {
+      return {
+        label: 'In Progress',
+        headline: 'Work In Progress',
+        subtext: hasEngineer ? (engName + ' is currently working on your device') : 'Our technician is working on your service request',
+        accentBar: 'from-violet-600 via-indigo-500 to-brandBlue',
+        pillClass: 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white border-indigo-500/40 shadow-sm shadow-indigo-500/25',
+        bannerClass: 'bg-gradient-to-r from-violet-50 to-indigo-50/80 border-indigo-200/90',
+        dotClass: 'bg-indigo-600',
+        pulse: true,
+        titleClass: 'text-indigo-900',
+        subClass: 'text-indigo-800/90'
+      };
+    }
+
+    if (hasEngineer) {
+      return {
+        label: 'Engineer Assigned',
+        headline: 'Engineer Assigned',
+        subtext: engName + ' has been assigned for your doorstep visit',
+        accentBar: 'from-indigo-600 via-brandBlue to-[#1DA1F2]',
+        pillClass: 'bg-gradient-to-r from-indigo-600 via-brandBlue to-[#1DA1F2] text-white border-blue-500/40 shadow-sm shadow-blue-500/30',
+        bannerClass: 'bg-gradient-to-r from-indigo-50 via-blue-50/90 to-sky-50 border-blue-200/90',
+        dotClass: 'bg-brandBlue',
+        pulse: true,
+        titleClass: 'text-indigo-900',
+        subClass: 'text-brandBlue'
+      };
+    }
+
+    if (rawStatus === 'Confirmed') {
+      return {
+        label: 'Confirmed',
+        headline: 'Booking Confirmed',
+        subtext: 'Confirmed • Assigning a nearby Fixfly engineer shortly',
+        accentBar: 'from-brandBlue to-[#1DA1F2]',
+        pillClass: 'bg-gradient-to-r from-brandBlue to-[#1DA1F2] text-white border-blue-500/40 shadow-sm shadow-blue-500/25',
+        bannerClass: 'bg-gradient-to-r from-blue-50 to-sky-50/80 border-blue-200/90',
+        dotClass: 'bg-brandBlue',
+        pulse: true,
+        titleClass: 'text-brandBlue',
+        subClass: 'text-sky-800'
+      };
+    }
+
+    return {
+      label: rawStatus || 'New Booking',
+      headline: 'New Booking Received',
+      subtext: 'Request received • Our team is assigning an engineer shortly',
+      accentBar: 'from-sky-500 via-brandBlue to-[#1DA1F2]',
+      pillClass: 'bg-gradient-to-r from-sky-500 to-brandBlue text-white border-sky-500/40 shadow-sm shadow-sky-500/25',
+      bannerClass: 'bg-gradient-to-r from-sky-50 to-blue-50/80 border-sky-200/90',
+      dotClass: 'bg-sky-500',
+      pulse: true,
+      titleClass: 'text-sky-900',
+      subClass: 'text-sky-700'
+    };
+  }
+
+  function buildBookingSupportWhatsappUrl(b, statusLabel, displayDate) {
+    const rawWa = String((STATE.publicSettings && STATE.publicSettings.whatsappNumber) || '919931354354').replace(/\D/g, '');
+    const waDigits = rawWa.length === 10 ? ('91' + rawWa) : (rawWa || '919931354354');
+    const custName = (STATE.customer && STATE.customer.name) || (b && b.customerName) || '';
+    const deviceLabel = [b && b.deviceCategory, b && b.deviceModel].filter(Boolean).join(' - ') || ((b && b.serviceTitle) || 'Doorstep Repair');
+    const lines = [
+      'Hello Fixfly Support,',
+      'I need support regarding my booking:',
+      '• Booking ID: ' + ((b && (b.bookingCode || b.id)) || '-'),
+      '• Status: ' + (statusLabel || (b && b.status) || 'New'),
+      '• Device: ' + deviceLabel,
+      '• Visit Date: ' + (displayDate || 'Flexible')
+    ];
+    if (b && b.assignedEngineerName) {
+      lines.push('• Engineer: ' + String(b.assignedEngineerName).trim());
+    }
+    if (b && b.issueSummary) {
+      lines.push('• Issue: ' + String(b.issueSummary).trim().slice(0, 140));
+    }
+    if (custName) {
+      lines.push('• Customer: ' + String(custName).trim());
+    }
+    lines.push('Please assist me with this booking.');
+    return 'https://wa.me/' + waDigits + '?text=' + encodeURIComponent(lines.join('\n'));
+  }
+
+  function statusAccentBarClass(status, booking) {
+    return getBookingDisplayStatus(booking || { status }, '').accentBar;
   }
 
   function renderBookingCard(b) {
@@ -1086,6 +1221,8 @@
     const displayDate = b.preferredDate ? formatDate(b.preferredDate) : (b.preferredDateLabel || 'Same Day / Earliest');
     const isFocused = Boolean(STATE.focusedBookingId && STATE.focusedBookingId === b.id);
     const workSectionClass = isFocused ? '' : 'hidden';
+    const statusInfo = getBookingDisplayStatus(b, displayDate);
+    const supportWaUrl = buildBookingSupportWhatsappUrl(b, statusInfo.headline || statusInfo.label, displayDate);
 
     const rescheduleHtml = rescheduleEvents.length > 0
       ? `<div class="mt-3 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/90 space-y-2">
@@ -1199,7 +1336,7 @@
 
     return `
       <div id="booking-card-${esc(b.id)}" class="bg-white rounded-3xl shadow-sm hover:shadow-md border ${isFocused ? 'border-2 border-brandBlue ring-4 ring-brandBlue/10' : 'border-slate-200/80'} transition overflow-hidden min-w-0">
-        <div class="h-1.5 w-full bg-gradient-to-r ${statusAccentBarClass(b.status)}"></div>
+        <div class="h-1.5 w-full bg-gradient-to-r ${statusInfo.accentBar}"></div>
         <div class="p-4 sm:p-5 space-y-3.5 min-w-0">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2 flex-wrap">
@@ -1207,7 +1344,10 @@
               ${(b.isWarrantySupport || b.bookingType === 'Warranty Support') ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">🛡️ Warranty Support</span>` : ''}
               ${b.invoiceNumber ? `<span class="text-[11px] font-semibold text-slate-400">${esc(b.invoiceNumber)}</span>` : ''}
             </div>
-            <span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${statusBadgeClass(b.status)}">${esc(b.status)}</span>
+            <span data-booking-status-pill class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold border ${statusInfo.pillClass}">
+              <span class="w-1.5 h-1.5 rounded-full bg-white ${statusInfo.pulse ? 'animate-pulse' : ''}"></span>
+              ${esc(statusInfo.label)}
+            </span>
           </div>
 
           <div class="flex items-start gap-3 min-w-0">
@@ -1215,6 +1355,18 @@
             <div class="min-w-0 flex-1">
               <h3 class="text-[15px] sm:text-base font-extrabold text-brandNavy font-heading leading-snug break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.deviceCategory)}${b.deviceModel ? ' • ' + esc(b.deviceModel) : ''}</h3>
               <div class="text-xs font-semibold text-slate-500 mt-0.5 break-words" style="overflow-wrap:anywhere;word-break:break-word;">${esc(b.serviceTitle || 'Doorstep Repair')}</div>
+            </div>
+          </div>
+
+          <!-- Highlighted Live Booking Status Update Strip -->
+          <div data-booking-status-banner class="rounded-2xl border px-3.5 py-2.5 flex items-start gap-2.5 min-w-0 ${statusInfo.bannerClass}">
+            <span class="relative flex h-2.5 w-2.5 mt-1 shrink-0">
+              ${statusInfo.pulse ? `<span class="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60 ${statusInfo.dotClass}"></span>` : ''}
+              <span class="relative inline-flex rounded-full h-2.5 w-2.5 ${statusInfo.dotClass}"></span>
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-extrabold leading-snug ${statusInfo.titleClass}">Status: ${esc(statusInfo.headline)}</div>
+              <div class="text-[11px] font-semibold mt-0.5 leading-snug break-words ${statusInfo.subClass}" style="overflow-wrap:anywhere;word-break:break-word;">${esc(statusInfo.subtext)}</div>
             </div>
           </div>
 
@@ -1238,6 +1390,14 @@
           ${rescheduleHtml}
           ${cancelledHtml}
           ${completedDetailsHtml}
+
+          <!-- Direct Booking Support WhatsApp Button (Prefilled with Booking Details) -->
+          <div class="pt-1">
+            <a href="${esc(supportWaUrl)}" target="_blank" rel="noopener" data-booking-support-wa="${esc(b.bookingCode || b.id)}" class="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-[#25D366] to-[#1EB858] hover:from-[#20bd5a] hover:to-[#19a44d] text-white font-extrabold text-xs sm:text-[13px] shadow-sm shadow-emerald-500/25 active:scale-[0.98] transition">
+              <svg class="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.49 0 .14 5.35.14 11.92c0 2.1.55 4.15 1.59 5.96L0 24l6.29-1.65a11.87 11.87 0 0 0 5.77 1.47h.01c6.57 0 11.92-5.35 11.92-11.92 0-3.18-1.24-6.18-3.47-8.42zM12.07 21.8h-.01a9.87 9.87 0 0 1-5.04-1.38l-.36-.21-3.73.98 1-3.64-.24-.37a9.86 9.86 0 0 1-1.52-5.26c0-5.46 4.44-9.9 9.9-9.9 2.64 0 5.13 1.03 7 2.9a9.84 9.84 0 0 1 2.9 7c0 5.46-4.44 9.88-9.9 9.88zm5.43-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.38-1.47-.88-.78-1.48-1.75-1.65-2.05-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.27.49 1.7.63.71.23 1.36.2 1.88.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.42-.07-.12-.27-.2-.57-.35z"/></svg>
+              <span>Booking Support on WhatsApp</span>
+            </a>
+          </div>
         </div>
       </div>`;
   }
