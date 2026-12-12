@@ -1,0 +1,61 @@
+{
+  "id": "/admin",
+  "name": "Fixfly Admin Software",
+  "short_name": "Fixfly Admin",
+  "description": "Fixfly PC & Laptop Repair Operations, Task Dispatch, Non-GST Billing, Invoicing & Profit Control Software.",
+  "start_url": "/admin?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#10243E",
+  "theme_color": "#10243E",
+  "lang": "en-IN",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/admin-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/admin-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/admin-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/admin-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Pending Tasks",
+      "short_name": "Tasks",
+      "url": "/admin?source=pwa#tasks",
+      "icons": [{ "src": "/admin-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Direct Complete / Reschedule",
+      "short_name": "Direct",
+      "url": "/admin?source=pwa#quick",
+      "icons": [{ "src": "/admin-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Payments & Profit",
+      "short_name": "Payment",
+      "url": "/admin?source=pwa#payment",
+      "icons": [{ "src": "/admin-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

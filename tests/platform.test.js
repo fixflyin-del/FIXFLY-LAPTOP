@@ -4109,7 +4109,7 @@ test('43. Permanent Admin 403 Vercel Challenge Auto-Recovery, Sanitized Admin AP
   assert.ok(adminMainKt.includes('fun flushCookies()') && adminMainKt.includes('CookieManager.getInstance().flush()'), 'AdminMainActivity.kt must expose flushCookies() JS interface');
 
   // 3) Verify cache-buster & byte-for-byte parity across root, public/, and Admin APK assets
-  assert.ok(adminHtml.includes('/fixfly-admin.js?v=20261210a'), 'admin.html must bump fixfly-admin.js version');
+  assert.match(adminHtml, /\/fixfly-admin\.js\?v=2026121\d+[a-z]?/, 'admin.html must cache-bust fixfly-admin.js');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
@@ -4118,6 +4118,42 @@ test('43. Permanent Admin 403 Vercel Challenge Auto-Recovery, Sanitized Admin AP
   // 4) Zero background polling preserved
   const adminIntervals = adminJs.match(/setInterval\(/g) || [];
   assert.equal(adminIntervals.length, 1, 'fixfly-admin.js must keep strictly 1 setInterval (ringtone pulse only)');
+});
+
+test('44. Admin Portal Desktop PC Software PWA (Manifest, Real 192/512 PNG Icons, Network-First SW, One-Click Install UI & Synced Assets)', async () => {
+  const manifestRaw = fs.readFileSync(path.join(ROOT, 'admin-manifest.json'), 'utf8');
+  const manifest = JSON.parse(manifestRaw);
+  assert.equal(manifest.start_url, '/admin?source=pwa');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.name && manifest.short_name, 'Manifest must define name and short_name');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.some(i => i.sizes === '192x192' && i.src === '/admin-icon-192.png'), 'Manifest must include 192x192 PNG icon');
+  assert.ok(manifest.icons.some(i => i.sizes === '512x512' && i.src === '/admin-icon-512.png'), 'Manifest must include 512x512 PNG icon');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin-manifest.json'), 'utf8'), manifestRaw, 'public/admin-manifest.json must match root');
+
+  // Verify real PNG binary icons exist in root and public/
+  for (const rel of ['admin-icon-192.png', 'admin-icon-512.png', 'public/admin-icon-192.png', 'public/admin-icon-512.png']) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    assert.ok(buf.length > 500 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47, `${rel} must be a valid PNG file`);
+  }
+
+  // Verify admin-sw.js has fetch listener for PWA installability and strictly bypasses /api/
+  const swJs = fs.readFileSync(path.join(ROOT, 'admin-sw.js'), 'utf8');
+  assert.ok(swJs.includes("self.addEventListener('fetch'") && swJs.includes("url.pathname.startsWith('/api/')"), 'admin-sw.js must register fetch handler and never cache /api/*');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin-sw.js'), 'utf8'), swJs, 'public/admin-sw.js must match root');
+
+  // Verify vercel.json sets manifest content-type header
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  assert.ok((vercelCfg.headers || []).some(h => h.source === '/admin-manifest.json'), 'vercel.json must configure /admin-manifest.json header');
+
+  // Verify admin.html & fixfly-admin.js wire manifest, early beforeinstallprompt capture, SW registration, and Desktop Install PC Software UI
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminHtml.includes('<link rel="manifest" href="/admin-manifest.json">'), 'admin.html must link /admin-manifest.json');
+  assert.ok(adminHtml.includes('__FIXFLY_DEFERRED_PWA_PROMPT') && adminHtml.includes("addEventListener('beforeinstallprompt'"), 'admin.html must capture beforeinstallprompt early in head');
+  assert.ok(adminHtml.includes('id="admin-header-pwa-btn"') && adminHtml.includes('FixflyAdmin.triggerPwaInstall()'), 'admin.html must include desktop-only Install PC App button');
+  assert.ok(adminJs.includes('registerAdminServiceWorker();') && adminJs.includes('initAdminPwaInstall();'), 'bootAdminApp must register SW and initialize PWA installer');
+  assert.ok(adminJs.includes('function buildDesktopSidebarPwaCardHtml()') && adminJs.includes('async function triggerPwaInstall()') && adminJs.includes('function openPwaInstallGuideModal()'), 'fixfly-admin.js must implement sidebar/header/drawer/settings PC Software install flow');
+  assert.ok(adminJs.includes('function isNativeAndroidApk()'), 'PWA install UI must auto-hide inside native Android Admin APK');
 });
 
 

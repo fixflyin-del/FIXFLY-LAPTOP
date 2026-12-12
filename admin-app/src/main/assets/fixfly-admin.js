@@ -90,7 +90,9 @@
     ringInterval: null,
     ringStopTimer: null,
     ringingNow: false,
-    lastRingBookingId: ''
+    lastRingBookingId: '',
+    pwaDeferredPrompt: null,
+    pwaInstalled: false
   };
 
   function esc(val) {
@@ -1301,6 +1303,8 @@
     if (bottomNav) bottomNav.classList.remove('hidden');
 
     initAdminPullToRefresh();
+    registerAdminServiceWorker();
+    initAdminPwaInstall();
     loadCachedTasksBundle();
     renderNavState();
     STATE.tasksSyncing = true;
@@ -1609,13 +1613,238 @@
         </div>
       </div>`).join('');
 
+    const pwaDrawerHtml = (!isNativeAndroidApk() && !isPwaStandalone())
+      ? `<button type="button" id="admin-drawer-pwa-btn" onclick="FixflyAdmin.closeMobileDrawer(); FixflyAdmin.triggerPwaInstall()" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-extrabold text-brandNavy bg-sky-50 hover:bg-sky-100 border border-sky-200 transition cursor-pointer">
+           <svg class="w-4 h-4 text-brandBlue flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+           <span>Install PC / Desktop App</span>
+           <span class="ml-auto text-[10px] font-extrabold text-brandBlue bg-white px-2 py-0.5 rounded-full border border-sky-200">PWA</span>
+         </button>`
+      : '';
+
     body.innerHTML = groupsHtml + `
-      <div class="pt-2 mt-2 border-t border-slate-100">
+      <div class="pt-2 mt-2 border-t border-slate-100 space-y-1.5">
+        ${pwaDrawerHtml}
         <a href="/" target="_blank" rel="noopener" onclick="FixflyAdmin.closeMobileDrawer()" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-brandBlue hover:bg-blue-50 transition">
           <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
           <span>Open Live Website</span>
         </a>
       </div>`;
+  }
+
+  // ==================== DESKTOP / PC SOFTWARE PWA INSTALLER ====================
+  function isNativeAndroidApk() {
+    if (typeof window === 'undefined') return false;
+    if (window.FixflyAdminNative && typeof window.FixflyAdminNative.isNativePullToRefreshAvailable === 'function') return true;
+    if (window.location && (window.location.protocol === 'file:' || window.location.hostname === 'appassets.androidplatform.net')) return true;
+    return false;
+  }
+
+  function isPwaStandalone() {
+    if (STATE.pwaInstalled) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+      if (window.__FIXFLY_PWA_INSTALLED) return true;
+      if (window.matchMedia && (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: window-controls-overlay)').matches
+      )) return true;
+      if (window.navigator && window.navigator.standalone === true) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function syncPwaInstallUi() {
+    const headerBtn = document.getElementById('admin-header-pwa-btn');
+    const headerLabel = document.getElementById('admin-header-pwa-label');
+    const nativeApk = isNativeAndroidApk();
+    const installed = isPwaStandalone();
+
+    if (headerBtn) {
+      if (nativeApk || installed) {
+        headerBtn.classList.add('md:hidden');
+        headerBtn.classList.remove('md:inline-flex');
+      } else {
+        headerBtn.classList.remove('md:hidden');
+        headerBtn.classList.add('md:inline-flex');
+        if (headerLabel) {
+          headerLabel.textContent = STATE.pwaDeferredPrompt ? 'Install PC Software' : 'Install PC App';
+        }
+      }
+    }
+    renderDesktopSidebar();
+    if (STATE.activeTab === 'settings') {
+      const stEl = document.getElementById('settings-pwa-card');
+      if (stEl) stEl.outerHTML = buildSettingsPwaCardHtml();
+    }
+  }
+
+  let pwaListenersAttached = false;
+  function initAdminPwaInstall() {
+    if (typeof window === 'undefined') return;
+    if (window.__FIXFLY_DEFERRED_PWA_PROMPT) {
+      STATE.pwaDeferredPrompt = window.__FIXFLY_DEFERRED_PWA_PROMPT;
+    }
+    if (window.__FIXFLY_PWA_INSTALLED || isPwaStandalone()) {
+      STATE.pwaInstalled = true;
+    }
+    if (!pwaListenersAttached) {
+      pwaListenersAttached = true;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        window.__FIXFLY_DEFERRED_PWA_PROMPT = e;
+        STATE.pwaDeferredPrompt = e;
+        syncPwaInstallUi();
+      });
+      window.addEventListener('fixfly:pwa-prompt-ready', () => {
+        if (window.__FIXFLY_DEFERRED_PWA_PROMPT) {
+          STATE.pwaDeferredPrompt = window.__FIXFLY_DEFERRED_PWA_PROMPT;
+        }
+        syncPwaInstallUi();
+      });
+      window.addEventListener('appinstalled', () => {
+        STATE.pwaDeferredPrompt = null;
+        window.__FIXFLY_DEFERRED_PWA_PROMPT = null;
+        STATE.pwaInstalled = true;
+        window.__FIXFLY_PWA_INSTALLED = true;
+        showToast('Fixfly Admin PC Software installed! Launch it anytime from Desktop / Start Menu.');
+        syncPwaInstallUi();
+      });
+      window.addEventListener('fixfly:pwa-installed', () => {
+        STATE.pwaDeferredPrompt = null;
+        STATE.pwaInstalled = true;
+        syncPwaInstallUi();
+      });
+    }
+    syncPwaInstallUi();
+  }
+
+  function buildDesktopSidebarPwaCardHtml() {
+    if (isNativeAndroidApk()) return '';
+    if (isPwaStandalone()) {
+      return `
+        <div id="admin-pwa-install-card" class="mt-4 pt-3 border-t border-slate-100">
+          <div class="rounded-2xl bg-emerald-50 border border-emerald-200 px-3 py-2.5 flex items-center gap-2.5 text-emerald-800">
+            <span class="w-7 h-7 rounded-xl bg-emerald-600 text-white inline-flex items-center justify-center flex-shrink-0 text-xs font-extrabold">✓</span>
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold leading-tight">PC Software Active</div>
+              <div class="text-[10px] text-emerald-700 leading-tight mt-0.5">Running in standalone app mode</div>
+            </div>
+          </div>
+        </div>`;
+    }
+    const readyDirect = Boolean(STATE.pwaDeferredPrompt);
+    return `
+      <div id="admin-pwa-install-card" class="mt-4 pt-3 border-t border-slate-100">
+        <div class="rounded-2xl bg-gradient-to-br from-brandNavy via-[#132E50] to-[#0B4A80] text-white p-3.5 shadow-sm border border-sky-400/20 space-y-2.5">
+          <div class="flex items-start gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-sky-400/20 text-brandSky inline-flex items-center justify-center flex-shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+            </span>
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold font-heading leading-tight">PC Desktop Software</div>
+              <div class="text-[10px] text-sky-200/90 leading-snug mt-0.5">${readyDirect ? '1-click install on Windows / Mac' : 'Install as standalone PC app (PWA)'}</div>
+            </div>
+          </div>
+          <button type="button" id="admin-pwa-install-btn" onclick="FixflyAdmin.triggerPwaInstall()" class="w-full py-2 px-3 rounded-xl bg-brandSky hover:bg-sky-300 text-brandNavy font-extrabold text-[11px] transition active:scale-[0.98] cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-xs">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
+            <span>${readyDirect ? 'Install PC Software' : 'Install on PC'}</span>
+          </button>
+        </div>
+      </div>`;
+  }
+
+  function buildSettingsPwaCardHtml() {
+    if (isNativeAndroidApk()) return '';
+    const installed = isPwaStandalone();
+    const readyDirect = Boolean(STATE.pwaDeferredPrompt);
+    return `
+      <div id="settings-pwa-card" class="bg-gradient-to-br from-brandNavy to-[#0B4A80] text-white rounded-3xl p-5 border border-sky-400/20 shadow-sm space-y-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <span class="w-9 h-9 rounded-2xl bg-sky-400/20 text-brandSky inline-flex items-center justify-center flex-shrink-0">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+            </span>
+            <div>
+              <h3 class="text-sm font-extrabold font-heading">PC Desktop Software (PWA)</h3>
+              <p class="text-[11px] text-sky-200">Install Fixfly Admin directly on Windows / macOS</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${installed ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-sky-400/20 text-sky-100 border border-sky-300/30'}">${installed ? 'Installed ✓' : (readyDirect ? 'Ready' : 'PWA')}</span>
+        </div>
+        ${installed
+          ? `<div class="bg-white/10 rounded-2xl px-3.5 py-2.5 text-[11px] text-emerald-200 font-semibold">Fixfly Admin Software is installed and running in dedicated PC window mode.</div>`
+          : `<button type="button" onclick="FixflyAdmin.triggerPwaInstall()" class="w-full py-2.5 px-4 rounded-xl bg-brandSky hover:bg-sky-300 text-brandNavy font-extrabold text-xs transition cursor-pointer inline-flex items-center justify-center gap-2 shadow">
+               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
+               <span>Install Fixfly PC Software</span>
+             </button>`}
+      </div>`;
+  }
+
+  function openPwaInstallGuideModal() {
+    const adminUrl = (typeof window !== 'undefined' && window.location && window.location.origin && /^https?:/i.test(window.location.origin))
+      ? (window.location.origin + '/admin')
+      : 'https://fixfly.in/admin';
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <img src="/admin-icon-192.png" alt="Fixfly Admin Icon" class="w-12 h-12 rounded-2xl border border-slate-200 shadow-xs object-contain bg-white p-1 flex-shrink-0">
+            <div>
+              <h3 class="text-base font-extrabold text-brandNavy font-heading">Install Fixfly Admin PC Software</h3>
+              <p class="text-[11px] text-slate-500 mt-0.5">Desktop shortcut, taskbar icon &amp; dedicated app window</p>
+            </div>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold cursor-pointer">✕</button>
+        </div>
+
+        <div class="space-y-2.5 text-xs text-slate-700">
+          <div class="bg-blue-50/80 border border-blue-200 rounded-2xl p-3.5 space-y-1.5">
+            <div class="font-extrabold text-brandNavy">Google Chrome / Microsoft Edge (Windows &amp; Mac)</div>
+            <ol class="list-decimal pl-4 space-y-1 text-[11px] leading-relaxed text-slate-700">
+              <li>Look at the right side of the browser address bar and click the <strong>Install icon (⊕ / 💻)</strong>.</li>
+              <li>Or click the top-right browser menu (<strong>⋮</strong>) → <strong>Cast, save, and share</strong> → <strong>Install Fixfly Admin Software</strong>.</li>
+              <li>Click <strong>Install</strong> — Fixfly Admin will open as a standalone PC desktop app!</li>
+            </ol>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1">
+            <div class="font-extrabold text-brandNavy text-[11px]">Safari (macOS Sonoma+)</div>
+            <p class="text-[11px] text-slate-600">Click <strong>File</strong> in the top menu bar → <strong>Add to Dock…</strong> → <strong>Add</strong>.</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button type="button" onclick="FixflyAdmin.copyText('${esc(adminUrl)}', 'Admin Portal URL copied')" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-extrabold text-xs transition cursor-pointer">📋 Copy URL</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="py-2.5 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-extrabold text-xs transition cursor-pointer">Got It</button>
+        </div>
+      </div>`);
+  }
+
+  async function triggerPwaInstall() {
+    if (isPwaStandalone()) {
+      showToast('Fixfly Admin PC Software is already installed!');
+      return;
+    }
+    const promptEvt = STATE.pwaDeferredPrompt || (typeof window !== 'undefined' ? window.__FIXFLY_DEFERRED_PWA_PROMPT : null);
+    if (promptEvt && typeof promptEvt.prompt === 'function') {
+      try {
+        promptEvt.prompt();
+        const choice = await promptEvt.userChoice;
+        STATE.pwaDeferredPrompt = null;
+        if (typeof window !== 'undefined') window.__FIXFLY_DEFERRED_PWA_PROMPT = null;
+        if (choice && choice.outcome === 'accepted') {
+          STATE.pwaInstalled = true;
+          showToast('Installing Fixfly Admin PC Software...');
+        } else {
+          showToast('Install cancelled. You can install anytime from the sidebar.');
+        }
+        syncPwaInstallUi();
+        return;
+      } catch (e) {
+        // Fall back to step-by-step desktop install guide modal
+      }
+    }
+    openPwaInstallGuideModal();
   }
 
   function openMobileDrawer() {
@@ -1688,7 +1917,7 @@
               </button>`;
           }).join('')}
         </div>
-      </div>`).join('');
+      </div>`).join('') + buildDesktopSidebarPwaCardHtml();
   }
 
   function renderNavState() {
@@ -3992,6 +4221,7 @@
           </div>
 
           <div class="space-y-4">
+            ${buildSettingsPwaCardHtml()}
             <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
               <div>
                 <h3 class="text-base font-extrabold text-brandNavy font-heading">Auto WhatsApp &amp; Email Setup</h3>
@@ -5183,6 +5413,8 @@
     silenceRingAndViewTasks,
     testNewTaskRing,
     toggleOrTestRingAlert,
+    triggerPwaInstall,
+    openPwaInstallGuideModal,
     copyText,
     closeModal
   };
