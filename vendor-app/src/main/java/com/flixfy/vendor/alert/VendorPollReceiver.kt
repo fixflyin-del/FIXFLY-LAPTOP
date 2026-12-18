@@ -28,10 +28,39 @@ class VendorPollReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent?) {
     val appCtx = context.applicationContext
+    val action = intent?.action
     val pendingResult = goAsync()
     CoroutineScope(Dispatchers.IO).launch {
       try {
-        performSilentPingAndReschedule(appCtx)
+        VendorAlertMonitorService.cancelLegacyIdleNotification(appCtx)
+        when (action) {
+          VendorAlertMonitorService.ACTION_ACCEPT_TASK -> {
+            val acceptTaskId = intent.getStringExtra(VendorAlertMonitorService.EXTRA_ACCEPT_TASK_ID).orEmpty().trim()
+            val tok = VendorSessionStore(appCtx).getToken()
+            if (!tok.isNullOrBlank() && acceptTaskId.isNotBlank()) {
+              val api = VendorApiClient.getInstance(appCtx)
+              api.acceptTask(tok, acceptTaskId)
+              val updated = try { api.fetchAlertPing(tok) } catch (_: Exception) { null }
+              if (updated != null && updated.ringPending && updated.latestTaskId.isNotBlank()) {
+                VendorRingManager.claimSignalVersion(updated.signalVersion)
+                VendorAlertMonitorService.startAlertRing(appCtx, updated)
+              } else {
+                VendorAlertMonitorService.stopActiveRingService(appCtx)
+              }
+            } else {
+              VendorAlertMonitorService.stopActiveRingService(appCtx)
+            }
+          }
+          VendorAlertMonitorService.ACTION_SILENCE_RING -> {
+            val curAlert = VendorRingManager.activeAlert.value
+            if (curAlert == null || curAlert.reason == "test" || !curAlert.ringPending) {
+              VendorAlertMonitorService.stopActiveRingService(appCtx)
+            }
+          }
+          else -> {
+            performSilentPingAndReschedule(appCtx)
+          }
+        }
       } catch (_: Exception) {
         scheduleNext(appCtx, resolveAdaptivePollIntervalMs())
       } finally {

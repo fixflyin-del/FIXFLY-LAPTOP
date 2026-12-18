@@ -287,7 +287,7 @@ class VendorAlertMonitorService : Service() {
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-    private fun cancelLegacyIdleNotification(context: Context) {
+    fun cancelLegacyIdleNotification(context: Context) {
       try {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.cancel(MONITOR_NOTIFICATION_ID)
@@ -412,11 +412,11 @@ class VendorAlertMonitorService : Service() {
         .setContentIntent(openTaskPi)
 
       if (isRealPending) {
-        val acceptIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
+        val acceptIntent = Intent(context, VendorPollReceiver::class.java).apply {
           action = ACTION_ACCEPT_TASK
           putExtra(EXTRA_ACCEPT_TASK_ID, signal.latestTaskId)
         }
-        val acceptPi = PendingIntent.getService(
+        val acceptPi = PendingIntent.getBroadcast(
           context,
           2003,
           acceptIntent,
@@ -425,10 +425,10 @@ class VendorAlertMonitorService : Service() {
         builder.addAction(0, "✓ Accept Task", acceptPi)
         builder.addAction(0, "View Task", openTaskPi)
       } else {
-        val silenceIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
+        val silenceIntent = Intent(context, VendorPollReceiver::class.java).apply {
           action = ACTION_SILENCE_RING
         }
-        val silencePi = PendingIntent.getService(
+        val silencePi = PendingIntent.getBroadcast(
           context,
           2002,
           silenceIntent,
