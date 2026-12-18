@@ -4371,6 +4371,39 @@ test('45. Vendor 4-Digit Numeric PIN Login, Continuous Ring Until Task Accepted,
   }
 });
 
+test('46) Vendor 403 edge-challenge auto-recovery, all-page pull-to-refresh, & silent background task polling without persistent notification', async () => {
+  const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+  const publicVendorJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8');
+  const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+  const publicVendorHtml = fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8');
+  const mainKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
+  const apiKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'data', 'VendorApiClient.kt'), 'utf8');
+  const transportKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'data', 'VendorWebTransport.kt'), 'utf8');
+  const pollKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorPollReceiver.kt'), 'utf8');
+  const serviceKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'), 'utf8');
+  const manifestXml = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+
+  // 1) Web portal: challenge solver, friendly message (not "Refreshing secure connection"), all-page PTR, & byte-synced assets
+  assert.ok(vendorJs.includes('function solveVercelChallengeInBrowser(') && vendorJs.includes('function warmEdgeSessionSilently('), 'fixfly-vendor.js must warm edge session & solve Vercel challenges silently');
+  assert.ok(!vendorJs.includes('Refreshing secure connection'), 'fixfly-vendor.js must not display raw "Refreshing secure connection" error');
+  assert.ok(vendorJs.includes('function initVendorPullToRefresh(') && vendorJs.includes('refreshCurrentView('), 'fixfly-vendor.js must support pull-to-refresh on all views');
+  assert.ok(vendorJs.includes('isNativePullToRefreshAvailable') && vendorJs.includes('setPullBlocked('), 'fixfly-vendor.js must coordinate pull-to-refresh & modal blocking with native bridge');
+  assert.equal(publicVendorJs, vendorJs, 'public/fixfly-vendor.js must stay byte-identical to fixfly-vendor.js');
+  assert.equal(publicVendorHtml, vendorHtml, 'public/vendor.html must stay byte-identical to vendor.html');
+
+  // 2) Android WebView & OkHttp UA sanitization (strips '; wv' and 'Version/...') + native pull-to-refresh host
+  assert.ok(mainKt.includes('replace("; wv", "")') && mainKt.includes('Version/[0-9.]+'), 'VendorMainActivity WebView must strip ; wv & Version/... UA tokens');
+  assert.ok(apiKt.includes('replace("; wv", "")') && transportKt.includes('replace("; wv", "")'), 'VendorApiClient and VendorWebTransport must strip ; wv UA token');
+  assert.ok(mainKt.includes('class VendorPullToRefreshHostLayout(') && mainKt.includes('fun isNativePullToRefreshAvailable(): Boolean = true') && mainKt.includes('fun flushCookies()'), 'VendorMainActivity must wrap WebView in VendorPullToRefreshHostLayout and expose PTR/cookie bridge');
+
+  // 3) Silent background polling via VendorPollReceiver; no permanent idle notification in VendorAlertMonitorService
+  assert.ok(pollKt.includes('setAndAllowWhileIdle') && pollKt.includes('VendorAlertMonitorService.startAlertRing'), 'VendorPollReceiver must schedule silent background pings and ring only when task arrives');
+  assert.ok(manifestXml.includes('android:name=".alert.VendorPollReceiver"'), 'Vendor AndroidManifest.xml must register VendorPollReceiver');
+  assert.ok(serviceKt.includes('cancelLegacyIdleNotification') && serviceKt.includes('VendorPollReceiver.scheduleImmediate') && serviceKt.includes('ACTION_START_RING'), 'VendorAlertMonitorService must stay silent when idle and promote foreground notification only while ringing');
+  assert.ok(mainKt.includes('stopActiveRingService('), 'VendorMainActivity must stop active ring foreground service once task is accepted/silenced');
+});
+
+
 
 
 

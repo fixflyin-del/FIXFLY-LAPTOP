@@ -36,11 +36,12 @@ class VendorApiClient private constructor(
   private var preferWebViewTransport: Boolean = false
 
   private val browserUserAgent: String by lazy {
-    try {
+    val raw = try {
       WebSettings.getDefaultUserAgent(appContext)
     } catch (_: Exception) {
       "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
+    raw.replace("; wv", "").replace(Regex("Version/[0-9.]+\\s*"), "")
   }
 
   private val webViewCookieJar = object : CookieJar {

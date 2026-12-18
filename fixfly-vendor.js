@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261217a';
+  const VENDOR_PORTAL_VERSION = '20261217b';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -563,6 +563,99 @@
     }
   }
 
+  let vendorEdgeChallengePromise = null;
+  let vendorEdgeWarmed = false;
+
+  function solveVercelChallengeInBrowser() {
+    if (typeof window === 'undefined' || !document.body) return Promise.resolve(false);
+    const proto = window.location && window.location.protocol;
+    if (proto !== 'https:' && proto !== 'http:') return Promise.resolve(false);
+    if (vendorEdgeChallengePromise) return vendorEdgeChallengePromise;
+
+    vendorEdgeChallengePromise = new Promise(resolve => {
+      let done = false;
+      let frame = null;
+      let pollTimer = null;
+      let hardTimer = null;
+
+      function finish(ok) {
+        if (done) return;
+        done = true;
+        if (pollTimer) clearTimeout(pollTimer);
+        if (hardTimer) clearTimeout(hardTimer);
+        if (frame && frame.parentNode) {
+          try { frame.parentNode.removeChild(frame); } catch (_) {}
+        }
+        if (ok) {
+          vendorEdgeWarmed = true;
+          try {
+            const native = getNativeBridge();
+            if (native && typeof native.flushCookies === 'function') native.flushCookies();
+          } catch (_) {}
+        }
+        vendorEdgeChallengePromise = null;
+        resolve(ok);
+      }
+
+      try {
+        frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0;left:-9999px;top:-9999px;';
+        frame.src = '/api/health?ping=1&_vc=' + Date.now();
+        document.body.appendChild(frame);
+      } catch (_) {
+        finish(false);
+        return;
+      }
+
+      let checks = 0;
+      async function probeClearance() {
+        if (done) return;
+        checks += 1;
+        try {
+          const r = await fetch('/api/health?ping=1&_vc_chk=' + Date.now(), {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { Accept: 'application/json' }
+          });
+          if (r.ok) {
+            const j = await r.json().catch(() => null);
+            if (j && j.ok) {
+              finish(true);
+              return;
+            }
+          }
+        } catch (_) {}
+        if (!done && checks < 10) {
+          pollTimer = setTimeout(probeClearance, 550);
+        }
+      }
+
+      pollTimer = setTimeout(probeClearance, 550);
+      hardTimer = setTimeout(() => finish(false), 6200);
+    });
+
+    return vendorEdgeChallengePromise;
+  }
+
+  function warmEdgeSessionSilently() {
+    if (vendorEdgeWarmed || typeof window === 'undefined') return;
+    fetch('/api/health?ping=1', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    }).then(r => {
+      if (r.ok) {
+        vendorEdgeWarmed = true;
+      } else if (r.status === 403 || r.status === 429) {
+        solveVercelChallengeInBrowser().catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
   function extractErrorMessage(data, fallback) {
     if (!data) return fallback;
     const raw = data.error !== undefined ? data.error : data.message;
@@ -575,7 +668,7 @@
     if (typeof raw === 'object') {
       const code = String(raw.code || '').toLowerCase();
       if (code === 'challenge') {
-        return 'Refreshing secure connection… please tap Refresh in a moment.';
+        return 'Connection check interrupted. Pull down to refresh.';
       }
       const msg = raw.message || raw.error || raw.detail || raw.code || '';
       if (typeof msg === 'string' && msg.trim() && msg.trim() !== '[object Object]') {
@@ -588,7 +681,8 @@
   }
 
   async function apiRequest(path, options = {}, attempt = 0) {
-    const method = options.method || 'GET';
+    const method = String(options.method || 'GET').toUpperCase();
+    const maxAttempts = 3;
     const headers = Object.assign({ Accept: 'application/json' }, options.headers || {});
     if (state.token) {
       headers.Authorization = 'Bearer ' + state.token;
@@ -598,31 +692,63 @@
       headers['Content-Type'] = 'application/json';
       bodyStr = JSON.stringify(options.body);
     }
-    const resp = await fetch(path, {
-      method,
-      headers,
-      credentials: 'include',
-      cache: 'no-store',
-      body: bodyStr
-    });
+    let resp;
+    try {
+      resp = await fetch(path, {
+        method,
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+        body: bodyStr
+      });
+    } catch (netErr) {
+      if (attempt + 1 < maxAttempts) {
+        await new Promise(r => setTimeout(r, 600));
+        return apiRequest(path, options, attempt + 1);
+      }
+      throw new Error('Network unavailable. Check internet and pull down to retry.');
+    }
+
     const text = await resp.text();
     let data = {};
+    let isJson = false;
     try {
       data = text ? JSON.parse(text) : {};
+      isJson = Boolean(data && typeof data === 'object');
     } catch (_) {
-      if (attempt < 1 && (resp.status === 429 || resp.status >= 500 || resp.status === 403)) {
-        await new Promise(r => setTimeout(r, 900));
+      data = {};
+    }
+
+    const mitigated = resp.headers && resp.headers.get ? resp.headers.get('x-vercel-mitigated') : '';
+    const challengeObj = data && data.error && typeof data.error === 'object' && String(data.error.code || '').toLowerCase() === 'challenge';
+    const isEdgeChallenge = Boolean(mitigated) || challengeObj || ((resp.status === 403 || resp.status === 429) && (!isJson || data.ok === undefined));
+
+    if (isEdgeChallenge) {
+      if (attempt + 1 < maxAttempts) {
+        await solveVercelChallengeInBrowser();
+        await new Promise(r => setTimeout(r, 380));
         return apiRequest(path, options, attempt + 1);
       }
-      throw new Error(`Unable to reach Fixfly server (HTTP ${resp.status}). Tap Refresh to retry.`);
+      const cErr = new Error('Connection check interrupted. Pull down to refresh.');
+      cErr.status = resp.status;
+      throw cErr;
     }
+
+    if (!isJson && text) {
+      if (attempt + 1 < maxAttempts && (resp.status >= 500 || resp.status === 429 || resp.status === 403)) {
+        await new Promise(r => setTimeout(r, 700));
+        return apiRequest(path, options, attempt + 1);
+      }
+      throw new Error(`Unable to reach Fixfly server (HTTP ${resp.status}). Pull down to retry.`);
+    }
+
     if (!resp.ok || data.ok === false) {
       const isTransient = resp.status === 429 || resp.status === 502 || resp.status === 503 || resp.status === 504;
-      if (attempt < 1 && method === 'GET' && isTransient) {
-        await new Promise(r => setTimeout(r, 900));
+      if (attempt + 1 < maxAttempts && method === 'GET' && isTransient) {
+        await new Promise(r => setTimeout(r, 700));
         return apiRequest(path, options, attempt + 1);
       }
-      const friendly = extractErrorMessage(data, `Server request failed (HTTP ${resp.status}). Please tap Refresh.`);
+      const friendly = extractErrorMessage(data, `Server request failed (HTTP ${resp.status}). Pull down to retry.`);
       const err = new Error(friendly);
       err.status = resp.status;
       throw err;
@@ -653,6 +779,10 @@
     root.classList.remove('hidden');
     state.modalOpen = true;
     document.body.style.overflow = 'hidden';
+    const native = getNativeBridge();
+    if (native && typeof native.setPullBlocked === 'function') {
+      try { native.setPullBlocked(true); } catch (_) {}
+    }
   }
 
   function closeModal() {
@@ -661,6 +791,10 @@
     root.classList.add('hidden');
     state.modalOpen = false;
     document.body.style.overflow = '';
+    const native = getNativeBridge();
+    if (native && typeof native.setPullBlocked === 'function') {
+      try { native.setPullBlocked(false); } catch (_) {}
+    }
   }
 
   // ==================== DATA LOADERS ====================
@@ -850,13 +984,118 @@
   }
 
   async function refreshCurrentView() {
-    if (state.view === 'new') return loadHomeNewTasks(false);
-    if (state.view === 'rescheduled' || state.view === 'completed' || state.view === 'cancelled') {
-      return openBucketTab(state.view);
+    try {
+      state.errorMessage = '';
+      if (!state.token || state.view === 'login' || state.view === 'loading') {
+        vendorEdgeWarmed = false;
+        await solveVercelChallengeInBrowser().catch(() => false);
+        readSavedStorage();
+        if (state.token) {
+          await loadHomeNewTasks(false);
+        } else {
+          state.view = 'login';
+          render();
+        }
+        return;
+      }
+      if (state.view === 'new') return await loadHomeNewTasks(false);
+      if (state.view === 'rescheduled' || state.view === 'completed' || state.view === 'cancelled') {
+        return await openBucketTab(state.view);
+      }
+      if (state.view === 'earnings') return await openEarningsTab();
+      if (state.view === 'profile') return await openProfileTab();
+      if (state.view === 'taskDetail') return await openTaskDetail(state.selectedTaskId);
+      return await loadHomeNewTasks(false);
+    } finally {
+      const native = getNativeBridge();
+      if (native && typeof native.onRefreshComplete === 'function') {
+        try { native.onRefreshComplete(); } catch (_) {}
+      }
     }
-    if (state.view === 'earnings') return openEarningsTab();
-    if (state.view === 'profile') return openProfileTab();
-    if (state.view === 'taskDetail') return openTaskDetail(state.selectedTaskId);
+  }
+
+  function initVendorPullToRefresh() {
+    if (typeof document === 'undefined' || document.getElementById('vendor-ptr-indicator')) return;
+    const native = getNativeBridge();
+    if (native && typeof native.isNativePullToRefreshAvailable === 'function') {
+      try {
+        if (native.isNativePullToRefreshAvailable()) return;
+      } catch (_) {}
+    }
+
+    const indicator = document.createElement('div');
+    indicator.id = 'vendor-ptr-indicator';
+    indicator.style.cssText = 'position:fixed;top:0;left:50%;transform:translate(-50%,-72px);z-index:95;pointer-events:none;transition:transform 0.18s ease,opacity 0.18s ease;opacity:0;';
+    indicator.innerHTML = '<div class="px-4 py-2 rounded-full bg-[#0B1F3A] text-white text-xs font-extrabold shadow-lg border border-white/15 flex items-center gap-2"><span id="vendor-ptr-icon">↓</span><span id="vendor-ptr-text">Pull to refresh</span></div>';
+    document.body.appendChild(indicator);
+
+    const iconEl = document.getElementById('vendor-ptr-icon');
+    const textEl = document.getElementById('vendor-ptr-text');
+    let startY = 0;
+    let startX = 0;
+    let pulling = false;
+    let dist = 0;
+    let refreshing = false;
+    const threshold = 64;
+
+    function resetIndicator() {
+      indicator.style.opacity = '0';
+      indicator.style.transform = 'translate(-50%,-72px)';
+      dist = 0;
+      pulling = false;
+    }
+
+    document.addEventListener('touchstart', (e) => {
+      if (refreshing || state.modalOpen || (e.touches && e.touches.length !== 1)) return;
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollTop > 4) return;
+      startY = e.touches[0].clientY;
+      startX = e.touches[0].clientX;
+      pulling = true;
+      dist = 0;
+    }, { passive: true });
+
+    document.addEventListener('touchmove', (e) => {
+      if (!pulling || refreshing || state.modalOpen) return;
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      const dy = t.clientY - startY;
+      const dx = Math.abs(t.clientX - startX);
+      if (dy <= 6 || dx > dy) {
+        if (dy < -8) resetIndicator();
+        return;
+      }
+      dist = Math.min(96, dy * 0.55);
+      indicator.style.opacity = String(Math.min(1, dist / 34));
+      indicator.style.transform = `translate(-50%, ${Math.round(dist - 40)}px)`;
+      if (dist >= threshold) {
+        if (iconEl) iconEl.textContent = '↻';
+        if (textEl) textEl.textContent = 'Release to refresh';
+      } else {
+        if (iconEl) iconEl.textContent = '↓';
+        if (textEl) textEl.textContent = 'Pull down to refresh';
+      }
+    }, { passive: true });
+
+    document.addEventListener('touchend', async () => {
+      if (!pulling || refreshing) return;
+      if (dist >= threshold) {
+        refreshing = true;
+        if (iconEl) iconEl.textContent = '⟳';
+        if (textEl) textEl.textContent = 'Refreshing...';
+        indicator.style.opacity = '1';
+        indicator.style.transform = 'translate(-50%, 16px)';
+        try {
+          await refreshCurrentView();
+        } catch (_) {}
+        refreshing = false;
+      }
+      resetIndicator();
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', () => {
+      if (!refreshing) resetIndicator();
+    }, { passive: true });
   }
 
   async function logout() {
@@ -2548,6 +2787,9 @@
     handleBack() {
       return navigateBack() ? 'handled' : 'root';
     },
+    refreshCurrentView() {
+      return refreshCurrentView();
+    },
     acceptTask(bookingId) {
       return acceptAssignedTask(bookingId);
     },
@@ -2615,6 +2857,9 @@
         pollAssignmentPingOnce(false);
       }
     });
+
+    warmEdgeSessionSilently();
+    initVendorPullToRefresh();
 
     readSavedStorage();
     if (state.token) {

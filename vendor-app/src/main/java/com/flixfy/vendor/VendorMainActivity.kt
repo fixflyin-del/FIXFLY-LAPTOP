@@ -11,6 +11,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -23,6 +27,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -42,7 +47,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,12 +57,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,11 +73,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -75,6 +89,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flixfy.vendor.alert.VendorAlertMonitorService
+import com.flixfy.vendor.alert.VendorPollReceiver
 import com.flixfy.vendor.alert.VendorRingManager
 import com.flixfy.vendor.data.VendorAlertSignal
 import com.flixfy.vendor.data.VendorApiClient
@@ -85,10 +100,13 @@ import com.flixfy.vendor.ui.theme.FixflyVendorTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private data class LaunchNotificationAction(
   val seq: Long,
@@ -222,7 +240,10 @@ class VendorMainActivity : ComponentActivity() {
 private class FixflyVendorNativeBridge(
   private val appContext: Context,
   private val sessionStore: VendorSessionStore,
-  private val onRequestNotificationPermission: () -> Unit
+  private val mainHandler: Handler,
+  private val onRequestNotificationPermission: () -> Unit,
+  private val onRefreshDone: () -> Unit,
+  private val onPullBlockedChanged: (Boolean) -> Unit
 ) {
   private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -260,7 +281,12 @@ private class FixflyVendorNativeBridge(
 
   @JavascriptInterface
   fun silenceRing() {
-    VendorRingManager.dismissBanner(appContext)
+    val active = VendorRingManager.activeAlert.value
+    if (active == null || !active.ringPending || active.reason == "test") {
+      VendorAlertMonitorService.stopActiveRingService(appContext)
+    } else {
+      VendorRingManager.dismissBanner(appContext)
+    }
   }
 
   @JavascriptInterface
@@ -287,7 +313,28 @@ private class FixflyVendorNativeBridge(
 
   @JavascriptInterface
   fun onTaskAccepted(bookingId: String) {
-    VendorRingManager.dismissBanner(appContext)
+    VendorAlertMonitorService.stopActiveRingService(appContext)
+  }
+
+  @JavascriptInterface
+  fun isNativePullToRefreshAvailable(): Boolean = true
+
+  @JavascriptInterface
+  fun onRefreshComplete() {
+    mainHandler.post { onRefreshDone() }
+  }
+
+  @JavascriptInterface
+  fun setPullBlocked(blocked: Boolean) {
+    mainHandler.post { onPullBlockedChanged(blocked) }
+  }
+
+  @JavascriptInterface
+  fun flushCookies() {
+    try {
+      CookieManager.getInstance().flush()
+    } catch (_: Exception) {
+    }
   }
 
   @JavascriptInterface
@@ -321,7 +368,97 @@ private class FixflyVendorNativeBridge(
 
   @JavascriptInterface
   fun isBackgroundMonitorActive(): Boolean {
-    return VendorAlertMonitorService.isRunning.value
+    return VendorAlertMonitorService.isRunning.value || VendorPollReceiver.isScheduled(appContext)
+  }
+}
+
+/**
+ * Native Android pull-down container wrapping the Vendor WebView so swipe-down from the top
+ * refreshes cleanly on every page (New, Rescheduled, Completed, Earnings, Profile, Task Detail, Sign-In).
+ */
+private class VendorPullToRefreshHostLayout(context: Context) : FrameLayout(context) {
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+  private val density = context.resources.displayMetrics.density
+  private val triggerPx = 68f * density
+  private val maxPullPx = 128f * density
+
+  var targetWebView: WebView? = null
+  var pullBlocked: Boolean = false
+  var isRefreshing: Boolean = false
+  var onPullUpdate: ((progress: Float, ready: Boolean) -> Unit)? = null
+  var onPullCancel: (() -> Unit)? = null
+  var onTriggerRefresh: (() -> Unit)? = null
+
+  private var startX = 0f
+  private var startY = 0f
+  private var tracking = false
+  private var dragging = false
+  private var currentPullPx = 0f
+
+  private fun canStartPull(): Boolean {
+    if (isRefreshing || pullBlocked) return false
+    val wv = targetWebView ?: return false
+    return wv.scrollY <= 2 && !wv.canScrollVertically(-1)
+  }
+
+  override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        startX = ev.x
+        startY = ev.y
+        dragging = false
+        currentPullPx = 0f
+        tracking = canStartPull()
+      }
+      MotionEvent.ACTION_MOVE -> {
+        if (!tracking) return false
+        if (!canStartPull()) {
+          tracking = false
+          return false
+        }
+        val dy = ev.y - startY
+        val dx = abs(ev.x - startX)
+        if (dy > touchSlop && dy > dx * 1.2f) {
+          dragging = true
+          parent?.requestDisallowInterceptTouchEvent(true)
+          return true
+        } else if (dy < -touchSlop || dx > touchSlop * 1.5f) {
+          tracking = false
+        }
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        tracking = false
+        dragging = false
+      }
+    }
+    return false
+  }
+
+  @SuppressLint("ClickableViewAccessibility")
+  override fun onTouchEvent(ev: MotionEvent): Boolean {
+    if (!dragging) return super.onTouchEvent(ev)
+    when (ev.actionMasked) {
+      MotionEvent.ACTION_MOVE -> {
+        val dy = (ev.y - startY).coerceAtLeast(0f)
+        currentPullPx = (dy * 0.58f).coerceIn(0f, maxPullPx)
+        val progress = (currentPullPx / triggerPx).coerceIn(0f, 1.35f)
+        onPullUpdate?.invoke(progress, currentPullPx >= triggerPx)
+        return true
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        val shouldTrigger = currentPullPx >= triggerPx && !isRefreshing
+        dragging = false
+        tracking = false
+        currentPullPx = 0f
+        if (shouldTrigger) {
+          onTriggerRefresh?.invoke()
+        } else {
+          onPullCancel?.invoke()
+        }
+        return true
+      }
+    }
+    return true
   }
 }
 
@@ -336,6 +473,8 @@ private fun FixflyVendorLiveWebViewApp(
   val appContext = remember(context) { context.applicationContext }
   val sessionStore = remember(appContext) { VendorSessionStore(appContext) }
   val coroutineScope = rememberCoroutineScope()
+  val mainHandler = remember { Handler(Looper.getMainLooper()) }
+  val density = LocalDensity.current.density
 
   val liveVendorUrl = remember { "${BuildConfig.API_BASE_URL.trimEnd('/')}/vendor" }
   var showSplash by remember { mutableStateOf(true) }
@@ -343,6 +482,10 @@ private fun FixflyVendorLiveWebViewApp(
   var loadProgress by remember { mutableIntStateOf(0) }
   var loadError by remember { mutableStateOf<String?>(null) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var hostLayoutRef by remember { mutableStateOf<VendorPullToRefreshHostLayout?>(null) }
+  var isRefreshing by remember { mutableStateOf(false) }
+  var pullProgress by remember { mutableFloatStateOf(0f) }
+  var pullReady by remember { mutableStateOf(false) }
   var requestedNotifPerm by remember { mutableStateOf(false) }
 
   val isRinging by VendorRingManager.isRinging.collectAsStateWithLifecycle()
@@ -448,11 +591,63 @@ private fun FixflyVendorLiveWebViewApp(
     }
   }
 
-  val nativeBridge = remember(appContext, sessionStore) {
+  LaunchedEffect(isRefreshing) {
+    if (isRefreshing) {
+      delay(10_000L)
+      isRefreshing = false
+      pullProgress = 0f
+      pullReady = false
+      hostLayoutRef?.isRefreshing = false
+    }
+  }
+
+  val triggerNativeRefresh: () -> Unit = {
+    val wv = webViewRef
+    if (wv != null) {
+      isRefreshing = true
+      pullProgress = 0f
+      pullReady = false
+      hostLayoutRef?.isRefreshing = true
+      if (!pageLoaded || loadError != null) {
+        loadError = null
+        try {
+          wv.clearCache(true)
+        } catch (_: Exception) {
+        }
+        wv.loadUrl("$liveVendorUrl?_v=${System.currentTimeMillis()}")
+      } else {
+        wv.evaluateJavascript(
+          "(function(){ try { if (window.FixflyVendor && typeof window.FixflyVendor.refreshCurrentView === 'function') { window.FixflyVendor.refreshCurrentView(); return 'ok'; } } catch(_){} return 'reload'; })()"
+        ) { res ->
+          if (res?.trim('"') != "ok") {
+            isRefreshing = false
+            hostLayoutRef?.isRefreshing = false
+            try {
+              wv.clearCache(true)
+            } catch (_: Exception) {
+            }
+            wv.reload()
+          }
+        }
+      }
+    }
+  }
+
+  val nativeBridge = remember(appContext, sessionStore, mainHandler) {
     FixflyVendorNativeBridge(
       appContext = appContext,
       sessionStore = sessionStore,
-      onRequestNotificationPermission = ensureNotificationPermission
+      mainHandler = mainHandler,
+      onRequestNotificationPermission = ensureNotificationPermission,
+      onRefreshDone = {
+        isRefreshing = false
+        pullProgress = 0f
+        pullReady = false
+        hostLayoutRef?.isRefreshing = false
+      },
+      onPullBlockedChanged = { blocked ->
+        hostLayoutRef?.pullBlocked = blocked
+      }
     )
   }
 
@@ -463,6 +658,7 @@ private fun FixflyVendorLiveWebViewApp(
         wv.destroy()
       }
       webViewRef = null
+      hostLayoutRef = null
     }
   }
 
@@ -477,8 +673,15 @@ private fun FixflyVendorLiveWebViewApp(
         .fillMaxSize()
         .testTag("vendor_live_webview"),
       factory = { ctx ->
-        WebView(ctx).apply {
+        val host = VendorPullToRefreshHostLayout(ctx).apply {
           layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+          )
+        }
+
+        val webView = WebView(ctx).apply {
+          layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
           )
@@ -502,7 +705,11 @@ private fun FixflyVendorLiveWebViewApp(
             builtInZoomControls = false
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // Keep default Chromium User-Agent so Vercel clearance cookies match VendorApiClient/VendorAlertMonitorService
+            // Strip '; wv' WebView token so Vercel Edge Security treats WebView as mobile Chrome
+            val defaultUa = userAgentString ?: ""
+            if (defaultUa.isNotBlank()) {
+              userAgentString = defaultUa.replace("; wv", "").replace(Regex("Version/[0-9.]+\\s*"), "")
+            }
           }
 
           addJavascriptInterface(nativeBridge, "FixflyVendorNative")
@@ -514,10 +721,10 @@ private fun FixflyVendorLiveWebViewApp(
             ): Boolean {
               val uri = request?.url ?: return false
               val scheme = uri.scheme?.lowercase().orEmpty()
-              val host = uri.host?.lowercase().orEmpty()
+              val hostName = uri.host?.lowercase().orEmpty()
 
               if (scheme == "http" || scheme == "https") {
-                val isFixflyHost = host == "fixfly.in" || host.endsWith(".fixfly.in")
+                val isFixflyHost = hostName == "fixfly.in" || hostName.endsWith(".fixfly.in")
                 if (isFixflyHost) return false
                 return try {
                   ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -539,6 +746,8 @@ private fun FixflyVendorLiveWebViewApp(
               super.onPageFinished(view, url)
               pageLoaded = true
               loadProgress = 100
+              isRefreshing = false
+              host.isRefreshing = false
               cookieManager.flush()
             }
 
@@ -549,6 +758,8 @@ private fun FixflyVendorLiveWebViewApp(
             ) {
               super.onReceivedError(view, request, error)
               if (request?.isForMainFrame == true) {
+                isRefreshing = false
+                host.isRefreshing = false
                 loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
                   ?: "Unable to connect to Fixfly Vendor server."
               }
@@ -560,6 +771,8 @@ private fun FixflyVendorLiveWebViewApp(
               detail: RenderProcessGoneDetail?
             ): Boolean {
               pageLoaded = false
+              isRefreshing = false
+              host.isRefreshing = false
               loadError = "Browser view reset. Tap Retry to reload."
               return true
             }
@@ -605,13 +818,30 @@ private fun FixflyVendorLiveWebViewApp(
             }
           }
 
-          webViewRef = this
           try {
             clearCache(true)
           } catch (_: Exception) {
           }
           loadUrl("$liveVendorUrl?_v=${System.currentTimeMillis()}")
         }
+
+        host.targetWebView = webView
+        host.onPullUpdate = { progress, ready ->
+          pullProgress = progress
+          pullReady = ready
+        }
+        host.onPullCancel = {
+          pullProgress = 0f
+          pullReady = false
+        }
+        host.onTriggerRefresh = {
+          triggerNativeRefresh()
+        }
+        host.addView(webView)
+
+        webViewRef = webView
+        hostLayoutRef = host
+        host
       }
     )
 
@@ -626,6 +856,56 @@ private fun FixflyVendorLiveWebViewApp(
         color = FixflyBrand.Blue,
         trackColor = Color.Transparent
       )
+    }
+
+    // Native pull-to-refresh floating indicator across all Vendor pages
+    if ((pullProgress > 0.08f || isRefreshing) && loadError == null) {
+      val yDp = if (isRefreshing) 54f else (14f + (pullProgress.coerceIn(0f, 1.25f) * 52f))
+      val pillAlpha = if (isRefreshing) 1f else pullProgress.coerceIn(0.25f, 1f)
+      Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = FixflyBrand.NavyDeep,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+          .align(Alignment.TopCenter)
+          .offset { IntOffset(0, (yDp * density).roundToInt()) }
+          .alpha(pillAlpha)
+          .testTag("vendor_native_ptr_pill")
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          if (isRefreshing) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(15.dp),
+              color = FixflyBrand.Sky,
+              strokeWidth = 2.dp
+            )
+            Text(
+              text = "Refreshing live data...",
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold
+            )
+          } else {
+            Text(
+              text = "↓",
+              color = FixflyBrand.Sky,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.rotate(if (pullReady) 180f else 0f)
+            )
+            Text(
+              text = if (pullReady) "Release to refresh" else "Pull down to refresh",
+              color = Color.White,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold
+            )
+          }
+        }
+      }
     }
 
     // Native safety bar if phone rings while WebView is loading or offline
@@ -669,13 +949,13 @@ private fun FixflyVendorLiveWebViewApp(
                     val tok = sessionStore.getToken()
                     if (!tok.isNullOrBlank()) {
                       VendorApiClient.getInstance(appContext).acceptTask(tok, alertSnapshot.latestTaskId)
-                      VendorRingManager.dismissBanner(appContext)
+                      VendorAlertMonitorService.stopActiveRingService(appContext)
                     }
                   } catch (_: Exception) {
                   }
                 }
               } else {
-                VendorRingManager.dismissBanner(appContext)
+                VendorAlertMonitorService.stopActiveRingService(appContext)
               }
             },
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = FixflyBrand.Rose),

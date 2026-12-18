@@ -85,6 +85,10 @@ internal class VendorWebTransport(
       settings.loadsImagesAutomatically = false
       settings.blockNetworkImage = true
       settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+      val defaultUa = settings.userAgentString ?: ""
+      if (defaultUa.isNotBlank()) {
+        settings.userAgentString = defaultUa.replace("; wv", "").replace(Regex("Version/[0-9.]+\\s*"), "")
+      }
       addJavascriptInterface(JsBridge(), "FixflyVendorBridge")
       webViewClient = object : WebViewClient() {
         override fun onReceivedError(

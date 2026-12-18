@@ -19,10 +19,15 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.FixflyVendor">
 
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
         <activity
             android:name=".VendorMainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize"
@@ -48,6 +53,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".alert.VendorPollReceiver"
+            android:enabled="true"
+            android:exported="false" />
     </application>
 
 </manifest>
