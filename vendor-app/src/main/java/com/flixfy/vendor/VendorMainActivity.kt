@@ -14,6 +14,7 @@ import android.os.Environment
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -551,6 +552,16 @@ private fun FixflyVendorLiveWebViewApp(
                 loadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
                   ?: "Unable to connect to Fixfly Vendor server."
               }
+            }
+
+            @SuppressLint("NewApi")
+            override fun onRenderProcessGone(
+              view: WebView?,
+              detail: RenderProcessGoneDetail?
+            ): Boolean {
+              pageLoaded = false
+              loadError = "Browser view reset. Tap Retry to reload."
+              return true
             }
           }
 

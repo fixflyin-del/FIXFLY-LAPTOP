@@ -15,6 +15,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -617,6 +618,17 @@ fun FixflyAdminWebViewContainer(
               isRefreshing = false
               host.isRefreshing = false
               cookieManager.flush()
+            }
+
+            @SuppressLint("NewApi")
+            override fun onRenderProcessGone(
+              view: WebView?,
+              detail: RenderProcessGoneDetail?
+            ): Boolean {
+              isRefreshing = false
+              host.isRefreshing = false
+              loadError = "Browser view reset. Tap Retry to reload."
+              return true
             }
           }
 

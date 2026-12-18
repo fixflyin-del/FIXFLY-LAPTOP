@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -228,6 +230,7 @@ fun FixflyUserWebViewContainer(
   var webViewInstance by remember { mutableStateOf<WebView?>(null) }
   var canGoBack by remember { mutableStateOf(false) }
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+  var lastLoadedUrl by remember { mutableStateOf("") }
 
   // Zero-permission Android Photo Picker (up to 2 images for warranty claims)
   val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
@@ -257,7 +260,8 @@ fun FixflyUserWebViewContainer(
 
   LaunchedEffect(targetUrl, webViewInstance) {
     val wv = webViewInstance ?: return@LaunchedEffect
-    if (wv.url != targetUrl) {
+    if (targetUrl.isNotBlank() && targetUrl != lastLoadedUrl) {
+      lastLoadedUrl = targetUrl
       wv.loadUrl(targetUrl)
     }
   }
@@ -267,6 +271,15 @@ fun FixflyUserWebViewContainer(
       if (wv.canGoBack()) {
         wv.goBack()
       }
+    }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      pendingFileCallback?.onReceiveValue(null)
+      pendingFileCallback = null
+      webViewInstance?.destroy()
+      webViewInstance = null
     }
   }
 
@@ -438,8 +451,20 @@ fun FixflyUserWebViewContainer(
             super.onPageFinished(view, url)
             canGoBack = view?.canGoBack() == true
           }
+
+          @SuppressLint("NewApi")
+          override fun onRenderProcessGone(
+            view: WebView?,
+            detail: RenderProcessGoneDetail?
+          ): Boolean {
+            if (view === webViewInstance) {
+              webViewInstance = null
+            }
+            return true
+          }
         }
 
+        lastLoadedUrl = targetUrl
         loadUrl(targetUrl)
         webViewInstance = this
       }
