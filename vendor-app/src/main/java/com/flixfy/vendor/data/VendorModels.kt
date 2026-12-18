@@ -67,6 +67,8 @@ data class VendorTask(
   val updatedAt: String,
   val completedAt: String,
   val cancelledAt: String,
+  val vendorAcceptedAt: String = "",
+  val needsAcceptance: Boolean = false,
   // Read-only financial breakdown present only for completed tasks
   val serviceCharge: Double? = null,
   val sparePartsCharge: Double? = null,
@@ -131,7 +133,9 @@ data class VendorAlertSignal(
   val issueSummary: String = "New repair task assigned",
   val reason: String = "assigned",
   val assignedAt: String = "",
-  val signalVersion: Long = 0L
+  val signalVersion: Long = 0L,
+  val ringPending: Boolean = false,
+  val pendingAcceptCount: Int = 0
 )
 
 fun formatInr(amount: Double): String {

@@ -2212,10 +2212,17 @@
             </p>
           </div>
 
-          ${(ns && (ns.whatsappStatus === 'sent' || ns.emailStatus === 'sent')) ? `
+          ${(b.assignedEngineerName || (ns && (ns.whatsappStatus === 'sent' || ns.emailStatus === 'sent'))) ? `
             <div class="flex flex-wrap items-center gap-1.5 text-[10px]" onclick="event.stopPropagation()">
-              ${ns.whatsappStatus === 'sent' ? `<span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: Sent</span>` : ''}
-              ${ns.emailStatus === 'sent' ? `<span class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls}">Email: Sent</span>` : ''}
+              ${b.assignedEngineerName ? (
+                b.vendorAcceptedAt
+                  ? `<span class="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ ${esc(b.assignedEngineerName)} Accepted</span>`
+                  : ((b.status !== 'Completed' && b.status !== 'Cancelled')
+                      ? `<span class="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">🔔 ${esc(b.assignedEngineerName)} • Ringing (Pending Accept)</span>`
+                      : `<span class="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">👷 ${esc(b.assignedEngineerName)}</span>`)
+              ) : ''}
+              ${ns && ns.whatsappStatus === 'sent' ? `<span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: Sent</span>` : ''}
+              ${ns && ns.emailStatus === 'sent' ? `<span class="px-2 py-0.5 rounded-full font-bold border ${emMeta.cls}">Email: Sent</span>` : ''}
             </div>` : ''}
 
           <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100" onclick="event.stopPropagation()">
@@ -2401,13 +2408,21 @@
               <button type="button" onclick="FixflyAdmin.openCancelModal('${esc(b.id)}')" class="py-2.5 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold active:scale-95 transition">✕ Cancel</button>
             </div>
 
-            <div class="space-y-1.5 pt-0.5">
+            <div class="space-y-1.5 pt-1 border-t border-slate-100">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-600">Assign Engineer (Auto-Email + Phone Ring)</span>
+                ${b.assignedEngineerId ? (
+                  b.vendorAcceptedAt
+                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Accepted by Engineer</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">🔔 Ringing Until Accepted</span>`
+                ) : ''}
+              </div>
               <div class="flex gap-1.5">
                 <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
                   <option value="">Assign Engineer (Optional)</option>
                   ${engOpts}
                 </select>
-                <button type="button" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3 py-2 rounded-xl bg-brandNavy text-white font-bold text-xs">Save</button>
+                <button type="button" id="td-assign-save-btn" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs cursor-pointer">Assign &amp; Notify</button>
               </div>
               <input type="text" id="td-assign-note" value="${esc(b.adminAssignmentNote || '')}" placeholder="Admin assignment note for engineer (optional)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
             </div>
@@ -2488,24 +2503,102 @@
     } catch (e) { showToast(e.message, true); }
   }
 
+  function openEngineerAssignedPopup(booking, engNotif) {
+    const b = booking || {};
+    const n = engNotif || {};
+    const isSent = n.emailStatus === 'sent';
+    const isPendingCfg = n.emailStatus === 'pending_config';
+    const emailBannerCls = isSent
+      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+      : (isPendingCfg ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-rose-50 border-rose-200 text-rose-900');
+    const emailHeading = isSent
+      ? 'Email has been sent!'
+      : (isPendingCfg
+          ? 'Email provider not configured'
+          : (n.emailStatus === 'skipped' ? 'Engineer email not set' : 'Email could not be sent'));
+    const emailSubtext = isSent
+      ? ('Assignment email with full task details & "View Task" button sent to ' + (n.engineerEmail || 'engineer') + '.')
+      : (n.emailError || 'Add engineer email in Engineers & Staff to enable automatic emails.');
+    const deviceText = formatDeviceDisplay(b);
+
+    openModalShell(`
+      <div id="engineer-assigned-popup" class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <span class="w-10 h-10 rounded-2xl bg-emerald-600 text-white inline-flex items-center justify-center text-lg font-extrabold flex-shrink-0 shadow-xs">✓</span>
+            <div>
+              <h3 class="text-base font-extrabold text-brandNavy font-heading">Task Assigned Successfully</h3>
+              <p class="text-xs text-slate-500 mt-0.5">${esc(b.bookingCode || '')} • ${esc(n.engineerName || b.assignedEngineerName || 'Engineer')}</p>
+            </div>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 font-bold">✕</button>
+        </div>
+
+        <div id="eng-assign-email-status" class="rounded-2xl border p-3.5 space-y-1 text-xs ${emailBannerCls}">
+          <div class="flex items-center gap-2 font-extrabold text-sm">
+            <span>${isSent ? '📧' : '⚠️'}</span>
+            <span>${esc(emailHeading)}</span>
+          </div>
+          <div class="text-[11px] leading-relaxed opacity-90">${esc(emailSubtext)}</div>
+        </div>
+
+        <div class="rounded-2xl bg-amber-50/80 border border-amber-200 px-3.5 py-2.5 text-[11px] text-amber-900 font-semibold flex items-center gap-2">
+          <span>🔔</span>
+          <span>Vendor phone alert is ringing continuously until <strong>${esc(n.engineerName || 'Engineer')}</strong> accepts this task.</span>
+        </div>
+
+        <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-xs space-y-1 text-slate-700">
+          <div class="flex justify-between gap-2"><span class="text-slate-500">Customer</span><strong class="text-brandNavy">${esc(b.customerName || 'Customer')}</strong></div>
+          <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
+          ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Schedule</span><strong>${esc(formatDate(b.preferredDate))}${b.preferredTime ? ' • ' + esc(b.preferredTime) : ''}</strong></div>` : ''}
+          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+          <div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service')}</div>
+        </div>
+
+        <div class="space-y-2 pt-1">
+          ${n.whatsappUrl ? `
+            <a id="eng-assign-whatsapp-btn" href="${esc(n.whatsappUrl)}" target="_blank" rel="noopener" class="w-full py-3.5 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-[0.98]">
+              <span>💬 Send Task Details on WhatsApp</span>
+            </a>` : ''}
+          <div class="grid grid-cols-2 gap-2">
+            ${n.whatsappText ? `<button type="button" onclick="FixflyAdmin.copyText(${JSON.stringify(String(n.whatsappText || ''))}, 'Task details')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs cursor-pointer">📋 Copy Details</button>` : ''}
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="${n.whatsappText ? '' : 'col-span-2 '}py-2.5 px-3 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-extrabold text-xs cursor-pointer">Done</button>
+          </div>
+        </div>
+      </div>`);
+  }
+
   async function quickAssignEngineer(bookingId) {
     const sel = document.getElementById('td-eng-id');
     const noteEl = document.getElementById('td-assign-note');
+    const btn = document.getElementById('td-assign-save-btn');
     const engId = sel ? sel.value : '';
     const adminAssignmentNote = noteEl ? noteEl.value.trim() : undefined;
+    if (btn) { btn.disabled = true; btn.textContent = 'Assigning...'; }
     try {
       const res = await apiFetch('/api/bookings', {
         method: 'PATCH',
         body: JSON.stringify({ action: 'update_status', bookingId, assignedEngineerId: engId, adminAssignmentNote })
       });
-      const mailSt = res.notifications && res.notifications.email && res.notifications.email.status;
-      const mailNote = mailSt === 'sent' ? ' • Auto Email sent ✓' : (mailSt === 'failed' ? ' • Email failed' : '');
-      showToast('Engineer & note saved' + mailNote);
       delete STATE.hydratedBookingsById[bookingId];
       if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
-      closeModal();
-      await switchOpsTab('tasks', { fresh: true });
-    } catch (e) { showToast(e.message, true); }
+      switchOpsTab('tasks', { fresh: true }).catch(() => {});
+      if (engId && res && res.engineerNotification) {
+        openEngineerAssignedPopup(res.booking, res.engineerNotification);
+        if (res.engineerNotification.emailStatus === 'sent') {
+          showToast('Assigned! Email has been sent to engineer.');
+        } else {
+          showToast('Task assigned to ' + (res.engineerNotification.engineerName || 'Engineer') + '.');
+        }
+      } else {
+        showToast('Engineer assignment & note saved.');
+        closeModal();
+      }
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Assign & Notify'; }
+      showToast(e.message, true);
+    }
   }
 
   function openReopenModal(bookingId) {
@@ -2572,7 +2665,11 @@
       delete STATE.hydratedBookingsById[bookingId];
       STATE.taskFilter = 'pending';
       if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
-      closeModal();
+      if (assignedEngineerId && res && res.engineerNotification) {
+        openEngineerAssignedPopup(res.booking, res.engineerNotification);
+      } else {
+        closeModal();
+      }
       showToast(res.earningReversed
         ? 'Task reopened to New & prior engineer earning reversed.'
         : 'Task reopened and moved to New Tasks.');
@@ -3830,21 +3927,25 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
             <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Engineer</h2>
-            <p class="text-[11px] text-slate-500">Engineer logs into <strong>Fixfly Vendor App</strong> using their Mobile Number (Login ID) & Password.</p>
+            <p class="text-[11px] text-slate-500">Engineer logs into <strong>Fixfly Vendor App</strong> using their <strong>10-digit Mobile Number</strong> &amp; <strong>4-digit Numeric PIN</strong>. Task assignments are sent to their Email automatically.</p>
             <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="space-y-3 text-xs">
               <input type="hidden" id="eng-id">
               <div><label class="block font-bold text-slate-700 mb-1">Full Name *</label><input type="text" id="eng-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Mobile Number (Vendor Login ID) *</label><input type="tel" id="eng-phone" required placeholder="e.g. 9876543210" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Mobile Number (Vendor Login ID) *</label><input type="tel" id="eng-phone" inputmode="numeric" maxlength="10" required placeholder="e.g. 9876543210" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono"></div>
               <div>
-                <label class="block font-bold text-slate-700 mb-1">Vendor App Password <span id="eng-pwd-hint" class="text-slate-400 font-normal">(Required for new account)</span></label>
-                <input type="password" id="eng-password" autocomplete="new-password" placeholder="Min 4 characters" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
+                <label class="block font-bold text-slate-700 mb-1">Engineer Email <span class="text-slate-400 font-normal">(For task alert emails)</span></label>
+                <input type="email" id="eng-email" placeholder="engineer@example.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Vendor Login 4-Digit Numeric PIN <span id="eng-pwd-hint" class="text-slate-400 font-normal">(Required • 4 digits only)</span></label>
+                <input type="tel" id="eng-password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" oninput="this.value=this.value.replace(/\\D+/g,'').slice(0,4)" placeholder="e.g. 4589 (4 digits only)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono tracking-[0.35em] font-extrabold text-brandNavy">
               </div>
               <div><label class="block font-bold text-slate-700 mb-1">City</label><input type="text" id="eng-city" placeholder="Mumbai" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
               <div><label class="block font-bold text-slate-700 mb-1">Specialty</label><input type="text" id="eng-spec" placeholder="Laptop, MacBook & Gaming PC" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
               <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician (can login to Fixfly Vendor)</label>
               <div class="flex gap-2">
-                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Engineer</button>
-                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value=''; const h=document.getElementById('eng-pwd-hint'); if(h) h.textContent='(Required for new account)';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
+                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl cursor-pointer">Save Engineer</button>
+                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value=''; const h=document.getElementById('eng-pwd-hint'); if(h) h.textContent='(Required • 4 digits only)';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer">Reset</button>
               </div>
             </form>
           </div>
@@ -3863,14 +3964,15 @@
                           ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Active</span>'
                           : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">Inactive</span>'}
                         ${e.hasCredentials
-                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-brandBlue border border-blue-200">Vendor Login Ready</span>'
-                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Set Password</span>'}
+                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-brandBlue border border-blue-200">🔑 4-Digit PIN Ready</span>'
+                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Set 4-Digit PIN</span>'}
                       </div>
                       <div class="text-slate-600">${esc(e.specialty || 'Laptop Repair')} • Login ID: <strong class="font-mono text-brandNavy">${esc(e.loginId || e.phone || 'Not set')}</strong></div>
+                      ${e.email ? `<div class="text-[11px] text-slate-500">📧 ${esc(e.email)}</div>` : `<div class="text-[11px] text-amber-700">⚠️ Email not set — add email for auto assignment alerts</div>`}
                     </div>
                     <div class="flex gap-1.5">
-                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit / Password</button>
-                      <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
+                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold cursor-pointer">Edit / PIN</button>
+                      <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer">Delete</button>
                     </div>
                   </div>`).join('')}</div>`}
           </div>
@@ -3884,9 +3986,11 @@
     document.getElementById('eng-id').value = e.id;
     document.getElementById('eng-name').value = e.name || '';
     document.getElementById('eng-phone').value = e.phone || e.loginId || '';
+    const emailEl = document.getElementById('eng-email');
+    if (emailEl) emailEl.value = e.email || '';
     document.getElementById('eng-password').value = '';
     const hint = document.getElementById('eng-pwd-hint');
-    if (hint) hint.textContent = e.hasCredentials ? '(Leave blank to keep existing password)' : '(Set password to enable Vendor App login)';
+    if (hint) hint.textContent = e.hasCredentials ? '(Leave blank to keep existing 4-digit PIN)' : '(Required • 4 digits only)';
     document.getElementById('eng-city').value = e.city || '';
     document.getElementById('eng-spec').value = e.specialty || '';
     document.getElementById('eng-active').checked = e.active !== false;
@@ -3895,7 +3999,12 @@
   async function saveEngineer(event) {
     event.preventDefault();
     const id = document.getElementById('eng-id').value.trim() || undefined;
-    const password = (document.getElementById('eng-password')?.value || '').trim();
+    const rawPin = (document.getElementById('eng-password')?.value || '').trim();
+    const email = (document.getElementById('eng-email')?.value || '').trim();
+    if ((!id && !rawPin) || (rawPin && !/^\d{4}$/.test(rawPin))) {
+      showToast('Vendor Login PIN must be exactly 4 numeric digits (0-9).', true);
+      return;
+    }
     try {
       await apiFetch('/api/admin', {
         method: 'POST',
@@ -3904,13 +4013,15 @@
           id,
           name: document.getElementById('eng-name').value.trim(),
           phone: document.getElementById('eng-phone').value.trim(),
-          password: password || undefined,
+          email,
+          pin: rawPin || undefined,
+          password: rawPin || undefined,
           city: document.getElementById('eng-city').value.trim(),
           specialty: document.getElementById('eng-spec').value.trim(),
           active: document.getElementById('eng-active').checked
         })
       });
-      showToast(password ? 'Engineer saved & Vendor login password updated.' : 'Engineer saved.');
+      showToast(rawPin ? 'Engineer saved & 4-digit Vendor PIN updated.' : 'Engineer profile updated.');
       await switchOpsTab('engineers');
     } catch (e) { showToast(e.message, true); }
   }
@@ -4630,6 +4741,14 @@
             <textarea id="nt-issue" rows="2" placeholder="e.g. Screen flickering, battery draining fast, not turning on..." class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none"></textarea>
           </div>
 
+          <div>
+            <label for="nt-engineer" class="block font-bold text-slate-700 mb-1">Assign Engineer Now <span class="text-slate-400 font-normal">(Optional • Triggers Auto-Email &amp; Vendor Ring)</span></label>
+            <select id="nt-engineer" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
+              <option value="">Unassigned (Assign later)</option>
+              ${STATE.engineers.filter(e => e.active !== false).map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.city || 'Active')})</option>`).join('')}
+            </select>
+          </div>
+
           <div id="cb-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
 
           <button type="submit" id="cb-submit" class="w-full bg-gradient-to-r from-brandBlue to-brandSky hover:brightness-105 text-white font-extrabold text-sm py-3.5 rounded-2xl shadow-lg active:scale-[0.99] transition cursor-pointer">
@@ -4649,6 +4768,7 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Saving Task...'; }
 
     try {
+      const assignedEngineerId = ((document.getElementById('nt-engineer') || {}).value || '').trim();
       const res = await apiFetch('/api/bookings', {
         method: 'POST',
         body: JSON.stringify({
@@ -4661,12 +4781,14 @@
           serviceAddress: ((document.getElementById('nt-address') || {}).value || '').trim(),
           deviceCategory: STATE.newTaskDeviceType || '',
           deviceModel: ((document.getElementById('nt-device-model') || {}).value || '').trim(),
-          issueSummary: ((document.getElementById('nt-issue') || {}).value || '').trim()
+          issueSummary: ((document.getElementById('nt-issue') || {}).value || '').trim(),
+          assignedEngineerId: assignedEngineerId || undefined
         })
       });
 
       const b = res.booking || {};
       const notifs = res.notifications || {};
+      const engNotif = res.engineerNotification || null;
       const wa = notifs.whatsapp || { status: 'skipped', reason: 'No WhatsApp number provided.' };
       const em = notifs.email || { status: 'skipped', reason: 'No email address provided.' };
       const waMeta = notifStatusMeta(wa.status);
@@ -4690,9 +4812,19 @@
               ${b.serviceAddress ? `<div class="text-[11px] text-slate-500 mt-1">📍 ${esc(b.serviceAddress)}</div>` : ''}
             </div>
 
+            ${engNotif ? `
+              <div class="bg-white rounded-2xl p-3.5 border border-blue-200 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-extrabold text-brandNavy">Engineer Alert (${esc(engNotif.engineerName)})</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${engNotif.emailStatus === 'sent' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">${engNotif.emailStatus === 'sent' ? 'Email has been sent ✓' : esc(engNotif.emailStatus)}</span>
+                </div>
+                <div class="text-[11px] text-slate-600">${engNotif.emailStatus === 'sent' ? ('Sent task details & View Task link to ' + esc(engNotif.engineerEmail)) : esc(engNotif.emailError || 'Vendor phone alert ringing until accepted.')}</div>
+                ${engNotif.whatsappUrl ? `<a href="${esc(engNotif.whatsappUrl)}" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs transition">💬 Send Task Details on WhatsApp to Engineer</a>` : ''}
+              </div>` : ''}
+
             <!-- Real Notification Delivery Status (Never Faked) -->
             <div class="bg-white rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
-              <div class="font-extrabold text-brandNavy">Real Notification Status</div>
+              <div class="font-extrabold text-brandNavy">Customer Notification Status</div>
 
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
@@ -5413,6 +5545,8 @@
     silenceRingAndViewTasks,
     testNewTaskRing,
     toggleOrTestRingAlert,
+    openEngineerAssignedPopup,
+    quickAssignEngineer,
     triggerPwaInstall,
     openPwaInstallGuideModal,
     copyText,

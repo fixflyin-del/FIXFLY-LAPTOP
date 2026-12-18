@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261208a';
+  const VENDOR_PORTAL_VERSION = '20261217a';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -37,6 +37,7 @@
     view: 'loading', // loading | login | new | rescheduled | completed | earnings | profile | cancelled | taskDetail
     returnView: 'new',
     selectedTaskId: '',
+    pendingDeepLinkTaskId: '',
     dashboard: {
       earningsSummary: { totalBillingAmount: 0, totalEngineerEarning: 0, completedTasksCount: 0, earningPercent: 50 },
       taskCounts: { newTasks: 0, completedTasks: 0, rescheduledTasks: 0, cancelledTasks: 0 }
@@ -48,6 +49,8 @@
       completed: [],
       cancelled: []
     },
+    pendingAcceptTasks: [],
+    acceptingTaskId: '',
     selectedTask: null,
     isLoading: false,
     errorMessage: '',
@@ -57,20 +60,13 @@
     },
     modalOpen: false,
     loginAuth: {
-      mode: 'otp', // otp | password
-      step: 'phone', // phone | verify
       phone10: '',
-      maskedPhone: '',
-      engineerFirstName: '',
-      otpDigits: ['', '', '', '', '', ''],
-      sendingOtp: false,
-      verifyingOtp: false,
-      resendSeconds: 0,
-      shakeOtp: false
+      pinDigits: ['', '', '', ''],
+      submitting: false,
+      showPin: false,
+      shakePin: false
     }
   };
-
-  let otpResendTimerId = null;
 
   function sanitizePhone10Input(raw) {
     let digits = String(raw || '').replace(/\D+/g, '');
@@ -79,59 +75,14 @@
     return digits.slice(0, 10);
   }
 
-  function formatPhone10Pretty(phone10) {
-    const d = sanitizePhone10Input(phone10);
-    if (d.length <= 5) return d;
-    return `${d.slice(0, 5)} ${d.slice(5)}`;
-  }
-
-  function stopOtpResendTimer() {
-    if (otpResendTimerId) {
-      clearInterval(otpResendTimerId);
-      otpResendTimerId = null;
-    }
-  }
-
-  function startOtpResendTimer(seconds) {
-    stopOtpResendTimer();
-    state.loginAuth.resendSeconds = Math.max(0, Math.round(Number(seconds || 20)));
-    if (state.loginAuth.resendSeconds <= 0) return;
-    otpResendTimerId = setInterval(() => {
-      if (state.loginAuth.resendSeconds > 0) {
-        state.loginAuth.resendSeconds -= 1;
-        const btn = document.getElementById('vl-resend-otp-btn');
-        if (btn) {
-          if (state.loginAuth.resendSeconds > 0) {
-            btn.disabled = true;
-            btn.textContent = `Resend OTP in ${state.loginAuth.resendSeconds}s`;
-          } else {
-            btn.disabled = false;
-            btn.textContent = 'Resend WhatsApp OTP';
-            stopOtpResendTimer();
-          }
-        } else if (state.loginAuth.resendSeconds <= 0) {
-          stopOtpResendTimer();
-        }
-      } else {
-        stopOtpResendTimer();
-      }
-    }, 1000);
-  }
-
   function resetLoginAuthState(keepPhone = true) {
-    stopOtpResendTimer();
     const prevPhone = keepPhone ? sanitizePhone10Input(state.loginAuth.phone10 || state.lastLoginId) : '';
     state.loginAuth = {
-      mode: 'otp',
-      step: 'phone',
       phone10: prevPhone,
-      maskedPhone: '',
-      engineerFirstName: '',
-      otpDigits: ['', '', '', '', '', ''],
-      sendingOtp: false,
-      verifyingOtp: false,
-      resendSeconds: 0,
-      shakeOtp: false
+      pinDigits: ['', '', '', ''],
+      submitting: false,
+      showPin: false,
+      shakePin: false
     };
   }
 
@@ -201,9 +152,10 @@
     } catch (_) {}
   }
 
-  function startWebRingtone(alertObj, durationMs = 60000) {
+  function startWebRingtone(alertObj, durationMs = 0) {
     stopWebRingtone(false);
     webRingActive = true;
+    const isTestRing = Boolean(alertObj && (alertObj.reason === 'test' || alertObj.latestBookingCode === 'TEST-RING'));
     state.nativeRing = {
       isRinging: true,
       alert: alertObj || state.nativeRing.alert || {
@@ -211,16 +163,22 @@
         latestBookingCode: 'NEW-TASK',
         customerName: 'Fixfly Assignment',
         deviceSummary: 'New service visit assigned',
-        issueSummary: 'Tap Open Task to view details.'
+        issueSummary: 'Tap Accept Task to confirm receipt & stop ring.',
+        ringPending: true
       }
     };
     playWebRingBurst();
     webRingCadenceTimer = setInterval(() => {
       if (webRingActive) playWebRingBurst();
     }, 2200);
-    webRingAutoStopTimer = setTimeout(() => {
-      stopWebRingtone(false);
-    }, Math.min(Math.max(Number(durationMs || 60000), 5000), 90000));
+    // Real assigned tasks ring CONTINUOUSLY (no auto-stop) until vendor explicitly accepts!
+    // Only Test Ring uses a finite duration.
+    if (isTestRing && Number(durationMs) > 0) {
+      webRingAutoStopTimer = setTimeout(() => {
+        stopWebRingtone(false);
+        render();
+      }, Math.min(Math.max(Number(durationMs), 4000), 60000));
+    }
     render();
   }
 
@@ -275,6 +233,90 @@
     } catch (_) {}
   }
 
+  function buildAlertFromPendingTask(task, sigBase = {}) {
+    if (!task) return null;
+    return Object.assign({}, sigBase, {
+      latestTaskId: task.taskId || task.id || sigBase.latestTaskId || '',
+      latestBookingCode: task.bookingCode || sigBase.latestBookingCode || 'NEW-TASK',
+      customerName: task.customerName || sigBase.customerName || 'Fixfly Customer',
+      deviceSummary: task.deviceSummary || sigBase.deviceSummary || 'Service Visit',
+      issueSummary: task.issueSummary || sigBase.issueSummary || 'Tap Accept Task to confirm.',
+      ringPending: true
+    });
+  }
+
+  function syncRingFromPendingTasks(pendingList, sigBase = null) {
+    const clean = Array.isArray(pendingList) ? pendingList.filter(Boolean) : [];
+    state.pendingAcceptTasks = clean;
+    const isTestRing = Boolean(state.nativeRing.alert && (state.nativeRing.alert.reason === 'test' || state.nativeRing.alert.latestBookingCode === 'TEST-RING'));
+    if (clean.length > 0) {
+      const alertPayload = sigBase && sigBase.latestTaskId ? Object.assign({}, sigBase, { ringPending: true }) : buildAlertFromPendingTask(clean[0], sigBase || {});
+      const native = getNativeBridge();
+      if (native && typeof native.triggerTaskRing === 'function') {
+        try { native.triggerTaskRing(JSON.stringify(alertPayload)); } catch (_) {}
+      } else if (!webRingActive || isTestRing) {
+        startWebRingtone(alertPayload, 0);
+      } else {
+        state.nativeRing = { isRinging: true, alert: alertPayload };
+      }
+      return true;
+    }
+    if (!isTestRing && (webRingActive || state.nativeRing.isRinging)) {
+      silenceAllRinging(true);
+    }
+    return false;
+  }
+
+  async function acceptAssignedTask(bookingId) {
+    const targetId = String(bookingId || (state.nativeRing.alert && state.nativeRing.alert.latestTaskId) || '').trim();
+    if (!targetId || state.acceptingTaskId) return;
+    state.acceptingTaskId = targetId;
+    render();
+    try {
+      const data = await apiRequest('/api/vendor', {
+        method: 'POST',
+        body: { action: 'accept_task', bookingId: targetId }
+      });
+      state.acceptingTaskId = '';
+      if (data && data.task) {
+        state.tasksByBucket.new = (state.tasksByBucket.new || []).map(t => (t.id === targetId ? data.task : t));
+        if (state.selectedTask && state.selectedTask.id === targetId) {
+          state.selectedTask = data.task;
+        }
+      }
+      const sig = data && data.signal ? data.signal : null;
+      if (sig && Number.isFinite(Number(sig.signalVersion))) {
+        writeLastSignalVersion(Number(sig.signalVersion));
+      }
+      const remaining = sig && Array.isArray(sig.pendingAcceptTasks)
+        ? sig.pendingAcceptTasks
+        : (state.pendingAcceptTasks || []).filter(p => (p.taskId || p.id) !== targetId);
+
+      const native = getNativeBridge();
+      if (native) {
+        try {
+          if (typeof native.onTaskAccepted === 'function') native.onTaskAccepted(targetId);
+          else native.silenceRing();
+        } catch (_) {}
+      }
+
+      if (remaining.length > 0) {
+        syncRingFromPendingTasks(remaining, sig);
+        showToast('✓ Task Accepted! Next pending task still waiting.', 'success');
+      } else {
+        state.pendingAcceptTasks = [];
+        stopWebRingtone(true);
+        showToast('✓ Task Accepted! Phone alert stopped.', 'success');
+      }
+      render();
+      loadDashboardSummary(true).catch(() => {});
+    } catch (err) {
+      state.acceptingTaskId = '';
+      showToast(err.message || 'Could not accept task. Please try again.', 'error');
+      render();
+    }
+  }
+
   async function pollAssignmentPingOnce(force = false) {
     if (!state.token || pingInFlight) return;
     const now = Date.now();
@@ -290,37 +332,43 @@
       const sig = data && data.signal ? data.signal : null;
       const currentVer = sig && Number.isFinite(Number(sig.signalVersion)) ? Number(sig.signalVersion) : 0;
       const lastAck = readLastSignalVersion();
+      const pendingList = sig && Array.isArray(sig.pendingAcceptTasks) ? sig.pendingAcceptTasks : [];
 
       if (lastAck < 0) {
-        // Baseline on first poll after login so pre-existing tasks do not false-ring
         writeLastSignalVersion(currentVer);
+        if (sig && sig.ringPending && pendingList.length > 0) {
+          syncRingFromPendingTasks(pendingList, sig);
+        }
         return;
       }
 
-      if (sig && currentVer > lastAck) {
-        writeLastSignalVersion(currentVer);
+      if (sig && (currentVer > lastAck || (sig.ringPending && pendingList.length > 0))) {
+        const isFresh = currentVer > lastAck;
+        if (isFresh) writeLastSignalVersion(currentVer);
 
-        // Immediately trigger native Android alarm ring if inside APK, else Web Audio ringtone
         const native = getNativeBridge();
         if (native && typeof native.triggerTaskRing === 'function') {
           try {
             native.triggerTaskRing(JSON.stringify(sig));
           } catch (_) {
-            startWebRingtone(sig, 60000);
+            if (!webRingActive) startWebRingtone(sig, 0);
           }
-        } else {
-          startWebRingtone(sig, 60000);
+        } else if (isFresh || !webRingActive) {
+          startWebRingtone(sig, 0);
         }
 
+        state.pendingAcceptTasks = pendingList;
         state.nativeRing = { isRinging: true, alert: sig };
-        showToast(`🔔 New task assigned: ${sig.latestBookingCode || 'Service Visit'}`, 'info');
-
-        // Auto-refresh New Tasks + bottom bar live badge counters immediately
-        if (state.view === 'new') {
-          loadHomeNewTasks(true);
-        } else {
-          loadDashboardSummary(false).catch(() => {});
+        if (isFresh) {
+          showToast(`🔔 New task assigned: ${sig.latestBookingCode || 'Service Visit'}`, 'info');
+          if (state.view === 'new') {
+            loadHomeNewTasks(true);
+          } else {
+            loadDashboardSummary(false).catch(() => {});
+          }
         }
+      } else if (sig && !sig.ringPending && pendingList.length === 0) {
+        syncRingFromPendingTasks([], null);
       }
     } catch (err) {
       if (err && err.status === 401) {
@@ -630,6 +678,9 @@
       if (Array.isArray(data.newTasks)) {
         state.tasksByBucket.new = data.newTasks;
       }
+      if (Array.isArray(data.pendingAcceptTasks)) {
+        syncRingFromPendingTasks(data.pendingAcceptTasks);
+      }
       if (data && data.refreshedToken) {
         state.token = String(data.refreshedToken);
       }
@@ -671,6 +722,9 @@
         const tasksData = await apiRequest('/api/vendor?view=tasks&bucket=new');
         state.tasksByBucket.new = Array.isArray(tasksData.tasks) ? tasksData.tasks : [];
       }
+      if (Array.isArray(dashData.pendingAcceptTasks)) {
+        syncRingFromPendingTasks(dashData.pendingAcceptTasks);
+      }
       if (dashData && dashData.refreshedToken) {
         state.token = String(dashData.refreshedToken);
       }
@@ -684,6 +738,13 @@
         state.view = 'new';
       }
       render();
+
+      if (state.pendingDeepLinkTaskId) {
+        const targetKey = state.pendingDeepLinkTaskId;
+        state.pendingDeepLinkTaskId = '';
+        const matched = (state.tasksByBucket.new || []).find(t => t.id === targetKey || t.bookingCode === targetKey);
+        openTaskDetail(matched ? matched.id : targetKey);
+      }
     } catch (err) {
       state.isLoading = false;
       if (err.status === 401) {
@@ -1428,25 +1489,42 @@
   }
 
   function renderRingingBanner() {
-    if (!state.nativeRing.isRinging && !state.nativeRing.alert) return '';
-    const alert = state.nativeRing.alert || {};
+    if (!state.nativeRing.isRinging && !state.nativeRing.alert && !(state.pendingAcceptTasks || []).length) return '';
+    const firstPending = (state.pendingAcceptTasks || [])[0] || null;
+    const alert = state.nativeRing.alert || buildAlertFromPendingTask(firstPending) || {};
+    const isTestRing = alert.reason === 'test' || alert.latestBookingCode === 'TEST-RING';
+    const taskId = alert.latestTaskId || (firstPending && firstPending.taskId) || '';
+    const pendingCount = (state.pendingAcceptTasks || []).length;
+    const isAccepting = Boolean(state.acceptingTaskId && state.acceptingTaskId === taskId);
+
     return `
-      <div class="ring-pulse bg-rose-600 text-white rounded-3xl p-4 shadow-xl border border-rose-400 space-y-3">
+      <div id="vr-ringing-banner" class="ring-pulse bg-rose-600 text-white rounded-3xl p-4 shadow-xl border border-rose-400 space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
-            <p class="text-[10px] font-extrabold uppercase tracking-widest text-rose-100">🔔 New Task Assigned</p>
+            <p class="text-[10px] font-extrabold uppercase tracking-widest text-rose-100">
+              ${isTestRing ? '🔔 Test Ring Active' : `🔔 New Task Assigned${pendingCount > 1 ? ` (${pendingCount} Waiting)` : ' — Accept to Stop Ring'}`}
+            </p>
             <h3 class="text-base font-extrabold font-heading mt-0.5 truncate">${esc(alert.latestBookingCode || 'Incoming Service Task')}</h3>
             <p class="text-xs text-rose-50 mt-0.5">${esc(alert.customerName || 'Customer')} ${alert.deviceSummary ? '• ' + esc(alert.deviceSummary) : ''}</p>
             ${alert.issueSummary ? `<p class="text-[11px] text-rose-100 mt-0.5 line-clamp-2">${esc(alert.issueSummary)}</p>` : ''}
           </div>
         </div>
         <div class="flex gap-2">
-          <button type="button" id="vr-banner-open" data-task-id="${esc(alert.latestTaskId || '')}" class="flex-1 py-2.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs shadow-sm">
-            Open Task
-          </button>
-          <button type="button" id="vr-banner-silence" class="px-4 py-2.5 rounded-xl bg-rose-800 text-white font-bold text-xs">
-            Silence Ring
-          </button>
+          ${(!isTestRing && taskId) ? `
+            <button type="button" id="vr-banner-accept" data-accept-task="${esc(taskId)}" ${isAccepting ? 'disabled' : ''} class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-xs shadow-sm cursor-pointer">
+              ${isAccepting ? 'Accepting...' : '✓ Accept Task'}
+            </button>
+            <button type="button" id="vr-banner-open" data-task-id="${esc(taskId)}" class="px-4 py-2.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs shadow-sm cursor-pointer">
+              View
+            </button>
+          ` : `
+            <button type="button" id="vr-banner-open" data-task-id="${esc(taskId)}" class="flex-1 py-2.5 rounded-xl bg-white text-rose-700 font-extrabold text-xs shadow-sm cursor-pointer">
+              Open Task
+            </button>
+            <button type="button" id="vr-banner-silence" class="px-4 py-2.5 rounded-xl bg-rose-800 text-white font-bold text-xs cursor-pointer">
+              Silence Ring
+            </button>
+          `}
         </div>
       </div>
     `;
@@ -1460,16 +1538,20 @@
         : accentTone === 'rose'
           ? 'border-l-rose-500'
           : 'border-l-brandBlue';
+    const needsAccept = Boolean(t.needsAcceptance) || (!t.vendorAcceptedAt && t.status !== 'Completed' && t.status !== 'Cancelled');
+    const isAccepting = state.acceptingTaskId === t.id;
 
     return `
-      <button type="button" data-open-task="${esc(t.id)}" class="vt-open-btn vendor-card-tap w-full text-left bg-white rounded-3xl border border-slate-200/90 border-l-4 ${stripClass} shadow-[0_6px_20px_rgba(11,31,58,0.05)] hover:shadow-md hover:border-brandBlue/50 overflow-hidden">
-        <div class="p-4 space-y-3">
+      <div class="vendor-card-tap bg-white rounded-3xl border ${needsAccept ? 'border-amber-300 ring-2 ring-amber-400/20' : 'border-slate-200/90'} border-l-4 ${stripClass} shadow-[0_6px_20px_rgba(11,31,58,0.05)] hover:shadow-md hover:border-brandBlue/50 overflow-hidden">
+        <button type="button" data-open-task="${esc(t.id)}" class="vt-open-btn w-full text-left p-4 pb-3 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-[11px] font-mono font-extrabold text-brandBlue bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-lg shrink-0">${esc(t.bookingCode)}</span>
               ${t.invoiceNumber ? `<span class="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md truncate">${esc(t.invoiceNumber)}</span>` : ''}
             </div>
-            ${statusBadgeHtml(t.status)}
+            ${needsAccept
+              ? `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">🔔 Pending Accept</span>`
+              : statusBadgeHtml(t.status)}
           </div>
 
           <div>
@@ -1502,22 +1584,26 @@
               ? `<span class="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-extrabold shrink-0">Earned ${inrExact(t.engineerEarning || 0)}</span>`
               : `<span class="px-3 py-1 rounded-full bg-brandBlue text-white font-extrabold shrink-0 shadow-sm">Open Task →</span>`}
           </div>
-        </div>
-      </button>
+        </button>
+        ${needsAccept ? `
+          <div class="px-4 pb-3.5">
+            <button type="button" data-accept-task="${esc(t.id)}" ${isAccepting ? 'disabled' : ''} class="vt-accept-btn w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm transition cursor-pointer">
+              ${isAccepting ? 'Accepting Task...' : '✓ Accept Task & Stop Ring'}
+            </button>
+          </div>
+        ` : ''}
+      </div>
     `;
   }
 
   // ==================== VIEWS ====================
-  function renderWhatsappSvg(cls = 'w-5 h-5') {
-    return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.03 2C6.51 2 2.04 6.47 2.04 11.98c0 1.94.56 3.76 1.53 5.3L2 22l4.86-1.52a9.93 9.93 0 0 0 5.17 1.44h.01c5.51 0 9.98-4.47 9.98-9.98S17.55 2 12.03 2Zm5.82 14.1c-.24.68-1.42 1.3-1.97 1.38-.5.08-1.15.11-1.85-.11-.43-.14-.98-.32-1.68-.63-2.96-1.28-4.89-4.27-5.04-4.47-.15-.2-1.2-1.6-1.2-3.05 0-1.45.76-2.16 1.03-2.46.27-.29.59-.37.78-.37.2 0 .39 0 .56.01.18.01.42-.07.66.5.24.59.83 2.04.9 2.19.07.15.12.32.02.52-.1.2-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.76 1.25 1.63 2.03 1.12 1 2.06 1.31 2.36 1.46.29.15.47.12.64-.07.17-.2.74-.86.93-1.15.2-.29.39-.24.66-.15.27.1 1.72.81 2.01.96.29.15.49.22.56.34.07.12.07.71-.17 1.39Z"/></svg>`;
-  }
-
   function renderLoginView() {
     const la = state.loginAuth;
     const phone10 = sanitizePhone10Input(la.phone10 || state.lastLoginId);
     const isPhoneComplete = phone10.length === 10;
-    const isOtpVerifyStep = la.mode === 'otp' && la.step === 'verify';
-    const isPasswordMode = la.mode === 'password';
+    const fullPin = (la.pinDigits || []).join('');
+    const isPinComplete = /^\d{4}$/.test(fullPin);
+    const canSubmit = isPhoneComplete && isPinComplete && !la.submitting;
 
     return `
       <div class="min-h-screen relative overflow-hidden flex flex-col justify-between bg-gradient-to-br from-[#061830] via-[#0B2952] to-[#087CD6] px-5 pt-9 pb-7 safe-top safe-bottom">
@@ -1540,22 +1626,12 @@
             </div>
           </div>
 
-          <!-- Main Glass-Crisp Login Card -->
+          <!-- Main PIN Login Card -->
           <div class="bg-white rounded-[28px] shadow-[0_24px_60px_-12px_rgba(2,12,27,0.55)] p-6 sm:p-7 space-y-5 border border-white/60">
-            ${!isPasswordMode ? `
-              <!-- 2-Step Progress Pill -->
-              <div class="flex items-center justify-between gap-2 pb-1">
-                <div class="flex items-center gap-2">
-                  <span class="w-6 h-6 rounded-full text-[11px] font-extrabold flex items-center justify-center ${isOtpVerifyStep ? 'bg-emerald-100 text-emerald-700' : 'bg-brandBlue text-white shadow-sm'}">${isOtpVerifyStep ? '✓' : '1'}</span>
-                  <span class="text-[11px] font-extrabold ${isOtpVerifyStep ? 'text-emerald-700' : 'text-brandNavy'}">10-Digit Mobile</span>
-                </div>
-                <div class="flex-1 h-0.5 rounded-full mx-1 ${isOtpVerifyStep ? 'bg-emerald-400' : 'bg-slate-200'}"></div>
-                <div class="flex items-center gap-2">
-                  <span class="w-6 h-6 rounded-full text-[11px] font-extrabold flex items-center justify-center ${isOtpVerifyStep ? 'bg-[#25D366] text-white shadow-sm' : 'bg-slate-100 text-slate-400'}">2</span>
-                  <span class="text-[11px] font-extrabold ${isOtpVerifyStep ? 'text-emerald-700' : 'text-slate-400'}">WhatsApp OTP</span>
-                </div>
-              </div>
-            ` : ''}
+            <div class="space-y-1">
+              <h2 class="text-[21px] font-extrabold text-brandNavy font-heading leading-snug">Engineer PIN Sign In</h2>
+              <p class="text-xs text-slate-500 leading-relaxed">Enter your Admin-registered <strong>10-digit Mobile Number</strong> and <strong>4-digit Numeric PIN</strong>.</p>
+            </div>
 
             ${state.errorMessage ? `
               <div class="bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-2xl px-3.5 py-3 leading-relaxed flex items-start gap-2.5">
@@ -1564,168 +1640,83 @@
               </div>
             ` : ''}
 
-            ${isPasswordMode ? `
-              <!-- Optional Password Fallback Mode -->
-              <div class="space-y-1">
-                <h2 class="text-xl font-extrabold text-brandNavy font-heading">Password Sign In</h2>
-                <p class="text-xs text-slate-500">Enter your 10-digit registered mobile number and Admin password.</p>
-              </div>
-
-              <form id="vendor-password-form" class="space-y-4">
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1.5">10-Digit Mobile Number</label>
-                  <div class="flex items-center rounded-2xl border-2 border-slate-200 focus-within:border-brandBlue focus-within:ring-4 focus-within:ring-brandBlue/10 bg-slate-50/70 focus-within:bg-white transition overflow-hidden">
-                    <span class="px-3.5 py-3.5 text-sm font-extrabold text-brandNavy bg-slate-100/90 border-r border-slate-200 select-none">+91</span>
-                    <input id="vl-pw-phone" type="tel" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" required value="${esc(phone10)}" placeholder="10-digit mobile number" autocomplete="tel-national" class="w-full px-3.5 py-3.5 bg-transparent text-base font-extrabold tracking-[0.12em] text-brandNavy focus:outline-none">
+            <form id="vendor-pin-login-form" class="space-y-4">
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label for="vl-phone-input" class="text-xs font-bold text-slate-700">Registered Mobile Number</label>
+                  <span id="vl-digit-counter" class="text-[11px] font-extrabold px-2 py-0.5 rounded-full ${isPhoneComplete ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${isPhoneComplete ? '✓ 10/10' : `${phone10.length}/10`}</span>
+                </div>
+                <div class="flex items-center rounded-2xl border-2 ${isPhoneComplete ? 'border-emerald-400 ring-4 ring-emerald-500/10 bg-white' : 'border-slate-200 bg-slate-50/70'} focus-within:border-brandBlue focus-within:ring-4 focus-within:ring-brandBlue/10 focus-within:bg-white transition overflow-hidden">
+                  <div class="flex items-center gap-1.5 px-3.5 py-3.5 bg-slate-100/90 border-r border-slate-200 select-none shrink-0">
+                    <span class="text-sm leading-none" aria-hidden="true">🇮🇳</span>
+                    <span class="text-sm font-extrabold text-brandNavy">+91</span>
                   </div>
-                </div>
-
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1.5">Password</label>
-                  <div class="relative">
-                    <input id="vl-password" type="password" required placeholder="Enter password" autocomplete="current-password" class="w-full px-4 py-3.5 pr-12 rounded-2xl border-2 border-slate-200 text-sm font-semibold text-brandNavy focus:border-brandBlue focus:ring-4 focus:ring-brandBlue/10 focus:outline-none">
-                    <button type="button" id="vl-toggle-pw" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl text-slate-500 hover:bg-slate-100 text-sm font-bold flex items-center justify-center" aria-label="Show password">👁</button>
-                  </div>
-                </div>
-
-                <button type="submit" id="vl-pw-submit-btn" class="w-full py-3.5 rounded-2xl bg-brandBlue hover:bg-blue-700 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 transition active:scale-[0.985]">
-                  Sign In to Fixfly Vendor
-                </button>
-              </form>
-
-              <div class="text-center pt-1">
-                <button type="button" id="vl-switch-otp-btn" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 hover:text-emerald-800 py-1.5 px-3 rounded-xl hover:bg-emerald-50 transition">
-                  ${renderWhatsappSvg('w-4 h-4 text-[#25D366]')}
-                  <span>Back to WhatsApp OTP Login</span>
-                </button>
-              </div>
-            ` : (!isOtpVerifyStep ? `
-              <!-- STEP 1: STRICT 10-DIGIT MOBILE NUMBER -->
-              <div class="space-y-1">
-                <h2 class="text-[21px] font-extrabold text-brandNavy font-heading leading-snug">Quick WhatsApp Login</h2>
-                <p class="text-xs text-slate-500 leading-relaxed">Enter your <strong>10-digit</strong> registered mobile number. We will send an instant OTP on WhatsApp.</p>
-              </div>
-
-              <form id="vendor-otp-phone-form" class="space-y-4">
-                <div>
-                  <div class="flex items-center justify-between mb-1.5">
-                    <label for="vl-phone-input" class="text-xs font-bold text-slate-700">Registered Mobile Number</label>
-                    <span id="vl-digit-counter" class="text-[11px] font-extrabold px-2 py-0.5 rounded-full ${isPhoneComplete ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}">${isPhoneComplete ? '✓ 10/10' : `${phone10.length}/10`}</span>
-                  </div>
-                  <div class="flex items-center rounded-2xl border-2 ${isPhoneComplete ? 'border-emerald-400 ring-4 ring-emerald-500/10 bg-white' : 'border-slate-200 bg-slate-50/70'} focus-within:border-brandBlue focus-within:ring-4 focus-within:ring-brandBlue/10 focus-within:bg-white transition overflow-hidden">
-                    <div class="flex items-center gap-1.5 px-3.5 py-3.5 bg-slate-100/90 border-r border-slate-200 select-none shrink-0">
-                      <span class="text-sm leading-none" aria-hidden="true">🇮🇳</span>
-                      <span class="text-sm font-extrabold text-brandNavy">+91</span>
-                    </div>
-                    <input
-                      id="vl-phone-input"
-                      type="tel"
-                      inputmode="numeric"
-                      maxlength="10"
-                      pattern="[0-9]{10}"
-                      autocomplete="tel-national"
-                      required
-                      value="${esc(phone10)}"
-                      placeholder="9876543210"
-                      class="w-full px-3.5 py-3.5 bg-transparent text-lg font-extrabold tracking-[0.14em] text-brandNavy placeholder:text-slate-300 placeholder:tracking-normal placeholder:font-semibold focus:outline-none"
-                    >
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  id="vl-send-otp-btn"
-                  ${(!isPhoneComplete || la.sendingOtp) ? 'disabled' : ''}
-                  class="w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition active:scale-[0.985] ${isPhoneComplete && !la.sendingOtp ? 'bg-gradient-to-r from-[#1FA855] to-[#128C7E] text-white shadow-lg shadow-emerald-600/30 hover:brightness-105 cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}"
-                >
-                  ${la.sendingOtp ? `
-                    <span class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                    <span>Sending WhatsApp OTP...</span>
-                  ` : `
-                    ${renderWhatsappSvg('w-5 h-5')}
-                    <span>OK • Get WhatsApp OTP</span>
-                  `}
-                </button>
-              </form>
-
-              <div class="pt-1 space-y-2.5">
-                <div class="flex items-center justify-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-[11px] font-semibold text-slate-600">
-                  <span class="text-emerald-600">🔒</span>
-                  <span>One-time login — stays signed in automatically</span>
-                </div>
-                <div class="text-center">
-                  <button type="button" id="vl-switch-pw-btn" class="text-[11px] font-bold text-slate-400 hover:text-brandBlue transition py-1 px-2">
-                    Sign in with Password instead
-                  </button>
-                </div>
-              </div>
-            ` : `
-              <!-- STEP 2: 6-DIGIT WHATSAPP OTP WITH INSTANT AUTO-VERIFY -->
-              <div class="space-y-2">
-                <div class="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-2xl px-3.5 py-2.5">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="w-8 h-8 rounded-xl bg-[#25D366] text-white flex items-center justify-center shrink-0 shadow-sm">
-                      ${renderWhatsappSvg('w-4 h-4')}
-                    </span>
-                    <div class="min-w-0">
-                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">OTP Sent on WhatsApp</p>
-                      <p class="text-xs font-extrabold text-brandNavy truncate">+91 ${esc(formatPhone10Pretty(phone10))}</p>
-                    </div>
-                  </div>
-                  <button type="button" id="vl-change-phone-btn" class="text-[11px] font-extrabold text-brandBlue hover:text-blue-800 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 shrink-0">
-                    Edit
-                  </button>
-                </div>
-
-                <div class="pt-1">
-                  <h2 class="text-lg font-extrabold text-brandNavy font-heading">Enter 6-Digit OTP</h2>
-                  <p class="text-xs text-slate-500 mt-0.5">Auto-verifies instantly as soon as you enter the 6th digit.</p>
-                </div>
-              </div>
-
-              <div id="vl-otp-grid" class="grid grid-cols-6 gap-2 sm:gap-2.5 ${la.shakeOtp ? 'otp-shake' : ''}">
-                ${[0, 1, 2, 3, 4, 5].map(idx => {
-                  const digit = la.otpDigits[idx] || '';
-                  return `
-                    <input
-                      type="tel"
-                      inputmode="numeric"
-                      maxlength="1"
-                      pattern="[0-9]"
-                      data-otp-index="${idx}"
-                      ${idx === 0 ? 'autocomplete="one-time-code"' : 'autocomplete="off"'}
-                      value="${esc(digit)}"
-                      ${la.verifyingOtp ? 'disabled' : ''}
-                      aria-label="OTP digit ${idx + 1}"
-                      class="vl-otp-box ${digit ? 'is-filled' : ''} w-full h-13 sm:h-14 py-3 text-center text-xl font-extrabold font-heading text-brandNavy bg-slate-50 border-2 border-slate-200 rounded-2xl focus:outline-none"
-                    >
-                  `;
-                }).join('')}
-              </div>
-
-              ${la.verifyingOtp ? `
-                <div class="flex items-center justify-center gap-2.5 py-3.5 px-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold">
-                  <span class="w-4 h-4 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin"></span>
-                  <span>Verifying WhatsApp OTP &amp; signing you in...</span>
-                </div>
-              ` : `
-                <div class="flex items-center justify-between gap-2 pt-1 text-xs">
-                  <span class="text-slate-400 font-medium">Didn't receive it?</span>
-                  <button
-                    type="button"
-                    id="vl-resend-otp-btn"
-                    ${la.resendSeconds > 0 || la.sendingOtp ? 'disabled' : ''}
-                    class="font-extrabold px-3 py-1.5 rounded-xl transition ${la.resendSeconds > 0 || la.sendingOtp ? 'text-slate-400 bg-slate-100 cursor-not-allowed' : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer'}"
+                  <input
+                    id="vl-phone-input"
+                    type="tel"
+                    inputmode="numeric"
+                    maxlength="10"
+                    pattern="[0-9]{10}"
+                    autocomplete="tel-national"
+                    required
+                    value="${esc(phone10)}"
+                    placeholder="9876543210"
+                    class="w-full px-3.5 py-3.5 bg-transparent text-lg font-extrabold tracking-[0.14em] text-brandNavy placeholder:text-slate-300 placeholder:tracking-normal placeholder:font-semibold focus:outline-none"
                   >
-                    ${la.sendingOtp ? 'Sending...' : (la.resendSeconds > 0 ? `Resend OTP in ${la.resendSeconds}s` : 'Resend WhatsApp OTP')}
+                </div>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="text-xs font-bold text-slate-700">4-Digit Numeric PIN</label>
+                  <button type="button" id="vl-toggle-pin" class="text-[11px] font-extrabold text-brandBlue hover:text-blue-800 px-2 py-0.5 rounded-lg hover:bg-blue-50 transition cursor-pointer">
+                    ${la.showPin ? '🙈 Hide PIN' : '👁 Show PIN'}
                   </button>
                 </div>
-              `}
-            `)}
+                <div id="vl-pin-grid" class="grid grid-cols-4 gap-3 ${la.shakePin ? 'otp-shake' : ''}">
+                  ${[0, 1, 2, 3].map(idx => {
+                    const digit = la.pinDigits[idx] || '';
+                    return `
+                      <input
+                        type="${la.showPin ? 'tel' : 'password'}"
+                        inputmode="numeric"
+                        maxlength="1"
+                        pattern="[0-9]"
+                        data-pin-index="${idx}"
+                        autocomplete="off"
+                        value="${esc(digit)}"
+                        ${la.submitting ? 'disabled' : ''}
+                        aria-label="PIN digit ${idx + 1}"
+                        class="vl-pin-box ${digit ? 'is-filled' : ''} w-full h-14 py-3 text-center text-2xl font-extrabold font-heading text-brandNavy bg-slate-50 border-2 border-slate-200 rounded-2xl focus:outline-none"
+                      >
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                id="vl-pin-submit-btn"
+                ${!canSubmit ? 'disabled' : ''}
+                class="w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition active:scale-[0.985] ${canSubmit ? 'bg-gradient-to-r from-brandBlue to-brandSky text-white shadow-lg shadow-blue-600/30 hover:brightness-105 cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}"
+              >
+                ${la.submitting ? `
+                  <span class="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                  <span>Signing in...</span>
+                ` : `
+                  <span>🔑 Sign In to Fixfly Vendor</span>
+                `}
+              </button>
+            </form>
+
+            <div class="flex items-center justify-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-[11px] font-semibold text-slate-600">
+              <span class="text-emerald-600">🔒</span>
+              <span>One-time login — stays signed in automatically</span>
+            </div>
           </div>
 
           <p class="text-[11px] text-center text-sky-100/75 font-medium">
-            Exclusively for Admin-registered Fixfly Service Engineers
+            Need your 4-digit PIN? Contact Fixfly Admin.
           </p>
         </div>
       </div>
@@ -2073,9 +2064,25 @@
           ` : ''}
         </section>
 
-        <!-- Action Buttons (100% Admin-Parity Complete / Reschedule / Cancel) -->
+        <!-- Action Buttons (Accept Task to stop ringing + 100% Admin-Parity Complete / Reschedule / Cancel) -->
         ${canAct ? `
-          <section class="bg-white rounded-3xl p-4 border border-slate-200/90 shadow-sm space-y-3">
+          <section class="bg-white rounded-3xl p-4 border ${(!t.vendorAcceptedAt || t.needsAcceptance) ? 'border-amber-300 ring-2 ring-amber-400/20' : 'border-slate-200/90'} shadow-sm space-y-3">
+            ${(!t.vendorAcceptedAt || t.needsAcceptance) ? `
+              <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="font-extrabold text-amber-900">🔔 Waiting for your acceptance</span>
+                  <span class="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">Phone Ring Active</span>
+                </div>
+                <button type="button" id="vt-accept-btn" data-accept-task="${esc(t.id)}" ${state.acceptingTaskId === t.id ? 'disabled' : ''} class="vendor-card-tap w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 cursor-pointer">
+                  ${state.acceptingTaskId === t.id ? 'Accepting Task...' : '✓ Accept Task & Stop Ring'}
+                </button>
+              </div>
+            ` : `
+              <div class="flex items-center justify-between text-xs bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-emerald-800 font-bold">
+                <span>✓ Task Accepted by You</span>
+                <span>${esc(fmtDateTime(t.vendorAcceptedAt))}</span>
+              </div>
+            `}
             <p class="text-xs font-extrabold text-brandNavy">Task Actions</p>
             <button type="button" id="vt-complete-btn" class="vendor-card-tap w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20">
               ✓ Complete Task &amp; Generate Invoice
@@ -2213,172 +2220,145 @@
     }
   }
 
-  async function requestWhatsappOtp(phoneRaw) {
-    const phone10 = sanitizePhone10Input(phoneRaw);
-    if (phone10.length !== 10) {
-      state.errorMessage = 'Please enter a valid 10-digit registered mobile number.';
+  async function submitVendorPinLogin(phoneRaw, pinRaw) {
+    const loginId = sanitizePhone10Input(phoneRaw || state.loginAuth.phone10);
+    const pin = String(pinRaw || (state.loginAuth.pinDigits || []).join('')).replace(/\D+/g, '');
+    if (loginId.length !== 10) {
+      state.errorMessage = 'Please enter your 10-digit registered mobile number.';
       render();
       return;
     }
-    state.loginAuth.phone10 = phone10;
-    state.loginAuth.sendingOtp = true;
-    state.errorMessage = '';
-    render();
-    try {
-      const data = await apiRequest('/api/vendor', {
-        method: 'POST',
-        body: { action: 'request_otp', phone: phone10 }
-      });
-      state.loginAuth.sendingOtp = false;
-      state.loginAuth.step = 'verify';
-      state.loginAuth.maskedPhone = data.maskedPhone || `+91 ${formatPhone10Pretty(phone10)}`;
-      state.loginAuth.engineerFirstName = data.engineerFirstName || 'Engineer';
-      state.loginAuth.otpDigits = ['', '', '', '', '', ''];
-      state.loginAuth.shakeOtp = false;
-      state.errorMessage = '';
-      startOtpResendTimer(data.resendAfterSeconds || 20);
-      render();
-      showToast('WhatsApp OTP sent! Enter the 6-digit code to login.', 'success');
-      setTimeout(() => {
-        const firstBox = document.querySelector('.vl-otp-box[data-otp-index="0"]');
-        if (firstBox) firstBox.focus();
-      }, 60);
-    } catch (err) {
-      state.loginAuth.sendingOtp = false;
-      state.errorMessage = err.message || 'Could not send WhatsApp OTP. Please try again.';
-      render();
+    if (!/^\d{4}$/.test(pin) || state.loginAuth.submitting) {
+      if (!/^\d{4}$/.test(pin)) {
+        state.errorMessage = 'Please enter your 4-digit numeric PIN.';
+        render();
+      }
+      return;
     }
-  }
 
-  async function verifyVendorOtpAuto(otpCode) {
-    const cleanOtp = String(otpCode || '').replace(/\D+/g, '');
-    const phone10 = sanitizePhone10Input(state.loginAuth.phone10);
-    if (cleanOtp.length !== 6 || phone10.length !== 10 || state.loginAuth.verifyingOtp) return;
-
-    state.loginAuth.verifyingOtp = true;
-    state.loginAuth.shakeOtp = false;
+    state.loginAuth.phone10 = loginId;
+    state.loginAuth.submitting = true;
+    state.loginAuth.shakePin = false;
     state.errorMessage = '';
     render();
     try {
       const data = await apiRequest('/api/vendor', {
         method: 'POST',
-        body: { action: 'verify_otp', phone: phone10, otp: cleanOtp }
+        body: { action: 'login', loginId, pin }
       });
-      stopOtpResendTimer();
-      state.loginAuth.verifyingOtp = false;
+      state.loginAuth.submitting = false;
       state.engineer = data.engineer;
-      persistSession(data.token, phone10, data.engineer && data.engineer.name);
+      persistSession(data.token, loginId, data.engineer && data.engineer.name);
       resetLoginAuthState(true);
       await loadHomeNewTasks(false);
       showToast(`Welcome, ${(data.engineer && data.engineer.name) || 'Engineer'}!`, 'success');
     } catch (err) {
-      state.loginAuth.verifyingOtp = false;
-      state.loginAuth.otpDigits = ['', '', '', '', '', ''];
-      state.loginAuth.shakeOtp = true;
-      state.errorMessage = err.message || 'Incorrect OTP. Please try again.';
+      state.loginAuth.submitting = false;
+      state.loginAuth.pinDigits = ['', '', '', ''];
+      state.loginAuth.shakePin = true;
+      state.errorMessage = err.message || 'Invalid mobile number or 4-digit PIN.';
       render();
       setTimeout(() => {
-        state.loginAuth.shakeOtp = false;
-        const firstBox = document.querySelector('.vl-otp-box[data-otp-index="0"]');
+        state.loginAuth.shakePin = false;
+        const firstBox = document.querySelector('.vl-pin-box[data-pin-index="0"]');
         if (firstBox) firstBox.focus();
       }, 360);
     }
   }
 
   function bindLoginEvents() {
-    // 1) Step 1: Strict 10-digit phone number input & live button state
     const phoneInput = document.getElementById('vl-phone-input');
-    const sendBtn = document.getElementById('vl-send-otp-btn');
+    const submitBtn = document.getElementById('vl-pin-submit-btn');
     const counterEl = document.getElementById('vl-digit-counter');
+    const pinBoxes = Array.from(document.querySelectorAll('.vl-pin-box'));
+
+    const syncPinLoginReadyUi = () => {
+      const cleanPhone = sanitizePhone10Input(phoneInput ? phoneInput.value : state.loginAuth.phone10);
+      if (phoneInput && phoneInput.value !== cleanPhone) phoneInput.value = cleanPhone;
+      state.loginAuth.phone10 = cleanPhone;
+      if (counterEl) {
+        counterEl.textContent = cleanPhone.length === 10 ? '✓ 10/10' : `${cleanPhone.length}/10`;
+        counterEl.className = `text-[11px] font-extrabold px-2 py-0.5 rounded-full ${cleanPhone.length === 10 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`;
+      }
+      const fullPin = (state.loginAuth.pinDigits || []).join('');
+      const ready = cleanPhone.length === 10 && /^\d{4}$/.test(fullPin) && !state.loginAuth.submitting;
+      if (submitBtn) {
+        submitBtn.disabled = !ready;
+        submitBtn.className = `w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition active:scale-[0.985] ${ready ? 'bg-gradient-to-r from-brandBlue to-brandSky text-white shadow-lg shadow-blue-600/30 hover:brightness-105 cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`;
+      }
+      return { cleanPhone, fullPin, ready };
+    };
+
     if (phoneInput) {
-      const syncPhoneUi = () => {
-        const clean = sanitizePhone10Input(phoneInput.value);
-        if (phoneInput.value !== clean) phoneInput.value = clean;
-        state.loginAuth.phone10 = clean;
-        const ready = clean.length === 10 && !state.loginAuth.sendingOtp;
-        if (counterEl) {
-          counterEl.textContent = clean.length === 10 ? '✓ 10/10' : `${clean.length}/10`;
-          counterEl.className = `text-[11px] font-extrabold px-2 py-0.5 rounded-full ${clean.length === 10 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`;
+      phoneInput.addEventListener('input', () => {
+        const { cleanPhone } = syncPinLoginReadyUi();
+        if (cleanPhone.length === 10 && pinBoxes.length === 4 && !state.loginAuth.pinDigits[0]) {
+          pinBoxes[0].focus();
         }
-        if (sendBtn) {
-          sendBtn.disabled = !ready;
-          sendBtn.className = `w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition active:scale-[0.985] ${ready ? 'bg-gradient-to-r from-[#1FA855] to-[#128C7E] text-white shadow-lg shadow-emerald-600/30 hover:brightness-105 cursor-pointer' : 'bg-slate-200 text-slate-400 cursor-not-allowed'}`;
-        }
-      };
-      phoneInput.addEventListener('input', syncPhoneUi);
+      });
       phoneInput.addEventListener('paste', (ev) => {
         const pasted = (ev.clipboardData || window.clipboardData)?.getData('text') || '';
         const clean = sanitizePhone10Input(pasted);
         if (clean) {
           ev.preventDefault();
           phoneInput.value = clean;
-          syncPhoneUi();
+          syncPinLoginReadyUi();
         }
       });
     }
 
-    const phoneForm = document.getElementById('vendor-otp-phone-form');
-    if (phoneForm) {
-      phoneForm.addEventListener('submit', (ev) => {
-        ev.preventDefault();
-        const val = phoneInput ? phoneInput.value : state.loginAuth.phone10;
-        requestWhatsappOtp(val);
-      });
-    }
-
-    // 2) Step 2: 6-digit OTP boxes with auto-advance, paste & INSTANT auto-verify
-    const otpBoxes = Array.from(document.querySelectorAll('.vl-otp-box'));
-    if (otpBoxes.length === 6) {
-      const updateBoxStylesAndCheckAutoVerify = () => {
-        otpBoxes.forEach((b, i) => {
+    if (pinBoxes.length === 4) {
+      const updateBoxStylesAndCheckAutoLogin = () => {
+        pinBoxes.forEach((b, i) => {
           const v = (b.value || '').replace(/\D+/g, '').slice(0, 1);
           b.value = v;
-          state.loginAuth.otpDigits[i] = v;
+          state.loginAuth.pinDigits[i] = v;
           b.classList.toggle('is-filled', Boolean(v));
         });
-        const fullCode = state.loginAuth.otpDigits.join('');
-        if (fullCode.length === 6) {
-          verifyVendorOtpAuto(fullCode);
+        const { cleanPhone, fullPin, ready } = syncPinLoginReadyUi();
+        if (ready && cleanPhone.length === 10 && fullPin.length === 4) {
+          submitVendorPinLogin(cleanPhone, fullPin);
         }
       };
 
-      otpBoxes.forEach((box, idx) => {
+      pinBoxes.forEach((box, idx) => {
         box.addEventListener('input', () => {
           const digits = (box.value || '').replace(/\D+/g, '');
           if (digits.length > 1) {
-            // Auto-fill across remaining boxes (e.g. Android keyboard OTP suggestion)
-            for (let k = 0; k < digits.length && idx + k < 6; k++) {
-              otpBoxes[idx + k].value = digits[k];
+            for (let k = 0; k < digits.length && idx + k < 4; k++) {
+              pinBoxes[idx + k].value = digits[k];
             }
-            const nextIdx = Math.min(5, idx + digits.length);
-            otpBoxes[nextIdx].focus();
-            updateBoxStylesAndCheckAutoVerify();
+            const nextIdx = Math.min(3, idx + digits.length);
+            pinBoxes[nextIdx].focus();
+            updateBoxStylesAndCheckAutoLogin();
             return;
           }
           box.value = digits.slice(0, 1);
-          if (box.value && idx < 5) {
-            otpBoxes[idx + 1].focus();
+          if (box.value && idx < 3) {
+            pinBoxes[idx + 1].focus();
           }
-          updateBoxStylesAndCheckAutoVerify();
+          updateBoxStylesAndCheckAutoLogin();
         });
 
         box.addEventListener('keydown', (ev) => {
           if (ev.key === 'Backspace') {
             if (box.value) {
               box.value = '';
-              state.loginAuth.otpDigits[idx] = '';
+              state.loginAuth.pinDigits[idx] = '';
               box.classList.remove('is-filled');
+              syncPinLoginReadyUi();
             } else if (idx > 0) {
-              otpBoxes[idx - 1].value = '';
-              state.loginAuth.otpDigits[idx - 1] = '';
-              otpBoxes[idx - 1].classList.remove('is-filled');
-              otpBoxes[idx - 1].focus();
+              pinBoxes[idx - 1].value = '';
+              state.loginAuth.pinDigits[idx - 1] = '';
+              pinBoxes[idx - 1].classList.remove('is-filled');
+              pinBoxes[idx - 1].focus();
+              syncPinLoginReadyUi();
             }
             ev.preventDefault();
           } else if (ev.key === 'ArrowLeft' && idx > 0) {
-            otpBoxes[idx - 1].focus();
-          } else if (ev.key === 'ArrowRight' && idx < 5) {
-            otpBoxes[idx + 1].focus();
+            pinBoxes[idx - 1].focus();
+          } else if (ev.key === 'ArrowRight' && idx < 3) {
+            pinBoxes[idx + 1].focus();
           }
         });
 
@@ -2386,13 +2366,13 @@
           const pasted = ((ev.clipboardData || window.clipboardData)?.getData('text') || '').replace(/\D+/g, '');
           if (!pasted) return;
           ev.preventDefault();
-          const start = pasted.length >= 6 ? 0 : idx;
-          for (let k = 0; k < pasted.length && start + k < 6; k++) {
-            otpBoxes[start + k].value = pasted[k];
+          const start = pasted.length >= 4 ? 0 : idx;
+          for (let k = 0; k < pasted.length && start + k < 4; k++) {
+            pinBoxes[start + k].value = pasted[k];
           }
-          const focusIdx = Math.min(5, start + pasted.length);
-          otpBoxes[focusIdx].focus();
-          updateBoxStylesAndCheckAutoVerify();
+          const focusIdx = Math.min(3, start + pasted.length);
+          pinBoxes[focusIdx].focus();
+          updateBoxStylesAndCheckAutoLogin();
         });
 
         box.addEventListener('focus', () => {
@@ -2401,99 +2381,21 @@
       });
     }
 
-    const changePhoneBtn = document.getElementById('vl-change-phone-btn');
-    if (changePhoneBtn) {
-      changePhoneBtn.addEventListener('click', () => {
-        stopOtpResendTimer();
-        state.loginAuth.step = 'phone';
-        state.loginAuth.otpDigits = ['', '', '', '', '', ''];
-        state.errorMessage = '';
-        render();
-        setTimeout(() => {
-          const inp = document.getElementById('vl-phone-input');
-          if (inp) inp.focus();
-        }, 40);
-      });
-    }
-
-    const resendBtn = document.getElementById('vl-resend-otp-btn');
-    if (resendBtn) {
-      resendBtn.addEventListener('click', () => {
-        if (state.loginAuth.resendSeconds > 0 || state.loginAuth.sendingOtp) return;
-        requestWhatsappOtp(state.loginAuth.phone10);
-      });
-    }
-
-    // 3) Mode toggle & optional Password Login fallback
-    const switchPwBtn = document.getElementById('vl-switch-pw-btn');
-    if (switchPwBtn) {
-      switchPwBtn.addEventListener('click', () => {
-        stopOtpResendTimer();
-        state.loginAuth.mode = 'password';
-        state.errorMessage = '';
+    const togglePinBtn = document.getElementById('vl-toggle-pin');
+    if (togglePinBtn) {
+      togglePinBtn.addEventListener('click', () => {
+        state.loginAuth.showPin = !state.loginAuth.showPin;
         render();
       });
     }
 
-    const switchOtpBtn = document.getElementById('vl-switch-otp-btn');
-    if (switchOtpBtn) {
-      switchOtpBtn.addEventListener('click', () => {
-        state.loginAuth.mode = 'otp';
-        state.loginAuth.step = 'phone';
-        state.errorMessage = '';
-        render();
-      });
-    }
-
-    const pwPhoneInput = document.getElementById('vl-pw-phone');
-    if (pwPhoneInput) {
-      pwPhoneInput.addEventListener('input', () => {
-        const clean = sanitizePhone10Input(pwPhoneInput.value);
-        if (pwPhoneInput.value !== clean) pwPhoneInput.value = clean;
-        state.loginAuth.phone10 = clean;
-      });
-    }
-
-    const toggleBtn = document.getElementById('vl-toggle-pw');
-    const pwInput = document.getElementById('vl-password');
-    if (toggleBtn && pwInput) {
-      toggleBtn.addEventListener('click', () => {
-        pwInput.type = pwInput.type === 'password' ? 'text' : 'password';
-      });
-    }
-
-    const pwForm = document.getElementById('vendor-password-form');
-    if (pwForm) {
-      pwForm.addEventListener('submit', async (ev) => {
+    const pinForm = document.getElementById('vendor-pin-login-form');
+    if (pinForm) {
+      pinForm.addEventListener('submit', (ev) => {
         ev.preventDefault();
-        const loginId = sanitizePhone10Input(pwPhoneInput ? pwPhoneInput.value : '');
-        const password = pwInput ? pwInput.value : '';
-        const btn = document.getElementById('vl-pw-submit-btn');
-        if (loginId.length !== 10) {
-          state.errorMessage = 'Please enter a valid 10-digit registered mobile number.';
-          render();
-          return;
-        }
-        if (!password) return;
-        if (btn) {
-          btn.disabled = true;
-          btn.textContent = 'Signing in...';
-        }
-        state.errorMessage = '';
-        try {
-          const data = await apiRequest('/api/vendor', {
-            method: 'POST',
-            body: { action: 'login', loginId, password }
-          });
-          state.engineer = data.engineer;
-          persistSession(data.token, loginId, data.engineer && data.engineer.name);
-          resetLoginAuthState(true);
-          await loadHomeNewTasks(false);
-          showToast(`Welcome, ${(data.engineer && data.engineer.name) || 'Engineer'}!`, 'success');
-        } catch (err) {
-          state.errorMessage = err.message || 'Sign in failed.';
-          render();
-        }
+        const phoneVal = phoneInput ? phoneInput.value : state.loginAuth.phone10;
+        const pinVal = (state.loginAuth.pinDigits || []).join('');
+        submitVendorPinLogin(phoneVal, pinVal);
       });
     }
   }
@@ -2525,6 +2427,13 @@
     document.querySelectorAll('.vt-open-btn').forEach(btn => {
       btn.addEventListener('click', () => openTaskDetail(btn.getAttribute('data-open-task')));
     });
+    document.querySelectorAll('.vt-accept-btn').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const tid = btn.getAttribute('data-accept-task');
+        if (tid) acceptAssignedTask(tid);
+      });
+    });
   }
 
   function bindHomeEvents() {
@@ -2533,10 +2442,17 @@
   }
 
   function bindRingingBannerEvents() {
+    const bannerAccept = document.getElementById('vr-banner-accept');
+    if (bannerAccept) {
+      bannerAccept.addEventListener('click', () => {
+        const taskId = bannerAccept.getAttribute('data-accept-task');
+        if (taskId) acceptAssignedTask(taskId);
+      });
+    }
+
     const bannerOpen = document.getElementById('vr-banner-open');
     if (bannerOpen) {
       bannerOpen.addEventListener('click', () => {
-        silenceAllRinging(true);
         const taskId = bannerOpen.getAttribute('data-task-id');
         if (taskId) openTaskDetail(taskId);
         else loadHomeNewTasks(false);
@@ -2578,9 +2494,10 @@
           startWebRingtone({
             latestTaskId: '',
             latestBookingCode: 'TEST-RING',
+            reason: 'test',
             customerName: 'Fixfly Ring Test',
             deviceSummary: 'Incoming Task Alert Preview',
-            issueSummary: 'Tap Silence Ring to stop. Live assignment ringing is ready!'
+            issueSummary: 'Tap Silence Ring to stop preview. Real assignments ring until accepted!'
           }, 12000);
         }
       });
@@ -2593,6 +2510,8 @@
   function bindTaskDetailEvents() {
     const t = state.selectedTask;
     if (!t) return;
+    const acceptBtn = document.getElementById('vt-accept-btn');
+    if (acceptBtn) acceptBtn.addEventListener('click', () => acceptAssignedTask(t.id));
     const compBtn = document.getElementById('vt-complete-btn');
     if (compBtn) compBtn.addEventListener('click', () => openCompleteModal(t));
     const reschedBtn = document.getElementById('vt-reschedule-btn');
@@ -2629,6 +2548,9 @@
     handleBack() {
       return navigateBack() ? 'handled' : 'root';
     },
+    acceptTask(bookingId) {
+      return acceptAssignedTask(bookingId);
+    },
     onNativeRingStateChanged(isRinging, alertJson) {
       let parsed = null;
       if (alertJson) {
@@ -2639,6 +2561,9 @@
         if (Number(parsed.signalVersion) > cur) {
           writeLastSignalVersion(Number(parsed.signalVersion));
         }
+      }
+      if (parsed && Array.isArray(parsed.pendingAcceptTasks)) {
+        state.pendingAcceptTasks = parsed.pendingAcceptTasks;
       }
       state.nativeRing = {
         isRinging: Boolean(isRinging),
@@ -2654,7 +2579,6 @@
     },
     onNativeTaskAlert(taskId, openNewTasks) {
       if (!state.token) return;
-      silenceAllRinging(true);
       if (taskId) {
         loadHomeNewTasks(true);
         openTaskDetail(String(taskId));
@@ -2669,6 +2593,13 @@
     ['pointerdown', 'touchstart', 'click'].forEach(evt => {
       document.addEventListener(evt, unlockWebAudio, { passive: true });
     });
+
+    try {
+      const qsTask = new URLSearchParams(window.location.search).get('task');
+      if (qsTask && String(qsTask).trim()) {
+        state.pendingDeepLinkTaskId = String(qsTask).trim();
+      }
+    } catch (_) {}
 
     const closeBtn = document.getElementById('vendor-modal-close-btn');
     if (closeBtn) closeBtn.addEventListener('click', closeModal);

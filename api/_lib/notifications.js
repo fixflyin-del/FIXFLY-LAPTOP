@@ -13,7 +13,8 @@ const {
   formatInr,
   formatDisplayDate,
   normalizePhone,
-  normalizeEmail
+  normalizeEmail,
+  getAppBaseUrl
 } = require('./config');
 
 let nodemailer = null;
@@ -301,7 +302,8 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
         content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content
       }));
     }
-    const resp = await fetch('https://api.resend.com/emails', {
+    const resendEndpoint = process.env.RESEND_API_ENDPOINT_OVERRIDE || 'https://api.resend.com/emails';
+    const resp = await fetch(resendEndpoint, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${cfg.resendApiKey}`,
@@ -1535,6 +1537,278 @@ async function updateNotificationDeliveryStatus({ providerMessageId, deliverySta
   return db.setDoc('notificationLogs', target.id, patch, true);
 }
 
+function buildEngineerAssignmentEmailHtml({
+  engineerName = 'Engineer',
+  code = '',
+  customerName = 'Customer',
+  deviceLabel = 'Laptop / Computer',
+  issueSummary = 'Service / Inspection',
+  slotLabel = 'Flexible / Earliest Available',
+  serviceAddress = '',
+  adminNote = '',
+  viewTaskUrl = 'https://fixfly.in/vendor'
+}) {
+  const safeUrl = viewTaskUrl || 'https://fixfly.in/vendor';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>New Task Assigned: ${escapeHtml(code)}</title>
+  <style>
+    @keyframes fixflyShimmer {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .fixfly-accent-bar {
+      background: linear-gradient(90deg, #36BDF5, #0879D1, #10B981, #36BDF5);
+      background-size: 260% 100%;
+      animation: fixflyShimmer 5s ease infinite;
+    }
+    @media only screen and (max-width: 600px) {
+      .fixfly-wrap { margin: 8px auto !important; border-radius: 18px !important; }
+      .fixfly-pad { padding: 20px 18px !important; }
+    }
+  </style>
+</head>
+<body style="margin:0;padding:12px;background:#EEF3F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF3F9;">
+    <tr>
+      <td align="center">
+        <table role="presentation" class="fixfly-wrap" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:16px auto;background:#FFFFFF;border-radius:24px;border:1px solid #DCE5F2;overflow:hidden;box-shadow:0 16px 40px rgba(16,36,62,0.10);">
+          <tr>
+            <td class="fixfly-accent-bar" style="height:5px;background:linear-gradient(90deg,#36BDF5,#0879D1,#10B981);font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td class="fixfly-pad" style="background:linear-gradient(135deg,#0B192C 0%,#10243E 58%,#084C8D 100%);padding:24px 28px 26px;color:#FFFFFF;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="background:#FFFFFF;border-radius:12px;padding:5px 10px;">
+                          <img src="https://fixfly.in/fixfly-logo.png" alt="Fixfly" height="28" style="display:block;height:28px;width:auto;border:0;">
+                        </td>
+                        <td style="padding-left:10px;">
+                          <div style="font-size:11px;font-weight:800;letter-spacing:1.2px;color:#36BDF5;text-transform:uppercase;">FIXFLY VENDOR DISPATCH</div>
+                          <div style="font-size:10px;color:#CBD5E1;margin-top:1px;">Engineer Task Assignment</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.45);border-radius:999px;padding:5px 12px;font-size:11px;font-weight:800;color:#ECFDF5;white-space:nowrap;">
+                      🔔 New Task
+                    </span>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin-top:20px;padding-top:18px;border-top:1px solid rgba(255,255,255,0.12);">
+                <div style="font-size:10px;font-weight:800;letter-spacing:1.4px;color:#7DD3FC;text-transform:uppercase;margin-bottom:6px;">🛠️ &nbsp;NEW SERVICE ASSIGNMENT</div>
+                <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:800;color:#FFFFFF;">New Task Assigned: ${escapeHtml(code)}</h1>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td class="fixfly-pad" style="padding:26px 28px 24px;font-size:14px;line-height:1.65;color:#1E293B;">
+              <p style="margin:0 0 10px;font-size:15px;">Hello <strong style="color:#0B192C;">${escapeHtml(engineerName || 'Engineer')}</strong>,</p>
+              <p style="margin:0 0 20px;color:#475569;font-size:14px;">Fixfly Admin has assigned a new service task to you. Open the Fixfly Vendor App right away and tap <strong>Accept Task</strong> to confirm your visit.</p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:16px;margin-bottom:20px;overflow:hidden;">
+                <tr>
+                  <td style="padding:12px 16px;background:#F1F5F9;border-bottom:1px solid #E2E8F0;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="font-size:11px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:0.7px;">Assigned Task Details</td>
+                        <td align="right">
+                          <span style="display:inline-block;background:#10243E;color:#FFFFFF;font-family:'SFMono-Regular',Consolas,monospace;font-size:12px;font-weight:800;padding:4px 10px;border-radius:8px;">${escapeHtml(code)}</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;">
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;width:36%;vertical-align:top;">Customer Name</td>
+                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;">${escapeHtml(customerName || 'Customer')}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Device / Model</td>
+                        <td style="padding:6px 0;color:#0879D1;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(deviceLabel)}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Issue Reported</td>
+                        <td style="padding:6px 0;color:#334155;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(issueSummary)}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Visit Schedule</td>
+                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(slotLabel)}</td>
+                      </tr>
+                      ${serviceAddress ? `
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Service Address</td>
+                        <td style="padding:6px 0;color:#0F172A;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(serviceAddress)}</td>
+                      </tr>` : ''}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              ${adminNote ? `
+              <div style="margin:0 0 20px;padding:12px 14px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:14px;">
+                <div style="font-size:10px;font-weight:800;color:#1D4ED8;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:4px;">📌 Admin Instruction</div>
+                <div style="font-size:13px;font-weight:600;color:#0F172A;">${escapeHtml(adminNote)}</div>
+              </div>` : ''}
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 10px;">
+                <tr>
+                  <td align="center">
+                    <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background:linear-gradient(135deg,#0879D1 0%,#36BDF5 100%);color:#FFFFFF;text-decoration:none;font-weight:800;font-size:14px;letter-spacing:0.2px;padding:14px 32px;border-radius:14px;box-shadow:0 8px 20px rgba(8,121,209,0.28);">
+                      View Task &amp; Accept Now →
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#0B192C;padding:18px 24px;text-align:center;color:#94A3B8;font-size:12px;line-height:1.6;">
+              <div style="color:#FFFFFF;font-weight:800;font-size:13px;margin-bottom:4px;">Fixfly Innovations Pvt. Ltd. — <span style="color:#36BDF5;">Vendor Dispatch</span></div>
+              <div>Dispatch Desk: <a href="tel:+919931354354" style="color:#E2E8F0;text-decoration:none;font-weight:700;">+91 99313 54354</a> &nbsp;•&nbsp; <a href="https://fixfly.in/vendor" style="color:#36BDF5;text-decoration:none;font-weight:700;">Open Vendor Portal</a></div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+function buildEngineerWhatsappSharePayload({ booking, engineer, adminNote = '', viewTaskUrl = '' }) {
+  const b = booking || {};
+  const eng = engineer || {};
+  const engName = String(eng.name || b.assignedEngineerName || 'Engineer').trim();
+  const code = String(b.bookingCode || '').trim();
+  const deviceLabel = [b.deviceCategory, b.deviceModel].filter(Boolean).join(' — ') || 'Computer / Laptop';
+  const issueText = String(b.issueSummary || 'General service / inspection').trim();
+  const dateLabel = b.preferredDate
+    ? formatDisplayDate(b.preferredDate)
+    : (b.preferredDateLabel || 'Flexible / Earliest Available');
+  const slotLabel = b.preferredTime ? `${dateLabel} (${b.preferredTime})` : dateLabel;
+  const address = String(b.serviceAddress || 'As on task card').trim();
+  const noteStr = String(adminNote || b.adminAssignmentNote || '').trim();
+  const link = viewTaskUrl || (b.id ? `https://fixfly.in/vendor?task=${encodeURIComponent(b.id)}` : 'https://fixfly.in/vendor');
+
+  const lines = [
+    `*Fixfly New Task Assigned* 🛠️`,
+    `Hello *${engName}*, a new service task has been assigned to you:`,
+    ``,
+    `*Booking ID:* ${code}`,
+    `*Customer:* ${b.customerName || 'Customer'}`,
+    `*Device:* ${deviceLabel}`,
+    `*Issue:* ${issueText}`,
+    `*Schedule:* ${slotLabel}`,
+    `*Address:* ${address}`
+  ];
+  if (noteStr) lines.push(`*Admin Note:* ${noteStr}`);
+  lines.push(``);
+  lines.push(`👉 *View & Accept Task:*`);
+  lines.push(link);
+
+  const whatsappText = lines.join('\n');
+  const phoneNorm = normalizePhone(eng.phone || eng.loginId || b.assignedEngineerPhoneShared || '');
+  const whatsappUrl = phoneNorm.e164
+    ? buildManualWhatsappUrl(phoneNorm.e164, whatsappText)
+    : `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
+
+  return {
+    engineerPhone: String(eng.phone || eng.loginId || '').trim(),
+    engineerPhoneE164: phoneNorm.e164 || '',
+    whatsappText,
+    whatsappUrl
+  };
+}
+
+async function sendEngineerAssignmentEmail({ booking, engineer, adminNote = '', req = null }) {
+  const b = booking || {};
+  const eng = engineer || {};
+  const baseUrl = req ? getAppBaseUrl(req) : 'https://fixfly.in';
+  const viewTaskUrl = `${String(baseUrl).replace(/\/$/, '')}/vendor${b.id ? `?task=${encodeURIComponent(b.id)}` : ''}`;
+  const engEmail = normalizeEmail(eng.email || '');
+  const waShare = buildEngineerWhatsappSharePayload({
+    booking: b,
+    engineer: eng,
+    adminNote,
+    viewTaskUrl
+  });
+
+  const deviceLabel = [b.deviceCategory, b.deviceModel].filter(Boolean).join(' — ') || 'Computer / Laptop';
+  const dateLabel = b.preferredDate
+    ? formatDisplayDate(b.preferredDate)
+    : (b.preferredDateLabel || 'Flexible / Earliest Available');
+  const slotLabel = b.preferredTime ? `${dateLabel} (${b.preferredTime})` : dateLabel;
+  const issueSummary = String(b.issueSummary || 'General service / inspection').trim();
+  const noteStr = String(adminNote || b.adminAssignmentNote || '').trim();
+  const code = String(b.bookingCode || '').trim();
+
+  if (!engEmail) {
+    return Object.assign({
+      status: 'skipped',
+      reason: 'Engineer email address is not set in Engineers & Staff.',
+      to: '',
+      viewTaskUrl
+    }, waShare);
+  }
+
+  const subject = `New Task Assigned: ${code} — ${deviceLabel} | Fixfly Vendor`;
+  const text = [
+    `Hello ${eng.name || 'Engineer'},`,
+    `You have been assigned Fixfly task ${code}.`,
+    `Customer: ${b.customerName || 'Customer'}`,
+    `Device: ${deviceLabel}`,
+    `Issue: ${issueSummary}`,
+    `Schedule: ${slotLabel}`,
+    b.serviceAddress ? `Address: ${b.serviceAddress}` : '',
+    noteStr ? `Admin Note: ${noteStr}` : '',
+    `View & Accept Task: ${viewTaskUrl}`
+  ].filter(Boolean).join('\n');
+
+  const html = buildEngineerAssignmentEmailHtml({
+    engineerName: eng.name || 'Engineer',
+    code,
+    customerName: b.customerName || 'Customer',
+    deviceLabel,
+    issueSummary,
+    slotLabel,
+    serviceAddress: b.serviceAddress || '',
+    adminNote: noteStr,
+    viewTaskUrl
+  });
+
+  const emailRes = await dispatchEmail({
+    bookingId: b.id || null,
+    templateKey: 'engineer_task_assigned',
+    to: engEmail,
+    subject,
+    html,
+    text
+  });
+
+  return Object.assign({
+    status: emailRes.status,
+    error: emailRes.error || emailRes.reason || '',
+    reason: emailRes.reason || '',
+    to: engEmail,
+    subject,
+    messageId: emailRes.providerMessageId || '',
+    viewTaskUrl
+  }, waShare);
+}
+
 module.exports = {
   buildManualWhatsappUrl,
   resolveCanonicalTemplateKey,
@@ -1550,5 +1824,8 @@ module.exports = {
   retryNotificationLog,
   notifyBookingEvent,
   sendTestNotification,
-  updateNotificationDeliveryStatus
+  updateNotificationDeliveryStatus,
+  buildEngineerAssignmentEmailHtml,
+  buildEngineerWhatsappSharePayload,
+  sendEngineerAssignmentEmail
 };

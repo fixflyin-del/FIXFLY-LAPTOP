@@ -59,10 +59,12 @@ object VendorRingManager {
   fun startRinging(
     context: Context,
     signal: VendorAlertSignal,
-    durationMs: Long = MAX_RING_DURATION_MS
+    durationMs: Long = MAX_RING_DURATION_MS,
+    persistentUntilAccepted: Boolean = signal.ringPending && signal.reason != "test"
   ) {
     val appContext = context.applicationContext
     val clampedDuration = durationMs.coerceIn(5_000L, 90_000L)
+    val wakeLockDuration = if (persistentUntilAccepted) 30 * 60_000L else (clampedDuration + 5_000L)
     synchronized(lock) {
       stopPlaybackLocked()
       if (signal.signalVersion > lastRungSignalVersion) {
@@ -71,15 +73,18 @@ object VendorRingManager {
       _activeAlert.value = signal
       _isRinging.value = true
 
-      acquireWakeLockLocked(appContext, clampedDuration + 5_000L)
+      acquireWakeLockLocked(appContext, wakeLockDuration)
       startRingtoneAudioLocked(appContext)
       startVibrationLocked(appContext)
 
-      val stopTask = Runnable {
-        stopRinging(appContext, clearAlertBanner = false)
+      // Real assigned tasks ring continuously until engineer accepts! Only test rings auto-stop.
+      if (!persistentUntilAccepted) {
+        val stopTask = Runnable {
+          stopRinging(appContext, clearAlertBanner = false)
+        }
+        autoStopRunnable = stopTask
+        mainHandler.postDelayed(stopTask, clampedDuration)
       }
-      autoStopRunnable = stopTask
-      mainHandler.postDelayed(stopTask, clampedDuration)
     }
   }
 

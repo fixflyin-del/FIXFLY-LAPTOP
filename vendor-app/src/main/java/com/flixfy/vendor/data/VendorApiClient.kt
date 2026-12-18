@@ -115,7 +115,9 @@ class VendorApiClient private constructor(
     val json = executeRequest("GET", "/api/vendor?view=ping", token, null)
     val sigObj = json.optJSONObject("signal") ?: return@withContext null
     val ver = sigObj.optLong("signalVersion", 0L)
-    if (ver <= 0L) return@withContext null
+    val ringPending = sigObj.optBoolean("ringPending", false)
+    val pendingAcceptCount = sigObj.optInt("pendingAcceptCount", 0)
+    if (ver <= 0L && !ringPending) return@withContext null
     VendorAlertSignal(
       engineerId = sigObj.optString("engineerId", ""),
       latestTaskId = sigObj.optString("latestTaskId", ""),
@@ -125,8 +127,18 @@ class VendorApiClient private constructor(
       issueSummary = sigObj.optString("issueSummary", "New repair task assigned"),
       reason = sigObj.optString("reason", "assigned"),
       assignedAt = sigObj.optString("assignedAt", ""),
-      signalVersion = ver
+      signalVersion = ver,
+      ringPending = ringPending,
+      pendingAcceptCount = pendingAcceptCount
     )
+  }
+
+  suspend fun acceptTask(token: String, bookingId: String): VendorTask = withContext(Dispatchers.IO) {
+    val body = JSONObject()
+      .put("action", "accept_task")
+      .put("bookingId", bookingId.trim())
+    val json = executeRequest("POST", "/api/vendor", token, body)
+    parseTask(json.optJSONObject("task") ?: JSONObject())
   }
 
   suspend fun fetchDashboard(token: String): DashboardPayload = withContext(Dispatchers.IO) {
@@ -401,6 +413,8 @@ class VendorApiClient private constructor(
     updatedAt = o.optString("updatedAt", ""),
     completedAt = o.optString("completedAt", ""),
     cancelledAt = o.optString("cancelledAt", ""),
+    vendorAcceptedAt = o.optString("vendorAcceptedAt", ""),
+    needsAcceptance = o.optBoolean("needsAcceptance", false),
     serviceCharge = if (o.has("serviceCharge") && !o.isNull("serviceCharge")) o.optDouble("serviceCharge", 0.0) else null,
     sparePartsCharge = if (o.has("sparePartsCharge") && !o.isNull("sparePartsCharge")) o.optDouble("sparePartsCharge", 0.0) else null,
     finalBillingAmount = if (o.has("finalBillingAmount") && !o.isNull("finalBillingAmount")) o.optDouble("finalBillingAmount", 0.0) else null,

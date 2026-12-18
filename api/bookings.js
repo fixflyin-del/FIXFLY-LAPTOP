@@ -4,7 +4,7 @@ const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const storage = require('./_lib/storage');
 const { generateStandardInvoicePdfBuffer } = require('./_lib/pdf');
-const { notifyBookingEvent } = require('./_lib/notifications');
+const { notifyBookingEvent, sendEngineerAssignmentEmail } = require('./_lib/notifications');
 const {
   WARRANTY_BY_CODE,
   OPEN_STATUSES,
@@ -23,8 +23,45 @@ const {
   computeEngineerEarning,
   upsertEngineerEarningLedger,
   reverseEngineerEarningLedger,
-  emitEngineerAssignmentSignal
+  emitEngineerAssignmentSignal,
+  clearTaskFromEngineerSignal
 } = require('./_lib/vendorEarnings');
+
+async function dispatchEngineerTaskAssignment({ booking, engineer, adminNote = '', reason = 'assigned', req = null }) {
+  if (!booking || !booking.assignedEngineerId) return null;
+  let eng = engineer;
+  if (!eng || eng.id !== booking.assignedEngineerId) {
+    eng = await db.getDoc('engineers', booking.assignedEngineerId).catch(() => null);
+  }
+  await emitEngineerAssignmentSignal(booking, reason).catch(() => {});
+  if (!eng) return null;
+  try {
+    const res = await sendEngineerAssignmentEmail({ booking, engineer: eng, adminNote, req });
+    return {
+      engineerId: eng.id,
+      engineerName: eng.name || booking.assignedEngineerName || 'Engineer',
+      engineerPhone: res.engineerPhone || eng.phone || '',
+      engineerEmail: res.to || eng.email || '',
+      emailStatus: res.status || 'skipped',
+      emailError: res.error || res.reason || '',
+      viewTaskUrl: res.viewTaskUrl || '',
+      whatsappText: res.whatsappText || '',
+      whatsappUrl: res.whatsappUrl || ''
+    };
+  } catch (err) {
+    return {
+      engineerId: eng.id,
+      engineerName: eng.name || booking.assignedEngineerName || 'Engineer',
+      engineerPhone: eng.phone || '',
+      engineerEmail: eng.email || '',
+      emailStatus: 'failed',
+      emailError: err.message || 'Failed to send engineer assignment email.',
+      viewTaskUrl: '',
+      whatsappText: '',
+      whatsappUrl: ''
+    };
+  }
+}
 
 async function hydrateBooking(booking, { includePrivateAdmin = false, claimsByBookingId = null, invoicesById = null } = {}) {
   const [eventsRaw, itemsRaw, invoice, claimsRaw, privateNotesRaw] = await Promise.all([
@@ -489,9 +526,11 @@ module.exports = async function handler(req, res) {
         let assignedEngineerId = '';
         let assignedEngineerName = '';
         let assignedEngineerPhoneShared = '';
+        let assignedEngDoc = null;
         if (body.assignedEngineerId) {
           const eng = await db.getDoc('engineers', body.assignedEngineerId);
           if (eng) {
+            assignedEngDoc = eng;
             assignedEngineerId = eng.id;
             assignedEngineerName = eng.name || '';
             assignedEngineerPhoneShared = eng.phone || '';
@@ -535,6 +574,8 @@ module.exports = async function handler(req, res) {
           assignedEngineerId,
           assignedEngineerName,
           assignedEngineerPhoneShared,
+          adminAssignmentNote: body.adminAssignmentNote ? String(body.adminAssignmentNote).trim() : '',
+          vendorAcceptedAt: null,
           resolutionNote: '',
           cancellationReason: '',
           cancellationCustomerNote: '',
@@ -563,8 +604,15 @@ module.exports = async function handler(req, res) {
           createdAt: now
         });
 
+        let engineerNotification = null;
         if (booking.assignedEngineerId) {
-          await emitEngineerAssignmentSignal(booking, 'assigned_on_create').catch(() => {});
+          engineerNotification = await dispatchEngineerTaskAssignment({
+            booking,
+            engineer: assignedEngDoc,
+            adminNote: booking.adminAssignmentNote || '',
+            reason: 'assigned_on_create',
+            req
+          });
         }
 
         // Private internal admin notes MUST ONLY live in privateAdmin subcollection
@@ -627,7 +675,8 @@ module.exports = async function handler(req, res) {
           booking: hydrated,
           customer: Object.assign({}, customer, { created }),
           trackingUrl: accessLink.url,
-          notifications
+          notifications,
+          engineerNotification
         };
         if (source !== 'admin_manual') {
           payload.customerToken = customerToken;
@@ -755,8 +804,13 @@ module.exports = async function handler(req, res) {
           serviceWarrantyLabel: calc.serviceWarrantyLabel,
           serviceWarrantyStart: calc.serviceWarrantyStart,
           serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          vendorAcceptedAt: booking.vendorAcceptedAt || now,
           updatedAt: now
         }, true);
+
+        if (updatedBooking.assignedEngineerId) {
+          await clearTaskFromEngineerSignal(updatedBooking.assignedEngineerId, booking.id).catch(() => {});
+        }
 
         await upsertEngineerEarningLedger(updatedBooking, {
           serviceCharge: calc.serviceCharge,
@@ -1248,9 +1302,11 @@ module.exports = async function handler(req, res) {
         let assignedEngineerId = '';
         let assignedEngineerName = '';
         let assignedEngineerPhoneShared = '';
+        let assignedEngineerObj = null;
         if (body.assignedEngineerId) {
           const eng = await db.getDoc('engineers', body.assignedEngineerId);
           if (eng) {
+            assignedEngineerObj = eng;
             assignedEngineerId = eng.id;
             assignedEngineerName = eng.name || '';
             assignedEngineerPhoneShared = eng.phone || '';
@@ -1385,8 +1441,15 @@ module.exports = async function handler(req, res) {
           createdAt: now
         });
 
+        let engineerNotification = null;
         if (rescheduledBooking.assignedEngineerId) {
-          await emitEngineerAssignmentSignal(rescheduledBooking, 'assigned_on_create').catch(() => {});
+          engineerNotification = await dispatchEngineerTaskAssignment({
+            booking: rescheduledBooking,
+            engineer: assignedEngineerObj,
+            adminNote: body.adminAssignmentNote || reason,
+            reason: 'assigned_on_create',
+            req
+          });
         }
 
         if (body.internalNotes && String(body.internalNotes).trim()) {
@@ -1421,7 +1484,7 @@ module.exports = async function handler(req, res) {
         }, true);
 
         const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
-        const payload = { ok: true, booking: hydrated, customer, notifications };
+        const payload = { ok: true, booking: hydrated, customer, notifications, engineerNotification };
         if (idemKey) {
           await db.saveIdempotencyRecord('direct_reschedule:' + idemKey, payload);
         }
@@ -1607,6 +1670,10 @@ module.exports = async function handler(req, res) {
           updatedAt: now
         }, true);
 
+        if (booking.assignedEngineerId) {
+          await clearTaskFromEngineerSignal(booking.assignedEngineerId, booking.id).catch(() => {});
+        }
+
         await reverseEngineerEarningLedger(booking.id, `Task cancelled by Admin: ${cancellationReason}`);
 
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
@@ -1670,16 +1737,22 @@ module.exports = async function handler(req, res) {
           patch.status = body.status;
         }
         let engPhone = '';
+        let assignedEngObj = null;
         if (body.assignedEngineerId) {
           const eng = await db.getDoc('engineers', body.assignedEngineerId);
           if (eng) {
+            assignedEngObj = eng;
             patch.assignedEngineerId = eng.id;
             patch.assignedEngineerName = eng.name || body.assignedEngineerName || '';
             engPhone = eng.phone || '';
+            if (eng.id !== booking.assignedEngineerId || !booking.vendorAcceptedAt) {
+              patch.vendorAcceptedAt = null;
+            }
           }
         } else if (body.assignedEngineerId === '') {
           patch.assignedEngineerId = '';
           patch.assignedEngineerName = '';
+          patch.vendorAcceptedAt = null;
         } else if (body.assignedEngineerName !== undefined) {
           patch.assignedEngineerName = String(body.assignedEngineerName || '').trim();
         }
@@ -1699,12 +1772,25 @@ module.exports = async function handler(req, res) {
         } else if (prevStatus === 'Completed' && updated.status !== 'Completed') {
           await reverseEngineerEarningLedger(booking.id, `Status changed from Completed to ${updated.status} by Admin.`);
         }
+        if (prevEngId && prevEngId !== updated.assignedEngineerId) {
+          await clearTaskFromEngineerSignal(prevEngId, booking.id).catch(() => {});
+        }
+        if (updated.assignedEngineerId && ['Completed', 'Cancelled'].includes(updated.status)) {
+          await clearTaskFromEngineerSignal(updated.assignedEngineerId, booking.id).catch(() => {});
+        }
+        let engineerNotification = null;
         if (
           updated.assignedEngineerId &&
           !['Completed', 'Cancelled'].includes(updated.status) &&
           (updated.assignedEngineerId !== prevEngId || body.assignedEngineerId)
         ) {
-          await emitEngineerAssignmentSignal(updated, 'assigned').catch(() => {});
+          engineerNotification = await dispatchEngineerTaskAssignment({
+            booking: updated,
+            engineer: assignedEngObj,
+            adminNote: updated.adminAssignmentNote || '',
+            reason: 'assigned',
+            req
+          });
         }
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'status_updated',
@@ -1767,7 +1853,7 @@ module.exports = async function handler(req, res) {
         }, true);
 
         const hydrated = await hydrateBooking(updatedWithNotif, { includePrivateAdmin: true });
-        return sendJson(res, 200, { ok: true, booking: hydrated, notifications });
+        return sendJson(res, 200, { ok: true, booking: hydrated, notifications, engineerNotification });
       }
 
       if (action === 'reopen') {
@@ -1775,6 +1861,7 @@ module.exports = async function handler(req, res) {
           return sendError(res, 400, 'Only Completed or Cancelled tasks can be reopened.');
         }
         const prevStatus = booking.status;
+        const prevEngId = booking.assignedEngineerId || '';
         const reopenNote = String(body.reopenNote || body.reason || '').trim();
         const nextReopenCount = Number(booking.reopenCount || 0) + 1;
 
@@ -1783,12 +1870,15 @@ module.exports = async function handler(req, res) {
           reopenCount: nextReopenCount,
           lastReopenedAt: now,
           lastReopenReason: reopenNote || `Reopened from ${prevStatus} by Admin`,
+          vendorAcceptedAt: null,
           updatedAt: now
         };
 
+        let reopenEngObj = null;
         if (body.assignedEngineerId) {
           const eng = await db.getDoc('engineers', String(body.assignedEngineerId).trim());
           if (!eng) return sendError(res, 404, 'Selected engineer not found.');
+          reopenEngObj = eng;
           patch.assignedEngineerId = eng.id;
           patch.assignedEngineerName = eng.name || '';
           if (eng.phone) patch.assignedEngineerPhoneShared = eng.phone;
@@ -1808,8 +1898,18 @@ module.exports = async function handler(req, res) {
         );
 
         const updated = await db.setDoc('bookings', booking.id, patch, true);
+        if (prevEngId && prevEngId !== updated.assignedEngineerId) {
+          await clearTaskFromEngineerSignal(prevEngId, booking.id).catch(() => {});
+        }
+        let engineerNotification = null;
         if (updated.assignedEngineerId) {
-          await emitEngineerAssignmentSignal(updated, 'reopened_assigned').catch(() => {});
+          engineerNotification = await dispatchEngineerTaskAssignment({
+            booking: updated,
+            engineer: reopenEngObj,
+            adminNote: updated.adminAssignmentNote || reopenNote || '',
+            reason: 'reopened_assigned',
+            req
+          });
         }
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'reopened',
@@ -1823,7 +1923,8 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, {
           ok: true,
           booking: hydrated,
-          earningReversed: Boolean(reversedLedger)
+          earningReversed: Boolean(reversedLedger),
+          engineerNotification
         });
       }
 

@@ -69,17 +69,17 @@
       80% { transform: translateX(4px); }
     }
     .otp-shake { animation: otpShake 0.34s ease; }
-    .vl-otp-box {
+    .vl-otp-box, .vl-pin-box {
       caret-color: #087CD6;
       transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
     }
-    .vl-otp-box:focus {
+    .vl-otp-box:focus, .vl-pin-box:focus {
       border-color: #087CD6;
       background-color: #FFFFFF;
       box-shadow: 0 0 0 3px rgba(8, 124, 214, 0.18);
       transform: translateY(-1px);
     }
-    .vl-otp-box.is-filled {
+    .vl-otp-box.is-filled, .vl-pin-box.is-filled {
       border-color: #10B981;
       background-color: #ECFDF5;
       color: #065F46;
@@ -113,6 +113,6 @@
   </div>
 
   <script src="/cloudinary-config.js?v=20261208a"></script>
-  <script src="/fixfly-vendor.js?v=20261208a"></script>
+  <script src="/fixfly-vendor.js?v=20261217a"></script>
 </body>
 </html>

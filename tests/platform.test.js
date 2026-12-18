@@ -2684,7 +2684,7 @@ test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earning
       action: 'save_engineer',
       name: 'Arjun Verma',
       phone: '+91 98112 23344',
-      password: 'vendorPass123',
+      password: '1234',
       city: 'Mumbai',
       specialty: 'MacBook & Motherboard Repair',
       active: true
@@ -2703,7 +2703,7 @@ test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earning
       action: 'save_engineer',
       name: 'Karan Mehta',
       phone: '9822334455',
-      password: 'karanPass456',
+      password: '5678',
       city: 'Pune',
       specialty: 'Laptop Hardware',
       active: true
@@ -2720,22 +2720,22 @@ test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earning
       action: 'save_engineer',
       name: 'Duplicate Phone',
       phone: '9811223344',
-      password: 'somePassword',
+      password: '9999',
       city: 'Mumbai'
     }
   });
   assert.equal(dupEngRes.status, 409);
 
-  // 2) Engineer 1 login with normalized phone + password; wrong password fails; vendor token rejected on /api/admin
+  // 2) Engineer 1 login with normalized phone + 4-digit PIN; wrong PIN fails; vendor token rejected on /api/admin
   const badLogin = await reqJson('/api/vendor', {
     method: 'POST',
-    body: { action: 'login', loginId: '9811223344', password: 'wrongPassword' }
+    body: { action: 'login', loginId: '9811223344', password: '0000' }
   });
   assert.equal(badLogin.status, 401);
 
   const login1 = await reqJson('/api/vendor', {
     method: 'POST',
-    body: { action: 'login', loginId: '9811223344', password: 'vendorPass123' }
+    body: { action: 'login', loginId: '9811223344', password: '1234' }
   });
   assert.equal(login1.status, 200, JSON.stringify(login1.data));
   assert.ok(login1.data.token);
@@ -2743,7 +2743,7 @@ test('33. Fixfly Vendor: Engineer auth, strict PII isolation, 50% server earning
 
   const login2 = await reqJson('/api/vendor', {
     method: 'POST',
-    body: { action: 'login', loginId: '+91 98223 34455', password: 'karanPass456' }
+    body: { action: 'login', loginId: '+91 98223 34455', password: '5678' }
   });
   assert.equal(login2.status, 200, JSON.stringify(login2.data));
   const vendor2Token = login2.data.token;
@@ -2951,7 +2951,7 @@ test('34. Fixfly Vendor Vercel challenge transport & background task-assignment 
       action: 'save_engineer',
       name: 'Ringing Alert Engineer',
       phone: '9076254354',
-      password: 'RingPass#9076',
+      password: '9076',
       city: 'Mumbai',
       specialty: 'MacBook & Laptop Repair',
       active: true
@@ -2962,7 +2962,7 @@ test('34. Fixfly Vendor Vercel challenge transport & background task-assignment 
 
   const loginRes = await reqJson('/api/vendor', {
     method: 'POST',
-    body: { action: 'login', loginId: '9076254354', password: 'RingPass#9076' }
+    body: { action: 'login', loginId: '9076254354', password: '9076' }
   });
   assert.equal(loginRes.status, 200, JSON.stringify(loginRes.data));
   const vToken = loginRes.data.token;
@@ -3119,7 +3119,7 @@ test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Comple
         action: 'save_engineer',
         name: 'Parity Test Engineer',
         phone: '9833112200',
-        password: 'ParityPass#123',
+        password: '4321',
         city: 'Mumbai',
         specialty: 'MacBook & Laptop Repair',
         active: true
@@ -3130,7 +3130,7 @@ test('35. Fixfly Vendor Live WebView Portal (/vendor) & 100% Admin-Parity Comple
 
     const engLogin = await reqJson('/api/vendor', {
       method: 'POST',
-      body: { action: 'login', loginId: '9833112200', password: 'ParityPass#123' }
+      body: { action: 'login', loginId: '9833112200', password: '4321' }
     });
     assert.equal(engLogin.status, 200);
     const vToken = engLogin.data.token;
@@ -3420,7 +3420,7 @@ test('36. Fixfly Vendor 10-Digit Fast2SMS WhatsApp OTP Login (Auto-Verify UI, Ha
         name: 'Aarav WhatsApp OTP Engineer',
         phone: engPhone,
         loginId: engPhone,
-        password: 'FallbackPassword123',
+        password: '7788',
         city: 'Mumbai',
         active: true
       }
@@ -3530,7 +3530,7 @@ test('36. Fixfly Vendor 10-Digit Fast2SMS WhatsApp OTP Login (Auto-Verify UI, Ha
     assert.equal(adminJs, androidAdminJs);
 
     assert.ok(vendorJs.includes('id="vl-phone-input"') && vendorJs.includes('maxlength="10"'), 'Vendor login must enforce strict 10-digit mobile number input');
-    assert.ok(vendorJs.includes('verifyVendorOtpAuto') && vendorJs.includes('vl-otp-box') && vendorJs.includes('if (fullCode.length === 6)'), 'Vendor login must auto-verify immediately when 6 OTP digits are entered');
+    assert.ok(vendorJs.includes('submitVendorPinLogin') && vendorJs.includes('vl-pin-box') && vendorJs.includes('/^\\d{4}$/.test(fullPin)'), 'Vendor login must enforce 4-digit numeric PIN boxes and auto-submit on completion');
     assert.ok(vendorJs.includes('getStoredSessionToken') && vendorMainKt.includes('fun getStoredSessionToken()') && vendorStoreKt.includes('getTokenSync'), 'Native Android bridge must persist and restore vendor session token so engineers never get signed out automatically');
     assert.ok(adminJs.includes('int-fast2sms-vendor-otp-tpl') && adminJs.includes('fast2smsVendorOtpTemplateId'), 'Admin Settings must expose Fast2SMS Vendor Login OTP Template ID input');
   } finally {
@@ -4155,6 +4155,222 @@ test('44. Admin Portal Desktop PC Software PWA (Manifest, Real 192/512 PNG Icons
   assert.ok(adminJs.includes('function buildDesktopSidebarPwaCardHtml()') && adminJs.includes('async function triggerPwaInstall()') && adminJs.includes('function openPwaInstallGuideModal()'), 'fixfly-admin.js must implement sidebar/header/drawer/settings PC Software install flow');
   assert.ok(adminJs.includes('function isNativeAndroidApk()'), 'PWA install UI must auto-hide inside native Android Admin APK');
 });
+
+test('45. Vendor 4-Digit Numeric PIN Login, Continuous Ring Until Task Accepted, Automatic Engineer Assignment Email + View Task Button & Admin WhatsApp Share Popup', async () => {
+  const http = require('http');
+  const sentEmails = [];
+  const mockResendServer = http.createServer((req, res) => {
+    let rawBody = '';
+    req.on('data', chunk => { rawBody += chunk; });
+    req.on('end', () => {
+      let parsed = {};
+      try { parsed = JSON.parse(rawBody || '{}'); } catch (_) {}
+      sentEmails.push({
+        authHeader: req.headers['authorization'] || '',
+        payload: parsed
+      });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ id: `resend_eng_${sentEmails.length}` }));
+    });
+  });
+
+  await new Promise(resolve => mockResendServer.listen(0, '127.0.0.1', resolve));
+  const resendAddr = mockResendServer.address();
+  const prevResendEndpoint = process.env.RESEND_API_ENDPOINT_OVERRIDE;
+  const prevResendKey = process.env.RESEND_API_KEY;
+  process.env.RESEND_API_ENDPOINT_OVERRIDE = `http://127.0.0.1:${resendAddr.port}/emails`;
+  process.env.RESEND_API_KEY = 're_test_engineer_assign_key';
+
+  try {
+    // 1) Admin save_engineer must reject non-numeric / non-4-digit PINs and accept strict 4-digit numeric PIN + email
+    const badShortPin = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'save_engineer', name: 'Bad Pin', phone: '9855112233', password: '123', email: 'eng45@example.com' }
+    });
+    assert.equal(badShortPin.status, 400, '3-digit PIN must be rejected');
+
+    const badAlphaPin = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: { action: 'save_engineer', name: 'Alpha Pin', phone: '9855112233', password: '12a4', email: 'eng45@example.com' }
+    });
+    assert.equal(badAlphaPin.status, 400, 'Alphanumeric PIN must be rejected');
+
+    const engPhone = '9855667788';
+    const engPin = '4589';
+    const engEmail = 'sandeep.engineer@example.com';
+    const engRes = await reqJson('/api/admin', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'save_engineer',
+        name: 'Sandeep Chauhan',
+        phone: engPhone,
+        password: engPin,
+        email: engEmail,
+        city: 'Mumbai',
+        specialty: 'MacBook Logic Board',
+        active: true
+      }
+    });
+    assert.equal(engRes.status, 200, JSON.stringify(engRes.data));
+    assert.equal(engRes.data.engineer.email, engEmail);
+    assert.equal(engRes.data.engineer.loginId, engPhone);
+    const eng = engRes.data.engineer;
+
+    // 2) Vendor login enforces strict 4-digit numeric PIN
+    const rejectNonNumericLogin = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'login', loginId: engPhone, pin: '45a9' }
+    });
+    assert.equal(rejectNonNumericLogin.status, 400, 'Login with non-numeric PIN must fail with 400');
+
+    const wrongPinLogin = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'login', loginId: engPhone, pin: '0000' }
+    });
+    assert.equal(wrongPinLogin.status, 401, 'Wrong 4-digit PIN must return 401');
+
+    const okPinLogin = await reqJson('/api/vendor', {
+      method: 'POST',
+      body: { action: 'login', loginId: engPhone, pin: engPin }
+    });
+    assert.equal(okPinLogin.status, 200, JSON.stringify(okPinLogin.data));
+    assert.equal(okPinLogin.data.engineer.email, engEmail);
+    const vToken = okPinLogin.data.token;
+
+    // 3) Admin creates task & assigns engineer -> fires HTML email with "View Task" button, returns engineerNotification + whatsappUrl, and starts continuous ring queue
+    const createRes = await reqJson('/api/bookings', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'create',
+        source: 'admin_manual',
+        customerName: 'Pooja Malhotra',
+        customerPhone: '9820123456',
+        customerEmail: 'pooja.private@example.com',
+        serviceAddress: 'Powai Hiranandani, Mumbai',
+        deviceCategory: 'Laptop',
+        deviceModel: 'MacBook Air M2',
+        issueSummary: 'Liquid spill no power',
+        preferredDate: '2026-12-30',
+        preferredTime: '02:00 PM - 04:00 PM',
+        assignedEngineerId: eng.id,
+        adminAssignmentNote: 'Carry ultrasonic board cleaner'
+      }
+    });
+    assert.equal(createRes.status, 201, JSON.stringify(createRes.data));
+    const task = createRes.data.booking;
+    const engNotif = createRes.data.engineerNotification;
+    assert.ok(engNotif, 'Assigning engineer on create must return engineerNotification payload');
+    assert.equal(engNotif.engineerEmail, engEmail);
+    assert.equal(engNotif.emailStatus, 'sent', `Expected emailStatus sent, got ${JSON.stringify(engNotif)}`);
+    assert.ok(engNotif.viewTaskUrl.includes(`/vendor?task=${encodeURIComponent(task.id)}`), 'viewTaskUrl must deep-link to /vendor?task=...');
+    assert.ok(engNotif.whatsappUrl.startsWith('https://wa.me/919855667788?text='), 'whatsappUrl must target engineer 91-prefixed WhatsApp with full details');
+    assert.ok(engNotif.whatsappText.includes(task.bookingCode) && engNotif.whatsappText.includes('Pooja Malhotra') && engNotif.whatsappText.includes(engNotif.viewTaskUrl));
+
+    const engEmailsForCreate = sentEmails.filter(e => Array.isArray(e.payload.to) && e.payload.to.includes(engEmail));
+    assert.equal(engEmailsForCreate.length, 1, 'Automatic email must be dispatched to engineer email');
+    const mailHtml = engEmailsForCreate[0].payload.html;
+    assert.ok(mailHtml.includes(task.bookingCode) && mailHtml.includes('MacBook Air M2') && mailHtml.includes('Liquid spill no power'), 'Assignment email HTML must include full task details');
+    assert.ok(mailHtml.includes('View Task') && mailHtml.includes(engNotif.viewTaskUrl), 'Assignment email HTML must include View Task CTA button linking to task');
+
+    // 4) Continuous Ring Queue stays active (ringPending === true, pendingAcceptCount === 1) across ping & dashboard until accept_task is called
+    const pingBeforeAccept = await reqJson('/api/vendor?view=ping', { token: vToken });
+    assert.equal(pingBeforeAccept.status, 200);
+    assert.equal(pingBeforeAccept.data.signal.ringPending, true, 'ringPending must be true until vendor accepts');
+    assert.equal(pingBeforeAccept.data.signal.pendingAcceptCount, 1);
+    assert.equal(pingBeforeAccept.data.signal.latestTaskId, task.id);
+
+    const dashBeforeAccept = await reqJson('/api/vendor?view=dashboard', { token: vToken });
+    assert.equal(dashBeforeAccept.status, 200);
+    assert.equal(dashBeforeAccept.data.pendingAcceptCount, 1);
+    assert.equal(dashBeforeAccept.data.pendingAcceptTasks.length, 1);
+    assert.equal(dashBeforeAccept.data.pendingAcceptTasks[0].taskId, task.id);
+    assert.equal('customerPhone' in dashBeforeAccept.data.pendingAcceptTasks[0], false, 'Pending ring queue must NOT leak customerPhone');
+    assert.equal('customerEmail' in dashBeforeAccept.data.pendingAcceptTasks[0], false, 'Pending ring queue must NOT leak customerEmail');
+
+    // 5) Vendor taps Accept Task -> clears ringPending & records vendorAcceptedAt + Confirmed status
+    const acceptRes = await reqJson('/api/vendor', {
+      method: 'POST',
+      token: vToken,
+      body: { action: 'accept_task', bookingId: task.id }
+    });
+    assert.equal(acceptRes.status, 200, JSON.stringify(acceptRes.data));
+    assert.equal(acceptRes.data.ok, true);
+    assert.equal(acceptRes.data.ringPending, false);
+    assert.equal(acceptRes.data.pendingAcceptCount, 0);
+    assert.equal(acceptRes.data.task.status, 'Confirmed');
+    assert.ok(acceptRes.data.task.vendorAcceptedAt, 'vendorAcceptedAt must be set');
+    assert.equal(acceptRes.data.task.needsAcceptance, false);
+
+    const pingAfterAccept = await reqJson('/api/vendor?view=ping', { token: vToken });
+    assert.equal(pingAfterAccept.status, 200);
+    assert.equal(pingAfterAccept.data.signal.ringPending, false, 'ringPending must clear to false after vendor accepts');
+    assert.equal(pingAfterAccept.data.signal.pendingAcceptCount, 0);
+
+    // 6) Verify quick assign / update_status on an unassigned task also triggers Email + WhatsApp popup data + re-arms ringPending
+    const b2Res = await reqJson('/api/bookings', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        action: 'create',
+        source: 'admin_manual',
+        customerName: 'Sameer Joshi',
+        customerPhone: '9820654321',
+        deviceCategory: 'Laptop',
+        deviceModel: 'Dell XPS 13',
+        issueSummary: 'Keyboard keys stuck'
+      }
+    });
+    const b2 = b2Res.data.booking;
+    const assignB2 = await reqJson('/api/bookings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: { action: 'update_status', bookingId: b2.id, assignedEngineerId: eng.id }
+    });
+    assert.equal(assignB2.status, 200, JSON.stringify(assignB2.data));
+    assert.ok(assignB2.data.engineerNotification && assignB2.data.engineerNotification.emailStatus === 'sent', 'update_status assignment must auto-send engineer email');
+    const pingReArmed = await reqJson('/api/vendor?view=ping', { token: vToken });
+    assert.equal(pingReArmed.data.signal.ringPending, true, 'New assignment must immediately re-arm ringPending');
+    assert.equal(pingReArmed.data.signal.pendingAcceptCount, 1);
+
+    // Completing b2 directly clears it from ringPending
+    await reqJson('/api/vendor', {
+      method: 'POST',
+      token: vToken,
+      body: { action: 'complete', bookingId: b2.id, serviceCharge: 800, sparePartsCharge: 0, resolutionNote: 'Cleaned keyboard' }
+    });
+    const pingAfterComp = await reqJson('/api/vendor?view=ping', { token: vToken });
+    assert.equal(pingAfterComp.data.signal.ringPending, false, 'Completing task must clear ringPending');
+
+    // 7) Static & synced verification across Web & Android APK files
+    const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+    const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+    const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+    const ringKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorRingManager.kt'), 'utf8');
+    const serviceKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'), 'utf8');
+    const mainKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
+
+    assert.ok(adminJs.includes('id="eng-email"') && adminJs.includes('id="engineer-assigned-popup"') && adminJs.includes('id="eng-assign-whatsapp-btn"') && adminJs.includes('function openEngineerAssignedPopup('), 'Admin JS must include Engineer email input, Email has been sent popup, and WhatsApp send button');
+    assert.ok(vendorHtml.includes('vl-pin-box') && vendorJs.includes('function acceptAssignedTask(') && vendorJs.includes('id="vr-banner-accept"'), 'Vendor web portal must render 4-digit PIN boxes and Accept Task ring stop controls');
+    assert.ok(ringKt.includes('persistentUntilAccepted') && serviceKt.includes('ACTION_ACCEPT_TASK') && mainKt.includes('fun onTaskAccepted('), 'Vendor Android APK must support persistent ringtone until accepted and native Accept Task action');
+
+    assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+    assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+    assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
+    assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), vendorHtml);
+  } finally {
+    if (prevResendEndpoint === undefined) delete process.env.RESEND_API_ENDPOINT_OVERRIDE;
+    else process.env.RESEND_API_ENDPOINT_OVERRIDE = prevResendEndpoint;
+    if (prevResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevResendKey;
+    await new Promise(resolve => mockResendServer.close(resolve));
+  }
+});
+
 
 
 

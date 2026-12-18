@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flixfy.vendor.alert.VendorAlertMonitorService
 import com.flixfy.vendor.alert.VendorRingManager
 import com.flixfy.vendor.data.VendorAlertSignal
+import com.flixfy.vendor.data.VendorApiClient
 import com.flixfy.vendor.data.VendorSessionStore
 import com.flixfy.vendor.ui.splash.VendorSplashScreen
 import com.flixfy.vendor.ui.theme.FixflyBrand
@@ -284,6 +285,11 @@ private class FixflyVendorNativeBridge(
   }
 
   @JavascriptInterface
+  fun onTaskAccepted(bookingId: String) {
+    VendorRingManager.dismissBanner(appContext)
+  }
+
+  @JavascriptInterface
   fun triggerTaskRing(signalJson: String) {
     bridgeScope.launch {
       try {
@@ -298,7 +304,9 @@ private class FixflyVendorNativeBridge(
           issueSummary = obj.optString("issueSummary", "New repair task assigned"),
           reason = obj.optString("reason", "assigned"),
           assignedAt = obj.optString("assignedAt", ""),
-          signalVersion = ver
+          signalVersion = ver,
+          ringPending = obj.optBoolean("ringPending", true),
+          pendingAcceptCount = obj.optInt("pendingAcceptCount", if (obj.optBoolean("ringPending", true)) 1 else 0)
         )
         val lastAck = sessionStore.getLastSignalVersion()
         if (ver > 0L && ver > lastAck) {
@@ -388,7 +396,10 @@ private fun FixflyVendorLiveWebViewApp(
         put("customerName", activeAlert?.customerName.orEmpty())
         put("deviceSummary", activeAlert?.deviceSummary.orEmpty())
         put("issueSummary", activeAlert?.issueSummary.orEmpty())
+        put("reason", activeAlert?.reason.orEmpty())
         put("signalVersion", activeAlert?.signalVersion ?: 0L)
+        put("ringPending", activeAlert?.ringPending ?: false)
+        put("pendingAcceptCount", activeAlert?.pendingAcceptCount ?: 0)
       }
       JSONObject.quote(obj.toString())
     } else {
@@ -606,8 +617,10 @@ private fun FixflyVendorLiveWebViewApp(
       )
     }
 
-    // Native safety Silence Ring bar if phone rings while WebView is loading or offline
+    // Native safety bar if phone rings while WebView is loading or offline
     if (isRinging && !pageLoaded) {
+      val alertSnapshot = activeAlert
+      val isRealTaskRing = alertSnapshot != null && alertSnapshot.ringPending && alertSnapshot.reason != "test" && alertSnapshot.latestTaskId.isNotBlank()
       Card(
         modifier = Modifier
           .fillMaxWidth()
@@ -626,23 +639,38 @@ private fun FixflyVendorLiveWebViewApp(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "New Task Assigned!",
+              text = if (isRealTaskRing) "New Task — Accept to Stop Ring" else "New Task Assigned!",
               color = Color.White,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 14.sp
             )
             Text(
-              text = activeAlert?.latestBookingCode?.ifBlank { "Incoming service task" } ?: "Incoming service task",
+              text = alertSnapshot?.latestBookingCode?.ifBlank { "Incoming service task" } ?: "Incoming service task",
               color = Color.White.copy(alpha = 0.9f),
               fontSize = 12.sp
             )
           }
           Button(
-            onClick = { VendorRingManager.dismissBanner(appContext) },
+            onClick = {
+              if (isRealTaskRing && alertSnapshot != null) {
+                coroutineScope.launch(Dispatchers.IO) {
+                  try {
+                    val tok = sessionStore.getToken()
+                    if (!tok.isNullOrBlank()) {
+                      VendorApiClient.getInstance(appContext).acceptTask(tok, alertSnapshot.latestTaskId)
+                      VendorRingManager.dismissBanner(appContext)
+                    }
+                  } catch (_: Exception) {
+                  }
+                }
+              } else {
+                VendorRingManager.dismissBanner(appContext)
+              }
+            },
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = FixflyBrand.Rose),
             modifier = Modifier.testTag("native_silence_ring_button")
           ) {
-            Text("Silence", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text(if (isRealTaskRing) "Accept" else "Silence", fontWeight = FontWeight.Bold, fontSize = 12.sp)
           }
         }
       }

@@ -593,7 +593,8 @@ module.exports = async function handler(req, res) {
         if (!name) return sendError(res, 400, 'Engineer name is required.');
         const phone = String(body.phone || '').trim();
         const loginId = normalizeEngineerLoginId(body.loginId || phone);
-        const password = String(body.password || '');
+        const rawPin = String(body.pin !== undefined ? body.pin : (body.password || '')).trim();
+        const email = String(body.email || '').trim().toLowerCase();
         const id = String(body.id || db.newId('eng'));
         const existing = await db.getDoc('engineers', id);
 
@@ -603,8 +604,11 @@ module.exports = async function handler(req, res) {
         if (loginId.length < 10) {
           return sendError(res, 400, 'Please enter a valid 10-digit mobile number for Engineer Login ID.');
         }
-        if (password && password.length < 4) {
-          return sendError(res, 400, 'Engineer password must be at least 4 characters long.');
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return sendError(res, 400, 'Please enter a valid engineer email address.');
+        }
+        if (rawPin && !/^\d{4}$/.test(rawPin)) {
+          return sendError(res, 400, 'Vendor login PIN must be exactly 4 numeric digits (0-9).');
         }
 
         // Enforce unique phone/Login ID across engineers
@@ -622,14 +626,16 @@ module.exports = async function handler(req, res) {
           name,
           phone,
           loginId,
+          email: email !== '' ? email : (body.email !== undefined ? '' : String((existing && existing.email) || '').trim().toLowerCase()),
           city: String(body.city || 'Mumbai').trim(),
           specialty: String(body.specialty || 'Laptop & Desktop Repair').trim(),
           active: body.active !== false,
-          hasCredentials: Boolean(password || (existing && (existing.passwordHash || existing.hasCredentials))),
+          hasCredentials: Boolean(rawPin || (existing && (existing.passwordHash || existing.hasCredentials))),
+          pinLength: 4,
           updatedAt: now
         };
-        if (password) {
-          patch.passwordHash = auth.hashPassword(password);
+        if (rawPin) {
+          patch.passwordHash = auth.hashPassword(rawPin);
           patch.passwordUpdatedAt = now;
         }
         const saved = await db.setDoc('engineers', id, patch, true);

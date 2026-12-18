@@ -55,8 +55,35 @@ class VendorAlertMonitorService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
+      ACTION_ACCEPT_TASK -> {
+        val acceptTaskId = intent.getStringExtra(EXTRA_ACCEPT_TASK_ID).orEmpty().trim()
+        if (acceptTaskId.isNotBlank()) {
+          serviceScope.launch {
+            try {
+              val tok = sessionStore.getToken()
+              if (!tok.isNullOrBlank()) {
+                apiClient.acceptTask(tok, acceptTaskId)
+                val updated = apiClient.fetchAlertPing(tok)
+                if (updated != null && updated.ringPending && updated.latestTaskId.isNotBlank()) {
+                  VendorRingManager.startRinging(applicationContext, updated, persistentUntilAccepted = true)
+                  postHighPriorityTaskNotification(applicationContext, updated)
+                } else {
+                  VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
+                }
+              } else {
+                VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
+              }
+            } catch (_: Exception) {
+            }
+          }
+        }
+        return START_STICKY
+      }
       ACTION_SILENCE_RING -> {
-        VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
+        val curAlert = VendorRingManager.activeAlert.value
+        if (curAlert == null || curAlert.reason == "test" || !curAlert.ringPending) {
+          VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
+        }
         return START_STICKY
       }
       ACTION_STOP -> {
@@ -123,13 +150,25 @@ class VendorAlertMonitorService : Service() {
           val currentVer = signal?.signalVersion ?: 0L
 
           if (lastAck < 0L) {
-            // First poll after sign-in: baseline current version so older tasks don't false-ring
             sessionStore.setLastSignalVersion(currentVer)
-          } else if (signal != null && currentVer > lastAck) {
-            sessionStore.setLastSignalVersion(currentVer)
-            if (VendorRingManager.claimSignalVersion(currentVer)) {
+            if (signal != null && signal.ringPending && signal.latestTaskId.isNotBlank()) {
+              VendorRingManager.claimSignalVersion(currentVer)
               onNewTaskAssigned(signal)
             }
+          } else if (signal != null && currentVer > lastAck) {
+            sessionStore.setLastSignalVersion(currentVer)
+            if (signal.ringPending) {
+              if (VendorRingManager.claimSignalVersion(currentVer)) {
+                onNewTaskAssigned(signal)
+              }
+            } else {
+              VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
+            }
+          } else if (signal != null && signal.ringPending && !VendorRingManager.isRinging.value) {
+            // Re-ring if a pending unaccepted task exists and playback was stopped by OS
+            onNewTaskAssigned(signal)
+          } else if (signal != null && !signal.ringPending && VendorRingManager.isRinging.value && VendorRingManager.activeAlert.value?.reason != "test") {
+            VendorRingManager.stopRinging(applicationContext, clearAlertBanner = true)
           }
         } catch (apiErr: VendorApiException) {
           if (apiErr.statusCode == 401) {
@@ -159,7 +198,11 @@ class VendorAlertMonitorService : Service() {
   }
 
   private fun onNewTaskAssigned(signal: VendorAlertSignal) {
-    VendorRingManager.startRinging(applicationContext, signal)
+    VendorRingManager.startRinging(
+      context = applicationContext,
+      signal = signal,
+      persistentUntilAccepted = signal.ringPending && signal.reason != "test"
+    )
     postHighPriorityTaskNotification(applicationContext, signal)
   }
 
@@ -223,10 +266,12 @@ class VendorAlertMonitorService : Service() {
     const val ACTION_START = "com.flixfy.vendor.action.START_MONITOR"
     const val ACTION_STOP = "com.flixfy.vendor.action.STOP_MONITOR"
     const val ACTION_SILENCE_RING = "com.flixfy.vendor.action.SILENCE_RING"
+    const val ACTION_ACCEPT_TASK = "com.flixfy.vendor.action.ACCEPT_TASK"
 
     const val EXTRA_SILENCE_RING = "extra_silence_ring"
     const val EXTRA_OPEN_TASK_ID = "extra_open_task_id"
     const val EXTRA_OPEN_NEW_TASKS = "extra_open_new_tasks"
+    const val EXTRA_ACCEPT_TASK_ID = "extra_accept_task_id"
 
     private const val POLL_INTERVAL_MS = 45_000L
     private const val NIGHT_POLL_INTERVAL_MS = 180_000L
@@ -238,7 +283,11 @@ class VendorAlertMonitorService : Service() {
     fun triggerImmediateAlert(context: Context, signal: VendorAlertSignal) {
       val appCtx = context.applicationContext
       if (!VendorRingManager.claimSignalVersion(signal.signalVersion)) return
-      VendorRingManager.startRinging(appCtx, signal)
+      VendorRingManager.startRinging(
+        context = appCtx,
+        signal = signal,
+        persistentUntilAccepted = signal.ringPending && signal.reason != "test"
+      )
       postHighPriorityTaskNotification(appCtx, signal)
     }
 
@@ -258,9 +307,11 @@ class VendorAlertMonitorService : Service() {
         nm.createNotificationChannel(alertChannel)
       }
 
+      val isRealPending = signal.ringPending && signal.reason != "test" && signal.latestTaskId.isNotBlank()
+
       val openTaskIntent = Intent(context, VendorMainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        putExtra(EXTRA_SILENCE_RING, true)
+        putExtra(EXTRA_SILENCE_RING, !isRealPending)
         putExtra(EXTRA_OPEN_TASK_ID, signal.latestTaskId)
         putExtra(EXTRA_OPEN_NEW_TASKS, true)
       }
@@ -268,16 +319,6 @@ class VendorAlertMonitorService : Service() {
         context,
         2001,
         openTaskIntent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
-
-      val silenceIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
-        action = ACTION_SILENCE_RING
-      }
-      val silencePi = PendingIntent.getService(
-        context,
-        2002,
-        silenceIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
 
@@ -292,7 +333,7 @@ class VendorAlertMonitorService : Service() {
         if (signal.issueSummary.isNotBlank()) append(" — ${signal.issueSummary}")
       }
 
-      val notification = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
+      val builder = NotificationCompat.Builder(context, CHANNEL_ALERT_ID)
         .setSmallIcon(R.mipmap.ic_launcher)
         .setContentTitle(title)
         .setContentText(body)
@@ -300,15 +341,39 @@ class VendorAlertMonitorService : Service() {
         .setPriority(NotificationCompat.PRIORITY_MAX)
         .setCategory(NotificationCompat.CATEGORY_ALARM)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .setAutoCancel(true)
+        .setAutoCancel(!isRealPending)
         .setOngoing(true)
         .setContentIntent(openTaskPi)
-        .addAction(0, "View Task", openTaskPi)
-        .addAction(0, "Silence Ring", silencePi)
-        .build()
+
+      if (isRealPending) {
+        val acceptIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
+          action = ACTION_ACCEPT_TASK
+          putExtra(EXTRA_ACCEPT_TASK_ID, signal.latestTaskId)
+        }
+        val acceptPi = PendingIntent.getService(
+          context,
+          2003,
+          acceptIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(0, "✓ Accept Task", acceptPi)
+        builder.addAction(0, "View Task", openTaskPi)
+      } else {
+        val silenceIntent = Intent(context, VendorAlertMonitorService::class.java).apply {
+          action = ACTION_SILENCE_RING
+        }
+        val silencePi = PendingIntent.getService(
+          context,
+          2002,
+          silenceIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(0, "View Task", openTaskPi)
+        builder.addAction(0, "Silence Ring", silencePi)
+      }
 
       try {
-        nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, notification)
+        nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, builder.build())
       } catch (_: Exception) {
       }
     }

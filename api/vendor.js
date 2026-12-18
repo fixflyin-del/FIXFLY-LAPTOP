@@ -31,10 +31,12 @@ const {
   reverseEngineerEarningLedger,
   getEngineerEarningsReport,
   projectVendorTask,
+  acceptEngineerAssignmentSignal,
+  clearTaskFromEngineerSignal,
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
-const VENDOR_PORTAL_VERSION = '20261208a';
+const VENDOR_PORTAL_VERSION = '20261217a';
 const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
 const VENDOR_OTP_MAX_ATTEMPTS = 5;
@@ -441,14 +443,17 @@ module.exports = async function vendorHandler(req, res) {
 
       if (action === 'login') {
         const loginId = String(body.loginId || body.phone || '').trim();
-        const password = String(body.password || '');
-        if (!loginId || !password) {
-          return sendError(res, 400, 'Please enter your registered mobile number and password.');
+        const pin = String(body.pin !== undefined ? body.pin : (body.password || '')).trim();
+        if (!loginId || !pin) {
+          return sendError(res, 400, 'Please enter your registered mobile number and 4-digit numeric PIN.');
+        }
+        if (!/^\d{4}$/.test(pin)) {
+          return sendError(res, 400, 'Vendor login PIN must be exactly 4 numeric digits (0-9).');
         }
 
-        const engineer = await auth.authenticateEngineer(loginId, password);
+        const engineer = await auth.authenticateEngineer(loginId, pin);
         if (!engineer) {
-          return sendError(res, 401, 'Invalid mobile number or password, or your engineer account is inactive.');
+          return sendError(res, 401, 'Invalid mobile number or 4-digit PIN, or your engineer account is inactive.');
         }
 
         const token = auth.signVendorSessionToken(engineer, auth.VENDOR_SESSION_TTL_MS);
@@ -469,6 +474,62 @@ module.exports = async function vendorHandler(req, res) {
       const vendorCtx = await requireActiveVendor(req);
       if (!vendorCtx) {
         return sendError(res, 401, 'Engineer authentication required. Please sign in again.');
+      }
+
+      if (action === 'accept_task') {
+        const bookingId = String(body.bookingId || '').trim();
+        if (!bookingId) return sendError(res, 400, 'Booking ID is required.');
+        const booking = await db.getDoc('bookings', bookingId);
+        if (!booking) return sendError(res, 404, 'Assigned task not found.');
+        if (booking.assignedEngineerId !== vendorCtx.engineer.id) {
+          return sendError(res, 403, 'You can only accept tasks assigned to your engineer account.');
+        }
+        if (['Completed', 'Cancelled'].includes(booking.status)) {
+          await clearTaskFromEngineerSignal(vendorCtx.engineer.id, booking.id).catch(() => {});
+          return sendError(res, 400, 'Completed or cancelled tasks cannot be accepted.');
+        }
+
+        const now = new Date().toISOString();
+        const nextStatus = booking.status === 'New' ? 'Confirmed' : booking.status;
+        const updatedBooking = booking.vendorAcceptedAt
+          ? booking
+          : await db.setDoc('bookings', booking.id, {
+              status: nextStatus,
+              vendorAcceptedAt: now,
+              vendorAcceptedBy: vendorCtx.engineer.name,
+              updatedAt: now
+            }, true);
+
+        const updatedSignal = await acceptEngineerAssignmentSignal(vendorCtx.engineer.id, booking.id).catch(() => null);
+
+        if (!booking.vendorAcceptedAt) {
+          await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
+            type: 'accepted_by_engineer',
+            visibility: 'customer',
+            actorLabel: `Engineer: ${vendorCtx.engineer.name}`,
+            note: `Engineer ${vendorCtx.engineer.name} accepted the task and is preparing for service.`,
+            createdAt: now
+          });
+
+          await db.setDoc('adminNotifications', db.newId('anotif'), {
+            type: 'vendor_task_accepted',
+            title: `Task Accepted by ${vendorCtx.engineer.name}`,
+            message: `${booking.bookingCode} accepted by ${vendorCtx.engineer.name}.`,
+            bookingId: booking.id,
+            bookingCode: booking.bookingCode || '',
+            read: false,
+            createdAt: now
+          });
+        }
+
+        const finalSignal = updatedSignal || (await getEngineerAssignmentSignal(vendorCtx.engineer.id));
+        return sendJson(res, 200, {
+          ok: true,
+          task: projectVendorTask(updatedBooking),
+          ringPending: Boolean(finalSignal && finalSignal.ringPending),
+          pendingAcceptCount: Number((finalSignal && finalSignal.pendingAcceptCount) || 0),
+          signal: finalSignal
+        });
       }
 
       if (action === 'complete') {
@@ -573,8 +634,10 @@ module.exports = async function vendorHandler(req, res) {
           serviceWarrantyLabel: calc.serviceWarrantyLabel,
           serviceWarrantyStart: calc.serviceWarrantyStart,
           serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          vendorAcceptedAt: booking.vendorAcceptedAt || now,
           updatedAt: now
         }, true);
+        await clearTaskFromEngineerSignal(vendorCtx.engineer.id, booking.id).catch(() => {});
 
         const invoiceDraft = {
           id: invoiceId,
@@ -807,6 +870,18 @@ module.exports = async function vendorHandler(req, res) {
           .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))
           .map(b => projectVendorTask(b));
 
+        const pendingAcceptTasks = projectedNewTasks
+          .filter(t => t.needsAcceptance)
+          .map(t => ({
+            taskId: t.id,
+            bookingCode: t.bookingCode,
+            customerName: t.customerName,
+            deviceSummary: t.deviceSummary,
+            issueSummary: t.issueDescription,
+            visitDateLabel: t.visitDateLabel,
+            visitTime: t.visitTime
+          }));
+
         // Auto-upgrade any existing shorter-TTL engineer session to a 10-year persistent session
         const oneYearMs = 1000 * 60 * 60 * 24 * 365;
         let refreshedToken = null;
@@ -832,6 +907,8 @@ module.exports = async function vendorHandler(req, res) {
             rescheduledTasks,
             cancelledTasks
           },
+          pendingAcceptCount: pendingAcceptTasks.length,
+          pendingAcceptTasks,
           newTasks: projectedNewTasks
         });
       }
@@ -997,8 +1074,10 @@ module.exports = async function vendorHandler(req, res) {
           preferredDateLabel: newDate,
           preferredTime: newTime,
           rescheduleNote: reason,
+          vendorAcceptedAt: booking.vendorAcceptedAt || now,
           updatedAt: now
         }, true);
+        await clearTaskFromEngineerSignal(vendorCtx.engineer.id, booking.id).catch(() => {});
 
         await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
           type: 'rescheduled',
@@ -1089,8 +1168,10 @@ module.exports = async function vendorHandler(req, res) {
           cancellationCustomerNote: customerNote,
           cancelledAt: now,
           cancelledByActor: 'engineer',
+          vendorAcceptedAt: booking.vendorAcceptedAt || now,
           updatedAt: now
         }, true);
+        await clearTaskFromEngineerSignal(vendorCtx.engineer.id, booking.id).catch(() => {});
 
         await reverseEngineerEarningLedger(booking.id, `Task cancelled by engineer: ${cancellationReason}`);
 

@@ -76,6 +76,7 @@ function sanitizeEngineerForVendor(eng) {
     id: String(eng.id || ''),
     name: String(eng.name || 'Fixfly Engineer').trim(),
     phone: String(eng.phone || '').trim(),
+    email: String(eng.email || '').trim().toLowerCase(),
     loginId: String(eng.loginId || normalizeEngineerLoginId(eng.phone || '')),
     city: String(eng.city || '').trim(),
     specialty: String(eng.specialty || 'Laptop & Desktop Repair').trim(),
@@ -362,7 +363,9 @@ function projectVendorTask(booking, options = {}) {
     createdAt: String(b.createdAt || ''),
     updatedAt: String(b.updatedAt || ''),
     completedAt: isCompleted ? String(b.completedAt || '') : '',
-    cancelledAt: b.status === 'Cancelled' ? String(b.cancelledAt || '') : ''
+    cancelledAt: b.status === 'Cancelled' ? String(b.cancelledAt || '') : '',
+    vendorAcceptedAt: String(b.vendorAcceptedAt || ''),
+    needsAcceptance: Boolean(b.assignedEngineerId && !b.vendorAcceptedAt && !['Completed', 'Cancelled'].includes(b.status))
   };
 
   // Financial breakdown is only returned when explicitly requested for Completed task / Earning Details
@@ -391,9 +394,23 @@ function projectVendorTask(booking, options = {}) {
 /**
  * Emits a tiny, strictly PII-free 1-document alert signal when Admin assigns
  * (or reopens & assigns) a task to an engineer.
- * Reading a single document per poll keeps Firestore reads minimal while
- * enabling instant background phone ringing in Fixfly Vendor.
+ * Tracks unaccepted task IDs so ringing continues until the engineer taps Accept Task.
  */
+function buildPendingSignalTaskEntry(booking, signalVersion, assignedAtIso) {
+  const deviceSummary = [booking.deviceCategory, booking.deviceModel].filter(Boolean).join(' • ') || 'Laptop';
+  return {
+    taskId: String(booking.id || ''),
+    bookingCode: String(booking.bookingCode || ''),
+    customerName: String(booking.customerName || 'Customer').trim(),
+    deviceSummary,
+    issueSummary: String(booking.issueSummary || 'New repair task assigned').trim().slice(0, 140),
+    visitDateLabel: String(booking.preferredDateLabel || booking.preferredDate || 'Flexible').trim(),
+    visitTime: String(booking.preferredTime || '').trim(),
+    assignedAt: String(assignedAtIso || new Date().toISOString()),
+    signalVersion: Number(signalVersion || Date.now())
+  };
+}
+
 async function emitEngineerAssignmentSignal(booking, reason = 'assigned') {
   if (!booking || !booking.assignedEngineerId) return null;
   const engId = String(booking.assignedEngineerId).trim();
@@ -404,6 +421,12 @@ async function emitEngineerAssignmentSignal(booking, reason = 'assigned') {
   const prevVer = prev && Number.isFinite(Number(prev.signalVersion)) ? Number(prev.signalVersion) : 0;
   const signalVersion = Math.max(Date.now(), prevVer + 1);
 
+  const prevPending = Array.isArray(prev && prev.pendingAcceptTasks) ? prev.pendingAcceptTasks : [];
+  const nextEntry = buildPendingSignalTaskEntry(booking, signalVersion, nowIso);
+  const pendingAcceptTasks = [nextEntry]
+    .concat(prevPending.filter(item => item && item.taskId && item.taskId !== nextEntry.taskId))
+    .slice(0, 25);
+
   return db.setDoc('engineerAlertSignal', engId, {
     engineerId: engId,
     latestTaskId: String(booking.id || ''),
@@ -413,9 +436,59 @@ async function emitEngineerAssignmentSignal(booking, reason = 'assigned') {
     issueSummary: String(booking.issueSummary || 'New repair task assigned').trim().slice(0, 140),
     reason: String(reason || 'assigned').trim(),
     assignedAt: nowIso,
+    acceptedAt: null,
+    ringPending: pendingAcceptTasks.length > 0,
+    pendingAcceptCount: pendingAcceptTasks.length,
+    pendingAcceptTasks,
     signalVersion,
     updatedAt: nowIso
   }, false);
+}
+
+async function removeTaskFromSignalQueue(engineerId, bookingId, { markAccepted = false } = {}) {
+  const cleanEngId = String(engineerId || '').trim();
+  const cleanBookingId = String(bookingId || '').trim();
+  if (!cleanEngId) return null;
+  const prev = await db.getDoc('engineerAlertSignal', cleanEngId);
+  if (!prev) return null;
+
+  const nowIso = new Date().toISOString();
+  const prevPending = Array.isArray(prev.pendingAcceptTasks) ? prev.pendingAcceptTasks : [];
+  let remaining = prevPending.filter(item => item && item.taskId && item.taskId !== cleanBookingId);
+
+  // Backwards compatibility if prev existed without pendingAcceptTasks array
+  if (prevPending.length === 0 && prev.latestTaskId && prev.latestTaskId === cleanBookingId && !prev.acceptedAt) {
+    remaining = [];
+  }
+
+  const head = remaining[0] || null;
+  const prevVer = Number.isFinite(Number(prev.signalVersion)) ? Number(prev.signalVersion) : 0;
+  const nextVer = Math.max(Date.now(), prevVer + 1);
+
+  return db.setDoc('engineerAlertSignal', cleanEngId, {
+    engineerId: cleanEngId,
+    latestTaskId: head ? head.taskId : (markAccepted ? '' : String(prev.latestTaskId || '')),
+    latestBookingCode: head ? head.bookingCode : (markAccepted ? '' : String(prev.latestBookingCode || '')),
+    customerName: head ? head.customerName : String(prev.customerName || 'Customer'),
+    deviceSummary: head ? head.deviceSummary : String(prev.deviceSummary || 'Laptop'),
+    issueSummary: head ? head.issueSummary : String(prev.issueSummary || 'New repair task assigned'),
+    reason: head ? String(prev.reason || 'assigned') : (markAccepted ? 'accepted' : 'cleared'),
+    assignedAt: head ? head.assignedAt : String(prev.assignedAt || ''),
+    acceptedAt: remaining.length === 0 ? nowIso : null,
+    ringPending: remaining.length > 0,
+    pendingAcceptCount: remaining.length,
+    pendingAcceptTasks: remaining,
+    signalVersion: nextVer,
+    updatedAt: nowIso
+  }, false);
+}
+
+async function acceptEngineerAssignmentSignal(engineerId, bookingId) {
+  return removeTaskFromSignalQueue(engineerId, bookingId, { markAccepted: true });
+}
+
+async function clearTaskFromEngineerSignal(engineerId, bookingId) {
+  return removeTaskFromSignalQueue(engineerId, bookingId, { markAccepted: false });
 }
 
 async function getEngineerAssignmentSignal(engineerId) {
@@ -423,6 +496,11 @@ async function getEngineerAssignmentSignal(engineerId) {
   if (!cleanId) return null;
   const doc = await db.getDoc('engineerAlertSignal', cleanId);
   if (!doc) return null;
+  const pendingAcceptTasks = Array.isArray(doc.pendingAcceptTasks) ? doc.pendingAcceptTasks : [];
+  const hasExplicitPending = Array.isArray(doc.pendingAcceptTasks);
+  const ringPending = hasExplicitPending
+    ? pendingAcceptTasks.length > 0
+    : Boolean(doc.latestTaskId && !doc.acceptedAt);
   return {
     engineerId: String(doc.engineerId || cleanId),
     latestTaskId: String(doc.latestTaskId || ''),
@@ -432,6 +510,10 @@ async function getEngineerAssignmentSignal(engineerId) {
     issueSummary: String(doc.issueSummary || 'New repair task assigned'),
     reason: String(doc.reason || 'assigned'),
     assignedAt: String(doc.assignedAt || ''),
+    acceptedAt: doc.acceptedAt ? String(doc.acceptedAt) : null,
+    ringPending,
+    pendingAcceptCount: hasExplicitPending ? pendingAcceptTasks.length : (ringPending ? 1 : 0),
+    pendingAcceptTasks,
     signalVersion: Number(doc.signalVersion || 0)
   };
 }
@@ -454,5 +536,7 @@ module.exports = {
   getEngineerEarningsReport,
   projectVendorTask,
   emitEngineerAssignmentSignal,
+  acceptEngineerAssignmentSignal,
+  clearTaskFromEngineerSignal,
   getEngineerAssignmentSignal
 };
