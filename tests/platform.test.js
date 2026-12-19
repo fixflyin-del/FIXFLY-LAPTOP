@@ -4403,6 +4403,19 @@ test('46) Vendor 403 edge-challenge auto-recovery, all-page pull-to-refresh, & s
   assert.ok(mainKt.includes('stopActiveRingService('), 'VendorMainActivity must stop active ring foreground service once task is accepted/silenced');
 });
 
+test('47) Vercel Node.js 22 server.js default export is a request handler function, guards listen() with !process.env.VERCEL, handles /api/router, and safely parses Firebase env variants', () => {
+  const serverMod = require('../server');
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  const dbSrc = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+
+  assert.equal(typeof serverMod, 'function', 'server.js default export must be a function for Vercel runtime');
+  assert.ok(serverMod.server && typeof serverMod.server.listen === 'function', 'server.js must also expose .server http.Server instance for local/test usage');
+  assert.ok(serverSrc.includes("'/api/router': require('./api/router')"), 'server.js must route /api/router when invoked via vercel.json rewrites');
+  assert.ok(serverSrc.includes('require.main === module && !process.env.VERCEL'), 'server.js must guard server.listen() with !process.env.VERCEL');
+  assert.ok(dbSrc.includes('parseServiceAccountFromEnv') && dbSrc.includes("replace(/\\\\n/g, '\\n')") && dbSrc.includes('FIREBASE_DATABASE_ID'), 'api/_lib/db.js must safely parse FIREBASE_SERVICE_ACCOUNT_JSON and FIREBASE_DATABASE_ID');
+});
+
+
 
 
 

@@ -214,6 +214,7 @@ const mimeTypes = {
 };
 
 const PLATFORM_API_ROUTES = {
+  '/api/router': require('./api/router'),
   '/api/health': require('./api/health'),
   '/api/public': require('./api/public'),
   '/api/auth': require('./api/auth'),
@@ -230,7 +231,19 @@ const PLATFORM_API_ROUTES = {
 
 const { handleCorsPreflight, attachCorsContext } = require('./api/_lib/http');
 
-const server = http.createServer((req, res) => {
+function requestHandler(req, res) {
+  try {
+    return handleRequest(req, res);
+  } catch (err) {
+    console.error('[Fixfly Server Error]', err && err.stack ? err.stack : err);
+    if (res && !res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: (err && err.message) || 'Internal Server Error' }));
+    }
+  }
+}
+
+function handleRequest(req, res) {
   const rawUrlPath = (req.url || '/').split('?')[0];
   let urlPath = rawUrlPath;
 
@@ -545,13 +558,18 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, headers);
     fs.createReadStream(filePath).pipe(res);
   });
-});
+}
+
+const server = http.createServer(requestHandler);
 
 const PORT = process.env.PORT || 3000;
-if (require.main === module) {
+if (require.main === module && !process.env.VERCEL) {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Fixfly web server with SSR SEO metadata running on port ${PORT}`);
   });
 }
 
-module.exports = { server };
+// Primary default export for Vercel Serverless (Node.js 22.x) — must be a function or http.Server.
+// Attach .server so `const { server } = require('./server')` stays backward compatible.
+requestHandler.server = server;
+module.exports = requestHandler;

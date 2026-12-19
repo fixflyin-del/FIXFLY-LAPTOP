@@ -53,7 +53,13 @@ function parseServiceAccountFromEnv() {
   if (rawJson) {
     let candidate = rawJson;
     if ((candidate.startsWith('"') && candidate.endsWith('"')) || (candidate.startsWith("'") && candidate.endsWith("'"))) {
-      candidate = candidate.slice(1, -1).trim();
+      try {
+        const unquoted = JSON.parse(candidate);
+        if (typeof unquoted === 'string') candidate = unquoted.trim();
+        else if (unquoted && typeof unquoted === 'object') candidate = JSON.stringify(unquoted);
+      } catch (e) {
+        candidate = candidate.slice(1, -1).trim();
+      }
     }
     if (!candidate.startsWith('{')) {
       try {
@@ -61,21 +67,49 @@ function parseServiceAccountFromEnv() {
         if (decoded.startsWith('{')) candidate = decoded;
       } catch (e) {}
     }
-    const credObj = JSON.parse(candidate);
-    if (credObj && typeof credObj.private_key === 'string') {
-      credObj.private_key = credObj.private_key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n');
+    let credObj = null;
+    try {
+      credObj = JSON.parse(candidate);
+    } catch (firstErr) {
+      // Handle JSON pasted into Vercel UI with literal unescaped newlines inside private_key
+      const sanitized = candidate
+        .replace(/\r\n/g, '\\n')
+        .replace(/\r/g, '\\n')
+        .replace(/\n/g, '\\n');
+      credObj = JSON.parse(sanitized);
+    }
+    if (typeof credObj === 'string') {
+      credObj = JSON.parse(credObj);
+    }
+    if (credObj && typeof credObj === 'object') {
+      if (typeof credObj.private_key === 'string') {
+        credObj.private_key = credObj.private_key
+          .replace(/\\\\n/g, '\n')
+          .replace(/\\r\\n/g, '\n')
+          .replace(/\\n/g, '\n')
+          .replace(/\r\n/g, '\n');
+      }
+      if (typeof credObj.privateKey === 'string') {
+        credObj.privateKey = credObj.privateKey
+          .replace(/\\\\n/g, '\n')
+          .replace(/\\r\\n/g, '\n')
+          .replace(/\\n/g, '\n')
+          .replace(/\r\n/g, '\n');
+      }
     }
     return credObj;
   }
 
   if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
     return {
-      projectId: String(process.env.FIREBASE_PROJECT_ID).trim(),
-      clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim(),
+      projectId: String(process.env.FIREBASE_PROJECT_ID).trim().replace(/^["']|["']$/g, ''),
+      clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim().replace(/^["']|["']$/g, ''),
       privateKey: String(process.env.FIREBASE_PRIVATE_KEY)
         .replace(/^["']|["']$/g, '')
         .replace(/\\\\n/g, '\n')
+        .replace(/\\r\\n/g, '\n')
         .replace(/\\n/g, '\n')
+        .replace(/\r\n/g, '\n')
     };
   }
 
@@ -104,7 +138,7 @@ function initFirebaseAdmin() {
       adminSdk.initializeApp(opts);
     }
     activeFirestoreProjectId = String(credObj.project_id || credObj.projectId || process.env.FIREBASE_PROJECT_ID || '').trim();
-    let namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim();
+    let namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim().replace(/^["']|["']$/g, '');
     if (!namedDbId && activeFirestoreProjectId === DEFAULT_PROVISIONED_PROJECT_ID) {
       namedDbId = DEFAULT_PROVISIONED_DB_ID;
     }
