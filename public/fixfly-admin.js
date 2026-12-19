@@ -2243,7 +2243,9 @@
     const rawNotice = syncNotice || STATE.lastTasksSyncError || '';
     const displaySyncNotice = rawNotice && /resource_exhausted|quota exceeded/i.test(String(rawNotice))
       ? 'Firebase daily free read quota reached — your old tasks are 100% safe! Auto-refresh is now OFF so this stops happening. Quota resets at 12:30 PM IST (or upgrade Firebase to Blaze).'
-      : rawNotice;
+      : (rawNotice && /\b5\s+not_found\b/i.test(String(rawNotice))
+          ? 'Firebase database ID mismatch (FIREBASE_DATABASE_ID). Verify it in Vercel → Settings → Environment Variables and redeploy.'
+          : rawNotice);
 
     el.innerHTML = `
       <div class="space-y-3">

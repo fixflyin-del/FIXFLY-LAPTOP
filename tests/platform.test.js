@@ -4415,6 +4415,20 @@ test('47) Vercel Node.js 22 server.js default export is a request handler functi
   assert.ok(dbSrc.includes('parseServiceAccountFromEnv') && dbSrc.includes("replace(/\\\\n/g, '\\n')") && dbSrc.includes('FIREBASE_DATABASE_ID'), 'api/_lib/db.js must safely parse FIREBASE_SERVICE_ACCOUNT_JSON and FIREBASE_DATABASE_ID');
 });
 
+test('48) Firestore 5 NOT_FOUND auto-recovery switches databaseId safely, sanitizes FIREBASE_DATABASE_ID, and syncs Admin JS banner mapping', () => {
+  const dbSrc = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const pubAdminJs = fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8');
+  const apkAdminJs = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8');
+
+  assert.ok(dbSrc.includes('function sanitizeDatabaseId(') && dbSrc.includes('function isDatabaseNotFoundError('), 'db.js must sanitize database ID and detect gRPC 5 NOT_FOUND');
+  assert.ok(dbSrc.includes('async function runWithDbFallback(') && dbSrc.includes('function advanceFirestoreDatabase('), 'db.js must auto-switch databaseId on 5 NOT_FOUND with concurrency protection');
+  assert.ok(adminJs.includes('Firebase database ID mismatch (FIREBASE_DATABASE_ID)'), 'fixfly-admin.js must translate raw 5 NOT_FOUND into an actionable message');
+  assert.equal(pubAdminJs, adminJs, 'public/fixfly-admin.js must stay byte-identical to fixfly-admin.js');
+  assert.equal(apkAdminJs, adminJs, 'admin-app assets fixfly-admin.js must stay byte-identical to fixfly-admin.js');
+});
+
+
 
 
 

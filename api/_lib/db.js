@@ -40,6 +40,101 @@ let activeFirestoreProjectId = '';
 let activeFirestoreDatabaseId = '';
 const DEFAULT_PROVISIONED_PROJECT_ID = 'gen-lang-client-0443819490';
 const DEFAULT_PROVISIONED_DB_ID = 'ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21';
+const firestoreInstancesByDb = new Map();
+const failedDatabaseIds = new Set();
+
+function sanitizeDatabaseId(raw) {
+  let s = String(raw || '').replace(/[\r\n\t]+/g, '').trim().replace(/^["']|["']$/g, '').trim();
+  const match = s.match(/databases\/([^/\s]+)/i);
+  if (match && match[1]) s = match[1].trim();
+  return s;
+}
+
+function isDatabaseNotFoundError(err) {
+  if (!err) return false;
+  const code = err.code;
+  const msg = String(err.message || err.details || '').toLowerCase();
+  return code === 5 || code === 'not-found' || /\b5\s+not_found\b/.test(msg) || /database.*does not exist|database.*not found/.test(msg);
+}
+
+function getCandidateDatabaseIds() {
+  const out = [];
+  const envDb = sanitizeDatabaseId(process.env.FIREBASE_DATABASE_ID);
+  if (envDb) out.push(envDb);
+  if (activeFirestoreProjectId === DEFAULT_PROVISIONED_PROJECT_ID || !envDb) {
+    if (!out.includes(DEFAULT_PROVISIONED_DB_ID)) out.push(DEFAULT_PROVISIONED_DB_ID);
+  }
+  if (!out.includes('(default)')) out.push('(default)');
+  return out;
+}
+
+function getFirestoreForDbId(dbId) {
+  const cleanId = sanitizeDatabaseId(dbId) || '(default)';
+  if (firestoreInstancesByDb.has(cleanId)) {
+    return firestoreInstancesByDb.get(cleanId);
+  }
+  let inst = null;
+  if (cleanId && cleanId !== '(default)') {
+    const { getFirestore } = require('firebase-admin/firestore');
+    inst = getFirestore(adminSdk.app(), cleanId);
+  } else {
+    inst = adminSdk.firestore();
+  }
+  try {
+    inst.settings({ ignoreUndefinedProperties: true });
+  } catch (e) {}
+  firestoreInstancesByDb.set(cleanId, inst);
+  return inst;
+}
+
+function advanceFirestoreDatabase(failedDbId) {
+  if (!adminSdk) return false;
+  const candidates = getCandidateDatabaseIds();
+  const failedKey = sanitizeDatabaseId(failedDbId) || '(default)';
+  if (activeFirestoreDatabaseId && activeFirestoreDatabaseId !== failedKey && !failedDatabaseIds.has(activeFirestoreDatabaseId)) {
+    return true;
+  }
+  failedDatabaseIds.add(failedKey);
+  const nextDbId = candidates.find(id => !failedDatabaseIds.has(id));
+  if (!nextDbId) return false;
+  try {
+    firestoreInstance = getFirestoreForDbId(nextDbId);
+    activeFirestoreDatabaseId = nextDbId;
+    lastFirestoreError = '';
+    console.warn(`[Fixfly DB] Firestore database "${failedKey}" returned NOT_FOUND; auto-switched to "${nextDbId}"`);
+    return true;
+  } catch (e) {
+    failedDatabaseIds.add(nextDbId);
+    return advanceFirestoreDatabase(nextDbId);
+  }
+}
+
+async function runWithDbFallback(opFn) {
+  const maxAttempts = 4;
+  let lastErr = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    const usedDbId = activeFirestoreDatabaseId || '(default)';
+    const usedInst = firestoreInstance;
+    if (!usedInst) break;
+    try {
+      return await opFn(usedInst);
+    } catch (err) {
+      lastErr = err;
+      if (isDatabaseNotFoundError(err) && advanceFirestoreDatabase(usedDbId)) {
+        continue;
+      }
+      if (isDatabaseNotFoundError(err)) {
+        const tried = Array.from(failedDatabaseIds).join(', ') || usedDbId;
+        const friendly = new Error(`Firestore database not found (tried: ${tried}) in project "${activeFirestoreProjectId || 'unknown'}". Set FIREBASE_DATABASE_ID in Vercel Environment Variables and redeploy.`);
+        friendly.code = 5;
+        lastFirestoreError = friendly.message;
+        throw friendly;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Firestore operation failed.');
+}
 
 function parseServiceAccountFromEnv() {
   const rawJson = String(
@@ -138,26 +233,15 @@ function initFirebaseAdmin() {
       adminSdk.initializeApp(opts);
     }
     activeFirestoreProjectId = String(credObj.project_id || credObj.projectId || process.env.FIREBASE_PROJECT_ID || '').trim();
-    let namedDbId = String(process.env.FIREBASE_DATABASE_ID || '').trim().replace(/^["']|["']$/g, '');
-    if (!namedDbId && activeFirestoreProjectId === DEFAULT_PROVISIONED_PROJECT_ID) {
-      namedDbId = DEFAULT_PROVISIONED_DB_ID;
-    }
-    if (namedDbId && namedDbId !== '(default)') {
-      try {
-        const { getFirestore } = require('firebase-admin/firestore');
-        firestoreInstance = getFirestore(adminSdk.app(), namedDbId);
-        activeFirestoreDatabaseId = namedDbId;
-      } catch (e) {
-        firestoreInstance = adminSdk.firestore();
-        activeFirestoreDatabaseId = '(default)';
-      }
-    } else {
-      firestoreInstance = adminSdk.firestore();
+    const candidates = getCandidateDatabaseIds();
+    const primaryDbId = candidates[0] || '(default)';
+    try {
+      firestoreInstance = getFirestoreForDbId(primaryDbId);
+      activeFirestoreDatabaseId = primaryDbId;
+    } catch (e) {
+      firestoreInstance = getFirestoreForDbId('(default)');
       activeFirestoreDatabaseId = '(default)';
     }
-    try {
-      firestoreInstance.settings({ ignoreUndefinedProperties: true });
-    } catch (e) {}
     if (process.env.FIREBASE_STORAGE_BUCKET) {
       storageBucketInstance = adminSdk.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET);
     }
@@ -199,10 +283,12 @@ async function verifyFirestoreConnection() {
     };
   }
   try {
-    const pingRef = firestoreInstance.collection('businessSettings').doc('health_ping');
     const now = new Date().toISOString();
-    await pingRef.set({ ok: true, checkedAt: now }, { merge: true });
-    const snap = await pingRef.get();
+    const snap = await runWithDbFallback(async fsInst => {
+      const pingRef = fsInst.collection('businessSettings').doc('health_ping');
+      await pingRef.set({ ok: true, checkedAt: now }, { merge: true });
+      return pingRef.get();
+    });
     return {
       ok: snap.exists,
       active: true,
@@ -405,7 +491,7 @@ async function getDoc(collection, id) {
       const val = await inFlightDocs.get(cacheKey);
       return val ? Object.assign({}, val) : null;
     }
-    const fetchPromise = firestoreInstance.collection(colKey).doc(docId).get().then(snap => {
+    const fetchPromise = runWithDbFallback(fsInst => fsInst.collection(colKey).doc(docId).get()).then(snap => {
       const val = snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null;
       docCache.set(cacheKey, { doc: val, expiresAt: Date.now() + getTtlForCollection(colKey) });
       inFlightDocs.delete(cacheKey);
@@ -443,20 +529,14 @@ async function setDoc(collection, id, data, merge = false) {
   invalidateCollectionCache(colKey, docId);
   const payload = stripUndefined(Object.assign({}, data, { id: docId }));
   if (firestoreInstance) {
-    await firestoreInstance.collection(colKey).doc(docId).set(payload, { merge });
+    const resultDoc = await runWithDbFallback(async fsInst => {
+      await fsInst.collection(colKey).doc(docId).set(payload, { merge });
+      if (!merge) return Object.assign({}, payload);
+      if (prevDoc) return Object.assign({}, prevDoc, payload);
+      const snap = await fsInst.collection(colKey).doc(docId).get();
+      return snap.exists ? Object.assign({ id: snap.id }, snap.data()) : Object.assign({}, payload);
+    });
     invalidateCollectionCache(colKey, docId);
-    let resultDoc;
-    if (!merge) {
-      // Full replace: we already have the exact stored document (0 extra Firestore reads!)
-      resultDoc = Object.assign({}, payload);
-    } else if (prevDoc) {
-      // Merge with cached prior document (0 extra Firestore reads!)
-      resultDoc = Object.assign({}, prevDoc, payload);
-    } else {
-      // Merge on an uncached doc: fetch once so caller receives complete fields
-      const snap = await firestoreInstance.collection(colKey).doc(docId).get();
-      resultDoc = snap.exists ? Object.assign({ id: snap.id }, snap.data()) : Object.assign({}, payload);
-    }
     docCache.set(cacheKey, { doc: resultDoc, expiresAt: Date.now() + getTtlForCollection(colKey) });
     return Object.assign({}, resultDoc);
   }
@@ -476,7 +556,7 @@ async function deleteDoc(collection, id) {
   initFirebaseAdmin();
   invalidateCollectionCache(collection, id);
   if (firestoreInstance) {
-    await firestoreInstance.collection(collection).doc(String(id)).delete();
+    await runWithDbFallback(fsInst => fsInst.collection(collection).doc(String(id)).delete());
     invalidateCollectionCache(collection, id);
     return true;
   }
@@ -508,7 +588,7 @@ async function listCollection(collection, filterFn = null, options = null) {
     } else if (!bypassCache && inFlightCollections.has(colKey)) {
       rows = await inFlightCollections.get(colKey);
     } else {
-      const fetchPromise = firestoreInstance.collection(colKey).get().then(snap => {
+      const fetchPromise = runWithDbFallback(fsInst => fsInst.collection(colKey).get()).then(snap => {
         const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
         const exp = Date.now() + getTtlForCollection(colKey);
         collectionCache.set(colKey, { rows: list, expiresAt: exp });
@@ -589,11 +669,9 @@ async function queryWhere(collection, field, value, options = null) {
     return resRows.map(r => Object.assign({}, r));
   }
 
-  const fetchPromise = firestoreInstance
-    .collection(colKey)
-    .where(fieldKey, '==', value)
-    .get()
-    .then(snap => {
+  const fetchPromise = runWithDbFallback(fsInst =>
+    fsInst.collection(colKey).where(fieldKey, '==', value).get()
+  ).then(snap => {
       const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
       const exp = Date.now() + getTtlForCollection(colKey);
       queryCache.set(qKey, { rows: list, expiresAt: exp });
@@ -629,24 +707,15 @@ async function setSubDoc(parentCollection, parentId, subCollection, docId, data,
   const payload = stripUndefined(Object.assign({}, data, { id }));
   invalidateSubCollectionCache(parentCollection, parentId, subCollection);
   if (firestoreInstance) {
-    await firestoreInstance
-      .collection(parentCollection)
-      .doc(String(parentId))
-      .collection(subCollection)
-      .doc(id)
-      .set(payload, { merge });
+    const outDoc = await runWithDbFallback(async fsInst => {
+      const ref = fsInst.collection(parentCollection).doc(String(parentId)).collection(subCollection).doc(id);
+      await ref.set(payload, { merge });
+      if (!merge) return Object.assign({}, payload);
+      const snap = await ref.get();
+      return snap.exists ? Object.assign({ id: snap.id }, snap.data()) : payload;
+    });
     invalidateSubCollectionCache(parentCollection, parentId, subCollection);
-    if (!merge) {
-      // Zero extra Firestore read after full subdoc write!
-      return Object.assign({}, payload);
-    }
-    const snap = await firestoreInstance
-      .collection(parentCollection)
-      .doc(String(parentId))
-      .collection(subCollection)
-      .doc(id)
-      .get();
-    return snap.exists ? Object.assign({ id: snap.id }, snap.data()) : payload;
+    return outDoc;
   }
   const store = getLocalStore();
   const key = `${parentCollection}/${parentId}/${subCollection}`;
@@ -678,12 +747,9 @@ async function listSubCollection(parentCollection, parentId, subCollection, opti
       const resRows = await inFlightSubCollections.get(subKey);
       return resRows.map(r => Object.assign({}, r));
     }
-    const fetchPromise = firestoreInstance
-      .collection(parentCollection)
-      .doc(String(parentId))
-      .collection(subCollection)
-      .get()
-      .then(snap => {
+    const fetchPromise = runWithDbFallback(fsInst =>
+      fsInst.collection(parentCollection).doc(String(parentId)).collection(subCollection).get()
+    ).then(snap => {
         const list = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
         subCollectionCache.set(subKey, { rows: list, expiresAt: Date.now() + OPERATIONAL_CACHE_TTL_MS });
         inFlightSubCollections.delete(subKey);
@@ -712,16 +778,15 @@ async function deleteSubCollection(parentCollection, parentId, subCollection) {
   initFirebaseAdmin();
   invalidateSubCollectionCache(parentCollection, parentId, subCollection);
   if (firestoreInstance) {
-    const snap = await firestoreInstance
-      .collection(parentCollection)
-      .doc(String(parentId))
-      .collection(subCollection)
-      .get();
-    if (!snap.empty) {
-      await Promise.all(snap.docs.map(d => d.ref.delete()));
-    }
+    const deletedCount = await runWithDbFallback(async fsInst => {
+      const snap = await fsInst.collection(parentCollection).doc(String(parentId)).collection(subCollection).get();
+      if (!snap.empty) {
+        await Promise.all(snap.docs.map(d => d.ref.delete()));
+      }
+      return snap.docs.length;
+    });
     invalidateSubCollectionCache(parentCollection, parentId, subCollection);
-    return snap.docs.length;
+    return deletedCount;
   }
   const store = getLocalStore();
   const key = `${parentCollection}/${parentId}/${subCollection}`;
@@ -738,15 +803,16 @@ async function deleteSubCollection(parentCollection, parentId, subCollection) {
 async function nextCounter(counterName) {
   initFirebaseAdmin();
   if (firestoreInstance) {
-    const ref = firestoreInstance.collection('counters').doc(String(counterName));
-    const nextVal = await firestoreInstance.runTransaction(async tx => {
-      const snap = await tx.get(ref);
-      const current = snap.exists ? Number(snap.data().value || 0) : 0;
-      const updated = current + 1;
-      tx.set(ref, { value: updated, updatedAt: new Date().toISOString() }, { merge: true });
-      return updated;
+    return runWithDbFallback(async fsInst => {
+      const ref = fsInst.collection('counters').doc(String(counterName));
+      return fsInst.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        const current = snap.exists ? Number(snap.data().value || 0) : 0;
+        const updated = current + 1;
+        tx.set(ref, { value: updated, updatedAt: new Date().toISOString() }, { merge: true });
+        return updated;
+      });
     });
-    return nextVal;
   }
   const store = getLocalStore();
   const current = Number(store.counters[counterName] || 0);
