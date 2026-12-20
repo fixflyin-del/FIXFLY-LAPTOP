@@ -72,6 +72,7 @@ const HANDLERS = {
   files: require('./files'),
   health: require('./health'),
   'whatsapp-webhook': require('./whatsapp-webhook'),
+  'email-webhook': require('./email-webhook'),
   blogs: require('./blogs'),
   vendor: require('./vendor'),
   track: handleShortTrackRedirect,

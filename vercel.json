@@ -22,6 +22,7 @@
     { "source": "/api/files", "destination": "/api/router?__route=files" },
     { "source": "/api/health", "destination": "/api/router?__route=health" },
     { "source": "/api/whatsapp-webhook", "destination": "/api/router?__route=whatsapp-webhook" },
+    { "source": "/api/email-webhook", "destination": "/api/router?__route=email-webhook" },
     { "source": "/api/blogs", "destination": "/api/router?__route=blogs" },
     { "source": "/api/blogs/delete", "destination": "/api/router?__route=blogs" },
     { "source": "/api/services", "destination": "/data/services.json" },
@@ -80,8 +81,8 @@
     {
       "source": "/api/public",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=300, s-maxage=900, stale-while-revalidate=3600" },
-        { "key": "CDN-Cache-Control", "value": "public, s-maxage=900, stale-while-revalidate=3600" }
+        { "key": "Cache-Control", "value": "public, max-age=30, s-maxage=30, stale-while-revalidate=120" },
+        { "key": "CDN-Cache-Control", "value": "public, s-maxage=30, stale-while-revalidate=120" }
       ]
     },
     {

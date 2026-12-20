@@ -268,8 +268,29 @@ async function getResolvedNotificationConfig() {
   const adminAlertEmails = adminEmailList.join(', ');
   const { map: whatsappTemplatesMap, list: whatsappTemplatesList } = resolveWhatsappTemplates(saved.whatsappTemplates);
 
+  const resendWebhookSecret = String(process.env.RESEND_WEBHOOK_SECRET || saved.resendWebhookSecret || '').trim();
+  const resendInboundWebhookUrl = String(saved.resendInboundWebhookUrl || '').trim();
+  const resendOutboundWebhookUrl = String(saved.resendOutboundWebhookUrl || '').trim();
+  const defaultSignature = {
+    enabled: true,
+    layout: 'side-by-side',
+    accentColor: '#0879D1',
+    logoUrl: '/fixfly-logo-transparent.png',
+    businessName: 'Fixfly Innovations Pvt. Ltd.',
+    roleTagline: 'We Fix – You Fly',
+    phone: '+91 9931354354',
+    email: 'info@fixfly.in',
+    website: 'fixfly.in',
+    address: 'Mumbai, Maharashtra'
+  };
+  const emailSignature = Object.assign({}, defaultSignature, saved.emailSignature && typeof saved.emailSignature === 'object' ? saved.emailSignature : {});
+
   return {
     resendApiKey,
+    resendWebhookSecret,
+    resendInboundWebhookUrl,
+    resendOutboundWebhookUrl,
+    emailSignature,
     smtpHost,
     smtpPort,
     smtpSecure,
@@ -286,6 +307,73 @@ async function getResolvedNotificationConfig() {
     whatsappTemplatesList,
     adminAlertEmails
   };
+}
+
+function escapeSigHtml(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildEmailSignatureHtml(sig, baseUrl = 'https://fixfly.in') {
+  if (!sig || sig.enabled === false) return '';
+  const layout = ['side-by-side', 'stacked', 'minimal'].includes(sig.layout) ? sig.layout : 'side-by-side';
+  const color = /^#[0-9a-fA-F]{3,8}$/.test(String(sig.accentColor || '')) ? sig.accentColor : '#0879D1';
+  const rawLogo = String(sig.logoUrl || '').trim();
+  const logoSrc = rawLogo
+    ? (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('data:') ? rawLogo : `${String(baseUrl || 'https://fixfly.in').replace(/\/+$/, '')}${rawLogo.startsWith('/') ? '' : '/'}${rawLogo}`)
+    : '';
+  const name = escapeSigHtml(sig.businessName || 'Fixfly Innovations Pvt. Ltd.');
+  const role = escapeSigHtml(sig.roleTagline || '');
+  const phone = escapeSigHtml(sig.phone || '');
+  const email = escapeSigHtml(sig.email || '');
+  const website = escapeSigHtml(sig.website || '');
+  const websiteHref = sig.website ? (/^https?:\/\//i.test(sig.website) ? sig.website : `https://${sig.website}`) : '';
+  const address = escapeSigHtml(sig.address || '');
+
+  const contactBits = [];
+  if (phone) contactBits.push(`<span style="color:#334155;">📞 ${phone}</span>`);
+  if (email) contactBits.push(`<a href="mailto:${email}" style="color:${color};text-decoration:none;">${email}</a>`);
+  if (website) contactBits.push(`<a href="${escapeSigHtml(websiteHref)}" style="color:${color};text-decoration:none;">${website}</a>`);
+  const contactLine = contactBits.length ? `<div style="font-size:12px;color:#475569;margin-top:4px;line-height:1.5;">${contactBits.join(' &nbsp;|&nbsp; ')}</div>` : '';
+  const addressLine = address ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">📍 ${address}</div>` : '';
+
+  if (layout === 'minimal') {
+    return `<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-family:'Segoe UI',Arial,sans-serif;">
+      <div style="font-size:12px;color:#64748b;font-style:italic;margin-bottom:6px;">Thanks &amp; regards,</div>
+      <div style="font-size:14px;font-weight:700;color:${color};">${name}${role ? ` <span style="font-weight:500;color:#64748b;font-size:12px;">• ${role}</span>` : ''}</div>
+      ${contactLine}${addressLine}
+    </div>`;
+  }
+
+  if (layout === 'stacked') {
+    return `<div style="margin-top:20px;padding-top:12px;border-top:1px dashed #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;">
+      <div style="font-size:12px;color:#64748b;font-style:italic;margin-bottom:10px;">Thanks &amp; regards,</div>
+      ${logoSrc ? `<img src="${escapeSigHtml(logoSrc)}" alt="${name}" style="max-height:46px;max-width:160px;object-fit:contain;display:block;margin-bottom:8px;border:0;" />` : ''}
+      <div style="padding-left:10px;border-left:3px solid ${color};">
+        <div style="font-size:15px;font-weight:700;color:${color};line-height:1.2;">${name}</div>
+        ${role ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${role}</div>` : ''}
+        ${contactLine}${addressLine}
+      </div>
+    </div>`;
+  }
+
+  return `<div style="margin-top:20px;padding-top:12px;border-top:1px dashed #cbd5e1;font-family:'Segoe UI',Arial,sans-serif;">
+    <div style="font-size:12px;color:#64748b;font-style:italic;margin-bottom:10px;">Thanks &amp; regards,</div>
+    <table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+      <tr>
+        ${logoSrc ? `<td style="padding-right:14px;vertical-align:middle;"><img src="${escapeSigHtml(logoSrc)}" alt="${name}" style="max-height:54px;max-width:140px;object-fit:contain;display:block;border:0;" /></td>` : ''}
+        <td style="border-left:3px solid ${color};padding-left:14px;vertical-align:middle;">
+          <div style="font-size:15px;font-weight:700;color:${color};line-height:1.25;">${name}</div>
+          ${role ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${role}</div>` : ''}
+          ${contactLine}${addressLine}
+        </td>
+      </tr>
+    </table>
+  </div>`;
 }
 
 async function sendEmailViaProvider({ to, subject, html, text, attachments = [], from = null, replyTo = null }) {
@@ -1913,5 +2001,7 @@ module.exports = {
   updateNotificationDeliveryStatus,
   buildEngineerAssignmentEmailHtml,
   buildEngineerWhatsappSharePayload,
-  sendEngineerAssignmentEmail
+  sendEngineerAssignmentEmail,
+  buildEmailSignatureHtml,
+  sendEmailViaProvider
 };

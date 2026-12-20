@@ -378,6 +378,8 @@ const STATIC_COLLECTIONS = new Set([
   'businessSettings',
   'adminSecrets',
   'services',
+  'products',
+  'software',
   'cmsBlogs',
   'cmsDeletedBlogs',
   'engineers'
@@ -390,6 +392,7 @@ const OPERATIONAL_COLLECTIONS = new Set([
   'warrantyClaims',
   'amcEnquiries',
   'adminNotifications',
+  'mailMessages',
   'engineerEarnings',
   'notificationLogs',
   'whatsappMessages',
@@ -839,6 +842,42 @@ async function ensureSeedServices() {
   return listCollection('services');
 }
 
+function readLocalJsonSeed(relPath) {
+  try {
+    const raw = fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+async function ensureSeedProducts(opts) {
+  const existing = await listCollection('products', null, opts);
+  if (existing.length > 0) return existing;
+  const seed = readLocalJsonSeed('data/amazon_products.json');
+  for (let i = 0; i < seed.length; i++) {
+    const p = seed[i];
+    if (!p || !p.title) continue;
+    const id = String(p.id || `prod-${i + 1}`);
+    await setDoc('products', id, Object.assign({ itemType: 'hardware', sortOrder: i + 1 }, p, { id }), true);
+  }
+  return listCollection('products');
+}
+
+async function ensureSeedSoftware(opts) {
+  const existing = await listCollection('software', null, opts);
+  if (existing.length > 0) return existing;
+  const seed = readLocalJsonSeed('data/software_products.json');
+  for (let i = 0; i < seed.length; i++) {
+    const s = seed[i];
+    if (!s || !s.title) continue;
+    const id = String(s.id || `sw-${i + 1}`);
+    await setDoc('software', id, Object.assign({ sortOrder: i + 1 }, s, { id }), true);
+  }
+  return listCollection('software');
+}
+
 async function getIdempotencyRecord(key) {
   if (!key) return null;
   const hash = crypto.createHash('sha256').update(String(key)).digest('hex');
@@ -893,6 +932,8 @@ module.exports = {
   getIntegrationSecrets,
   saveIntegrationSecrets,
   ensureSeedServices,
+  ensureSeedProducts,
+  ensureSeedSoftware,
   getIdempotencyRecord,
   saveIdempotencyRecord,
   LOCAL_STORE_DIR

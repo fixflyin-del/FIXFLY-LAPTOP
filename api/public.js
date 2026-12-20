@@ -50,21 +50,43 @@ module.exports = async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
-      const [settings, allServices] = await Promise.all([
+      const isFresh = q.fresh === '1' || q.fresh === 'true';
+      const listOpts = isFresh ? { fresh: true } : null;
+      const [settings, allServices, allProducts, allSoftware] = await Promise.all([
         db.getPublicSettings(),
-        db.ensureSeedServices()
+        db.ensureSeedServices(),
+        db.ensureSeedProducts(listOpts),
+        db.ensureSeedSoftware(listOpts)
       ]);
       const services = allServices
         .filter(s => s.active !== false)
         .sort((a, b) => Number(a.sortOrder || 999) - Number(b.sortOrder || 999));
+      const products = allProducts
+        .filter(p => p && p.active !== false)
+        .sort((a, b) => {
+          const ao = Number(a.sortOrder || 999);
+          const bo = Number(b.sortOrder || 999);
+          if (ao !== bo) return ao - bo;
+          return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+        });
+      const software = allSoftware
+        .filter(s => s && s.active !== false)
+        .sort((a, b) => {
+          const ao = Number(a.sortOrder || 999);
+          const bo = Number(b.sortOrder || 999);
+          if (ao !== bo) return ao - bo;
+          return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+        });
 
       return sendJson(res, 200, {
         ok: true,
         settings,
         services,
+        products,
+        software,
         warrantyOptions: WARRANTY_OPTIONS,
         firebaseWebConfig: getFirebaseWebConfig()
-      }, { cacheControl: 'public, s-maxage=900, stale-while-revalidate=3600' });
+      }, { cacheControl: isFresh ? 'no-store' : 'public, s-maxage=30, stale-while-revalidate=120' });
     }
 
     if (req.method === 'POST') {

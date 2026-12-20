@@ -408,9 +408,20 @@
             <textarea id="sw-bullets" rows="3" placeholder="Clean OS installation & driver configuration via official media&#10;Customer-owned valid publisher license required&#10;Remote or doorstep setup support available" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 focus:outline-none" required></textarea>
           </div>
 
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amazon URL (Optional)</label>
+              <input type="url" id="sw-amazon-url" placeholder="https://www.amazon.in/..." class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Direct Buy URL (Optional)</label>
+              <input type="url" id="sw-direct-url" placeholder="Leave blank for WhatsApp / Booking Direct Buy" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+          </div>
+
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">Full Description & Support Scope</label>
-            <textarea id="sw-description" rows="3" placeholder="Independent installation, setup, and troubleshooting assistance using customer's valid official license..." class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 focus:outline-none" required></textarea>
+            <textarea id="sw-description" rows="3" placeholder="Installation, setup, and troubleshooting assistance using customer's valid official license..." class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 focus:outline-none" required></textarea>
           </div>
 
           <div class="flex items-center gap-3">
@@ -705,9 +716,15 @@
             <p class="text-[10px] text-slate-400 mt-0.5">Recommended pixel size: 600 × 600 px (Square product photo on clean background).</p>
           </div>
 
-          <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Amazon Product URL</label>
-            <input type="url" id="admin-prod-url-input" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Amazon Product URL</label>
+              <input type="url" id="admin-prod-url-input" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Direct Buy URL (Optional)</label>
+              <input type="url" id="admin-prod-direct-url-input" placeholder="Leave blank for Direct Order / WhatsApp" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
           </div>
 
           <div>
@@ -1149,11 +1166,41 @@
         return;
       }
 
+      const ensureProgressBar = () => {
+        if (!statusEl) return null;
+        let wrap = document.getElementById(targetInputId + '-upload-progress-wrap');
+        if (!wrap) {
+          wrap = document.createElement('div');
+          wrap.id = targetInputId + '-upload-progress-wrap';
+          wrap.className = 'mt-1.5 space-y-1';
+          wrap.innerHTML = `<div class="flex justify-between text-[10px] font-bold text-slate-600"><span id="${targetInputId}-upload-progress-label">Uploading...</span><span id="${targetInputId}-upload-progress-pct">0%</span></div><div class="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden"><div id="${targetInputId}-upload-progress-bar" class="h-full rounded-full bg-brandBlue transition-all duration-150" style="width:0%"></div></div>`;
+          statusEl.insertAdjacentElement('afterend', wrap);
+        }
+        wrap.classList.remove('hidden');
+        return {
+          bar: document.getElementById(targetInputId + '-upload-progress-bar'),
+          pct: document.getElementById(targetInputId + '-upload-progress-pct'),
+          lbl: document.getElementById(targetInputId + '-upload-progress-label')
+        };
+      };
+
+      const setProgress = (p, label, tone) => {
+        const ui = ensureProgressBar();
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(p) || 0)));
+        if (ui && ui.bar) {
+          ui.bar.style.width = clamped + '%';
+          ui.bar.className = 'h-full rounded-full transition-all duration-150 ' + (tone === 'error' ? 'bg-rose-500' : tone === 'success' ? 'bg-emerald-500' : 'bg-brandBlue');
+        }
+        if (ui && ui.pct) ui.pct.textContent = clamped + '%';
+        if (ui && ui.lbl) ui.lbl.textContent = label || ('Uploading... ' + clamped + '%');
+      };
+
       if (btnEl) {
         btnEl.disabled = true;
-        btnEl.innerHTML = '<span>⏳ Uploading...</span>';
+        btnEl.innerHTML = '<span>⏳ Uploading 0%</span>';
       }
       setStatus('Preparing upload to Cloudinary...', 'info');
+      setProgress(5, 'Preparing upload...');
 
       try {
         const result = await window.FixflyCloudinary.uploadImage(file, {
@@ -1161,14 +1208,17 @@
           onProgress: (pct) => {
             if (btnEl) btnEl.innerHTML = '<span>⏳ ' + pct + '%</span>';
             setStatus('Uploading image to Cloudinary (' + pct + '%)...', 'info');
+            setProgress(pct, 'Uploading image...');
           }
         });
         if (targetInput && result && (result.optimizedUrl || result.url)) {
           targetInput.value = result.optimizedUrl || result.url;
           updateImagePreview(targetInputId);
         }
-        setStatus('✓ Uploaded to Cloudinary successfully!', 'success');
+        setProgress(100, 'Upload complete ✓', 'success');
+        setStatus('✓ Uploaded to Cloudinary successfully (100%)!', 'success');
       } catch (err) {
+        setProgress(100, 'Upload failed', 'error');
         setStatus((err && err.message) ? err.message : 'Upload failed.', 'error');
       } finally {
         if (btnEl) {
@@ -1177,6 +1227,25 @@
         }
         fileInput.value = '';
       }
+    }
+
+    async function postAdminCatalogAction(payload) {
+      const headers = { 'Content-Type': 'application/json' };
+      try {
+        const tok = localStorage.getItem('fixfly_admin_token');
+        if (tok) headers['Authorization'] = 'Bearer ' + tok;
+      } catch (e) {}
+      const resp = await fetch('/api/admin', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify(payload)
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || ('Server error ' + resp.status));
+      }
+      return data;
     }
 
     async function pushToCloudSync(key, data) {
@@ -1699,11 +1768,25 @@
       localStorage.setItem("fixfly_experts", JSON.stringify(AdminState.experts));
       renderAdminExperts();
 
-      // 6. Amazon Products
-      let prodItems = null;
-      const savedProds = localStorage.getItem("fixfly_products");
-      if (savedProds) {
-        try { prodItems = JSON.parse(savedProds); } catch (e) {}
+      // 6. Amazon Products & Software from authoritative Cloud Firestore (/api/public?fresh=1)
+      let livePub = null;
+      try {
+        const pubRes = await fetch('/api/public?fresh=1&_ts=' + Date.now(), { cache: 'no-store' });
+        if (pubRes.ok) livePub = await pubRes.json();
+      } catch (e) {}
+
+      if (livePub && Array.isArray(livePub.software) && livePub.software.length) {
+        AdminState.software = AdminSanitizer.software(livePub.software);
+        localStorage.setItem("fixfly_software", JSON.stringify(AdminState.software));
+        renderAdminSoftware();
+      }
+
+      let prodItems = (livePub && Array.isArray(livePub.products) && livePub.products.length) ? livePub.products : null;
+      if (!prodItems) {
+        const savedProds = localStorage.getItem("fixfly_products");
+        if (savedProds) {
+          try { prodItems = JSON.parse(savedProds); } catch (e) {}
+        }
       }
       if (!Array.isArray(prodItems) || !prodItems.length) {
         try {
@@ -1752,11 +1835,12 @@
     }
 
     // --- ANNOUNCEMENT BANNER MANAGEMENT ---
-    function handleSaveAnnouncement(e) {
+    async function handleSaveAnnouncement(e) {
       e.preventDefault();
       const input = document.getElementById("announcement-offer-input");
       const val = input ? input.value.trim() : "Free laptop cleaning with every booking";
       localStorage.setItem("fixfly_top_offer", val);
+      try { await postAdminCatalogAction({ action: 'save_settings', settings: { topOfferBanner: val } }); } catch (err) { console.warn('Firestore announcement save:', err); }
       pushToCloudSync('top_offer', val);
       alert('✓ Top Offer Announcement saved & synced live to all devices! Banner: "' + val + '"');
     }
@@ -1816,6 +1900,8 @@
       const badge = document.getElementById('sw-badge').value.trim() || 'Setup Service';
       const image = document.getElementById('sw-image').value.trim();
       const bulletsRaw = document.getElementById('sw-bullets').value.trim();
+      const amazonUrl = ((document.getElementById('sw-amazon-url') || {}).value || '').trim();
+      const directBuyUrl = ((document.getElementById('sw-direct-url') || {}).value || '').trim();
       const description = document.getElementById('sw-description').value.trim();
 
       const bullets = bulletsRaw.split('\n').map(b => b.trim()).filter(Boolean);
@@ -1832,9 +1918,11 @@
         priceDisplay,
         badge,
         image,
+        amazonUrl,
+        directBuyUrl,
         bullets,
         description,
-        availabilityLabel: 'Service Available on Request (Customer License Required)'
+        availabilityLabel: 'Available for Direct Buy & Setup Support'
       };
 
       if (existingIdx !== -1) {
@@ -1846,21 +1934,21 @@
         AdminState.software.unshift(payload);
       }
 
-      // Immediately write to localStorage for instant real-time sync across the site
       localStorage.setItem('fixfly_software', JSON.stringify(AdminState.software));
       renderAdminSoftware();
       cancelSoftwareEdit();
-      pushToCloudSync('software', AdminState.software);
-      alert('✓ Software support service saved (' + priceDisplay + ')! Synced locally and queued for cloud sync.');
 
-      // Background optional API call (non-blocking)
+      let cloudOk = false;
       try {
-        fetch(API_BASE + '/api/software', {
-          method: id ? 'PUT' : 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        }).catch(() => {});
-      } catch (err) {}
+        await postAdminCatalogAction(Object.assign({ action: 'save_software' }, payload));
+        cloudOk = true;
+      } catch (err) {
+        console.warn('Firestore save_software error:', err);
+      }
+      await pushToCloudSync('software', AdminState.software);
+      alert(cloudOk
+        ? ('✓ Software saved to Cloud Firestore & live on Shop page (' + priceDisplay + ')!')
+        : ('✓ Software saved locally (' + priceDisplay + '). Sign in to Admin if cloud sync needed.'));
     }
 
     function editSoftware(id) {
@@ -1875,6 +1963,8 @@
       document.getElementById('sw-badge').value = p.badge || '';
       document.getElementById('sw-image').value = p.image || '';
       updateImagePreview('sw-image');
+      if (document.getElementById('sw-amazon-url')) document.getElementById('sw-amazon-url').value = p.amazonUrl || '';
+      if (document.getElementById('sw-direct-url')) document.getElementById('sw-direct-url').value = p.directBuyUrl || '';
       document.getElementById('sw-bullets').value = (p.bullets || []).join('\n');
       document.getElementById('sw-description').value = p.description || '';
 
@@ -1894,6 +1984,8 @@
       document.getElementById('sw-badge').value = '';
       document.getElementById('sw-image').value = '';
       updateImagePreview('sw-image');
+      if (document.getElementById('sw-amazon-url')) document.getElementById('sw-amazon-url').value = '';
+      if (document.getElementById('sw-direct-url')) document.getElementById('sw-direct-url').value = '';
       document.getElementById('sw-bullets').value = '';
       document.getElementById('sw-description').value = '';
 
@@ -1905,16 +1997,12 @@
     async function deleteSoftware(id) {
       if (!confirm('Are you sure you want to delete this software product?')) return;
       try {
-        await fetch(API_BASE + '/api/software', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id })
-        });
-      } catch (e) { console.error(e); }
+        await postAdminCatalogAction({ action: 'delete_software', id });
+      } catch (e) { console.warn('Firestore delete_software:', e); }
 
       AdminState.software = AdminState.software.filter(p => p.id !== id);
       localStorage.setItem('fixfly_software', JSON.stringify(AdminState.software));
-      pushToCloudSync('software', AdminState.software);
+      await pushToCloudSync('software', AdminState.software);
       renderAdminSoftware();
     }
 
@@ -2027,6 +2115,7 @@
       const reviewsCount = document.getElementById('admin-prod-reviews-input').value.trim() || 'Listed on Amazon.in';
       const image = document.getElementById('admin-prod-image-input').value.trim();
       const amazonUrl = document.getElementById('admin-prod-url-input').value.trim();
+      const directBuyUrl = ((document.getElementById('admin-prod-direct-url-input') || {}).value || '').trim();
       const description = document.getElementById('admin-prod-desc-input').value.trim();
 
       const prodPayload = {
@@ -2036,9 +2125,10 @@
         badge,
         rating,
         reviewsCount,
-        availabilityNote: 'Live stock, shipping & returns governed by Amazon.in',
+        availabilityNote: 'Available on Amazon.in & Direct Buy',
         image,
         amazonUrl,
+        directBuyUrl,
         description
       };
 
@@ -2046,6 +2136,8 @@
         const idx = AdminState.products.findIndex(p => p.id === id);
         if (idx !== -1) {
           AdminState.products[idx] = prodPayload;
+        } else {
+          AdminState.products.unshift(prodPayload);
         }
       } else {
         AdminState.products.unshift(prodPayload);
@@ -2055,26 +2147,31 @@
       renderAdminProductsList();
       cancelProductEdit();
 
-      pushToCloudSync('amazon_products', AdminState.products);
+      let cloudOk = false;
+      try {
+        await postAdminCatalogAction(Object.assign({ action: 'save_product' }, prodPayload));
+        cloudOk = true;
+      } catch (err) {
+        console.warn('Firestore save_product error:', err);
+      }
+      await pushToCloudSync('amazon_products', AdminState.products);
 
-      alert('✓ Product saved to Amazon catalog! Synced across web catalog.');
+      alert(cloudOk
+        ? '✓ Product saved to Cloud Firestore & LIVE on User Shop Page!'
+        : '✓ Product saved locally & queued for cloud sync.');
     }
 
     async function handleDeleteProduct(id) {
-      if (!confirm('Are you sure you want to remove this product from the Amazon catalog?')) return;
+      if (!confirm('Are you sure you want to remove this product from the catalog?')) return;
       try {
-        await fetch(API_BASE + '/api/amazon-products', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id })
-        });
-      } catch (e) {}
+        await postAdminCatalogAction({ action: 'delete_product', id });
+      } catch (e) { console.warn('Firestore delete_product:', e); }
 
       AdminState.products = AdminState.products.filter(p => p.id !== id);
       localStorage.setItem('fixfly_products', JSON.stringify(AdminState.products));
       renderAdminProductsList();
       cancelProductEdit();
-      pushToCloudSync('amazon_products', AdminState.products);
+      await pushToCloudSync('amazon_products', AdminState.products);
     }
 
     function editProduct(id) {
@@ -2090,11 +2187,12 @@
       document.getElementById('admin-prod-image-input').value = p.image || '';
       updateImagePreview('admin-prod-image-input');
       document.getElementById('admin-prod-url-input').value = p.amazonUrl || p.affiliateUrl || '';
+      if (document.getElementById('admin-prod-direct-url-input')) document.getElementById('admin-prod-direct-url-input').value = p.directBuyUrl || '';
       document.getElementById('admin-prod-desc-input').value = p.description || '';
 
-      document.getElementById('admin-prod-form-heading').innerText = 'Edit Amazon Product: ' + p.title;
+      document.getElementById('admin-prod-form-heading').innerText = 'Edit Product: ' + p.title;
       document.getElementById('admin-prod-cancel-btn').classList.remove('hidden');
-      document.getElementById('admin-prod-submit-btn').innerText = '✓ Update Amazon Product';
+      document.getElementById('admin-prod-submit-btn').innerText = '✓ Update Product';
 
       switchTab('products');
       window.scrollTo({ top: 150, behavior: 'smooth' });

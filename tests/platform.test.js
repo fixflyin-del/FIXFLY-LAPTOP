@@ -3635,7 +3635,7 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
   const pubResp = await fetch(`${baseUrl}/api/public`);
   assert.equal(pubResp.status, 200);
   const pubCc = pubResp.headers.get('cache-control') || '';
-  assert.ok(pubCc.includes('public') && pubCc.includes('s-maxage=900'), `GET /api/public must send CDN Cache-Control, got: ${pubCc}`);
+  assert.ok(pubCc.includes('public') && /s-maxage=(30|900)/.test(pubCc), `GET /api/public must send CDN Cache-Control, got: ${pubCc}`);
 
   const blogsResp = await fetch(`${baseUrl}/api/blogs`);
   assert.equal(blogsResp.status, 200);
@@ -3697,7 +3697,7 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
 
   // 8) Re-verification checks: vercel.json must NOT override /api/public or /api/blogs with no-cache,
   //    and frontend public fetches must omit credentials & cache-busters so Vercel Edge CDN serves HIT!
-  assert.ok((pubResp.headers.get('cdn-cache-control') || '').includes('s-maxage=900'), 'GET /api/public must emit CDN-Cache-Control');
+  assert.ok(/s-maxage=(30|900)/.test(pubResp.headers.get('cdn-cache-control') || ''), 'GET /api/public must emit CDN-Cache-Control');
   assert.ok((blogsResp.headers.get('cdn-cache-control') || '').includes('s-maxage=900'), 'GET /api/blogs must emit CDN-Cache-Control');
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const apiWildcard = (vercelCfg.headers || []).find(h => h.source === '/api/(.*)');
@@ -4672,6 +4672,198 @@ test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Pla
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(/\bpwa\b/i.test(vendorHtml.replace(/<!--[\s\S]*?-->/g, '')), false, 'vendor.html must not mention PWA');
   assert.equal(/\bpwa\b/i.test(vendorJs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), false, 'fixfly-vendor.js must not mention PWA');
+});
+
+test('52) Zero Independent text, Service Image Upload & 6 SEO Fields, Live Product/Software Sync + Unified Shop, AMC Delete, Compact Settings + Masked Keys, Resend Webhooks, Email Signature Builder & Business Mail Inbox', async () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const seoHelper = fs.readFileSync(path.join(ROOT, 'seo-helper.js'), 'utf8');
+  const servicesHtml = fs.readFileSync(path.join(ROOT, 'services.html'), 'utf8');
+  const aboutHtml = fs.readFileSync(path.join(ROOT, 'about.html'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+
+  // 1) Zero "Independent" wording across user website & regenerated static pages
+  assert.equal(/independent/i.test(indexHtml), false, 'index.html must contain zero Independent notices');
+  assert.equal(/independent/i.test(seoHelper), false, 'seo-helper.js must contain zero Independent notices');
+  assert.equal(/independent/i.test(servicesHtml), false, 'regenerated services.html must contain zero Independent notices');
+  assert.equal(/independent/i.test(aboutHtml), false, 'regenerated about.html must contain zero Independent notices');
+
+  // 2) Service Image Upload w/ % progress + recommended size + 6 SEO fields
+  for (const tok of ['uploadServiceImage', '1200 × 800 px', 'svc-seo-title', 'svc-seo-slug', 'svc-meta-title', 'svc-meta-desc', 'svc-image-alt', 'svc-seo-url']) {
+    assert.ok(adminJs.includes(tok), `fixfly-admin.js must include ${tok}`);
+  }
+  // Reuse authenticated top-level adminToken from test suite setup
+  const svcRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_service',
+      id: 'svc-seo-test',
+      title: 'Thermal Paste Service',
+      rate: '₹499',
+      imageUrl: 'https://res.cloudinary.com/demo/image/upload/thermal.jpg',
+      imageAlt: 'Laptop thermal paste replacement Mumbai',
+      seoTitle: 'Thermal Paste Replacement Mumbai | Fixfly',
+      seoSlug: 'thermal-paste-mumbai',
+      metaTitle: 'Laptop Thermal Paste Service',
+      metaDescription: 'Doorstep thermal paste replacement in Mumbai.',
+      seoUrl: 'https://fixfly.in/services/thermal-paste-mumbai'
+    }
+  });
+  assert.equal(svcRes.status, 200);
+  assert.equal(svcRes.data.service.seoSlug, 'thermal-paste-mumbai');
+  assert.equal(svcRes.data.service.imageAlt, 'Laptop thermal paste replacement Mumbai');
+
+  // 3) Live Product & Software sync via /api/admin -> /api/public?fresh=1 + Unified Shop Page
+  const prodRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_product',
+      id: 'prod-live-test',
+      title: 'Fixfly Pro Cooling Pad',
+      price: '₹1,299',
+      amazonUrl: 'https://www.amazon.in/dp/B0TEST1234',
+      directBuyUrl: 'https://fixfly.in/direct-buy-cooling-pad',
+      description: 'Dual fan laptop cooler'
+    }
+  });
+  assert.equal(prodRes.status, 200);
+
+  const swRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_software',
+      id: 'sw-live-test',
+      title: 'Office Setup Pro',
+      price: 599,
+      priceDisplay: '₹599',
+      amazonUrl: 'https://www.amazon.in/dp/B0SWTEST',
+      directBuyUrl: 'https://fixfly.in/direct-buy-office',
+      description: 'Complete office suite installation'
+    }
+  });
+  assert.equal(swRes.status, 200);
+
+  const pubLive = await reqJson('/api/public?fresh=1');
+  assert.equal(pubLive.status, 200);
+  assert.ok(pubLive.data.products.some(p => p.id === 'prod-live-test' && p.directBuyUrl === 'https://fixfly.in/direct-buy-cooling-pad'), 'Live /api/public must return saved Firestore product');
+  assert.ok(pubLive.data.software.some(s => s.id === 'sw-live-test' && s.amazonUrl === 'https://www.amazon.in/dp/B0SWTEST'), 'Live /api/public must return saved Firestore software');
+  assert.ok(indexHtml.includes('id="shop-filter-pills"') && indexHtml.includes("setShopFilter('software')") && indexHtml.includes('⚡ Direct Buy') && indexHtml.includes('🛒 Amazon'), 'Unified Shop page must show All/Hardware/Software filters with Amazon and Direct Buy buttons');
+  assert.ok(adminHtml.includes('postAdminCatalogAction') && adminHtml.includes('admin-prod-direct-url-input') && adminHtml.includes('sw-amazon-url') && adminHtml.includes('sw-direct-url'), 'admin.html must persist products/software to Firestore with Amazon & Direct Buy URLs');
+
+  // Cleanup test catalog items
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_product', id: 'prod-live-test' } });
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_software', id: 'sw-live-test' } });
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_service', id: 'svc-seo-test' } });
+
+  // 4) AMC Delete endpoint & UI
+  assert.ok(adminJs.includes('openDeleteAmcModal') && adminJs.includes('deleteAmc'), 'AMC tab must include delete confirmation flow');
+  const amcCreate = await reqJson('/api/public', {
+    method: 'POST',
+    body: { action: 'amc_enquiry', companyName: 'Test AMC Co', name: 'Amit', phone: '9876500011', email: 'amc@test.in', deviceCount: '5', city: 'Mumbai' }
+  });
+  assert.equal(amcCreate.status, 201);
+  const amcDel = await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_amc', id: amcCreate.data.enquiry.id } });
+  assert.equal(amcDel.status, 200);
+
+  // 5) Compact Settings slider tabs, NO PWA card in Settings/Sidebar, Saved masked API previews & Signature Builder
+  assert.ok(adminJs.includes('settings-slider-tabs') && adminJs.includes('buildSavedSecretPillHtml') && adminJs.includes('renderSignaturePreviewHtml') && adminJs.includes('saveEmailSignature'), 'Settings must feature slider tabs, masked secret badges, and Email Signature Builder');
+  assert.ok(adminJs.includes("label: 'Banner & Review'") && adminJs.includes("id: 'mail'"), 'Sidebar must show Banner & Review and Email tab');
+  assert.ok(/function buildSettingsPwaCardHtml\(\)\s*\{[\s\S]*?return\s*'';\s*\}/.test(adminJs) && !adminJs.includes('Install Fixfly Admin directly on Windows'), 'Settings PWA card must be removed');
+  assert.ok(adminJs.includes('openMailSettings'), 'Mail Settings shortcut must use FixflyAdmin.openMailSettings()');
+
+  const intSave = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_integrations',
+      integrations: {
+        resendApiKey: 're_test_1234567890abcdef',
+        resendWebhookSecret: 'whsec_test_secret_9988',
+        emailSignature: {
+          enabled: true,
+          layout: 'side-by-side',
+          accentColor: '#10B981',
+          businessName: 'Fixfly Innovations',
+          roleTagline: 'Fast Doorstep Support',
+          phone: '+91 9931354354',
+          email: 'info@fixfly.in',
+          website: 'fixfly.in',
+          address: 'Mumbai'
+        }
+      }
+    }
+  });
+  assert.equal(intSave.status, 200);
+  assert.equal(intSave.data.hasResendApiKey, true);
+  assert.ok(intSave.data.resendApiKeyMasked && intSave.data.resendApiKeyMasked.includes('••••') && !intSave.data.resendApiKeyMasked.includes('1234567890'), 'Resend API key must be masked in response');
+
+  const settingsGet = await reqJson('/api/admin?view=settings', { token: adminToken });
+  assert.equal(settingsGet.status, 200);
+  assert.equal(settingsGet.data.integrationConfig.hasResendApiKey, true);
+  assert.equal(settingsGet.data.integrationConfig.hasResendWebhookSecret, true);
+  assert.equal(settingsGet.data.integrationConfig.emailSignature.accentColor, '#10B981');
+  assert.ok(settingsGet.data.integrationConfig.resendInboundWebhookUrl.includes('/api/email-webhook?type=inbound'));
+  assert.ok(settingsGet.data.integrationConfig.resendOutboundWebhookUrl.includes('/api/email-webhook?type=outbound'));
+
+  // 6) Resend Inbound Webhook (Svix HMAC-SHA256 verified) + Business Mail Inbox/Draft/Flags/Delete
+  const crypto = require('crypto');
+  const rawWebhookBody = JSON.stringify({
+    type: 'email.received',
+    data: {
+      email_id: 'em_in_001',
+      from: 'Customer Name <cust@example.com>',
+      to: ['info@fixfly.in'],
+      subject: 'Need laptop screen quote',
+      text: 'Hello Fixfly team, please share quote.'
+    }
+  });
+  const svixId = 'msg_test_001';
+  const svixTs = String(Math.floor(Date.now() / 1000));
+  const secretBase64 = 'dGVzdF9zZWNyZXRfOTk4OA==';
+  const whSecretB64 = 'whsec_' + secretBase64;
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'save_integrations', integrations: { resendWebhookSecret: whSecretB64 } } });
+  const expectedSig = crypto.createHmac('sha256', Buffer.from(secretBase64, 'base64')).update(`${svixId}.${svixTs}.${rawWebhookBody}`).digest('base64');
+
+  const hookResp = await fetch(`${baseUrl}/api/email-webhook?type=inbound`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'svix-id': svixId,
+      'svix-timestamp': svixTs,
+      'svix-signature': `v1,${expectedSig}`
+    },
+    body: rawWebhookBody
+  });
+  assert.equal(hookResp.status, 200);
+
+  const inboxRes = await reqJson('/api/admin?view=mail&folder=inbox', { token: adminToken });
+  assert.equal(inboxRes.status, 200);
+  const incoming = inboxRes.data.messages.find(m => m.subject === 'Need laptop screen quote');
+  assert.ok(incoming, 'Inbound webhook email must appear in Business Mail Inbox');
+  assert.ok(inboxRes.data.counts.unread >= 1, 'Unread badge count must increment');
+
+  // Star, mark read, save draft, delete draft
+  const flagRes = await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'update_email_flags', id: incoming.id, starred: true, read: true } });
+  assert.equal(flagRes.status, 200);
+  assert.equal(flagRes.data.mail.starred, true);
+  assert.equal(flagRes.data.mail.read, true);
+
+  const draftRes = await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'save_email_draft', to: 'cust@example.com', subject: 'Re: Quote', text: 'Draft reply body' } });
+  assert.equal(draftRes.status, 200);
+  assert.equal(draftRes.data.mail.folder, 'drafts');
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_email_permanent', id: draftRes.data.mail.id } });
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_email_permanent', id: incoming.id } });
+
+  // 7) Byte-for-byte synced copies
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
 });
 
 

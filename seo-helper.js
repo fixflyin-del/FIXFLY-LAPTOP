@@ -20,23 +20,23 @@ function getSoftwareServices() {
 
 const ROUTE_SEO_META = {
   home: {
-    title: "Fixfly Innovations Pvt. Ltd. | Independent Doorstep Laptop, MacBook & PC Repair",
-    description: "Fixfly Innovations Pvt. Ltd. is an independent multi-brand doorstep laptop, MacBook, and desktop PC repair & maintenance service across Mumbai, Pune, Bangalore & New Delhi. Up to 6 Months Limited Parts Warranty (T&C apply). Call 9931354354.",
+    title: "Fixfly Innovations Pvt. Ltd. | Doorstep Laptop, MacBook & PC Repair",
+    description: "Fixfly Innovations Pvt. Ltd. provides multi-brand doorstep laptop, MacBook, and desktop PC repair & maintenance service across Mumbai, Pune, Bangalore & New Delhi. Up to 6 Months Limited Parts Warranty (T&C apply). Call 9931354354.",
     path: "/"
   },
   services: {
     title: "Doorstep Laptop, MacBook & PC Repair Services | Fixfly Innovations",
-    description: "Explore Fixfly's independent doorstep laptop repair, deep thermal cleaning, MacBook diagnostics, desktop repair, and motherboard chip-level services across 6 Indian metro cities.",
+    description: "Explore Fixfly's doorstep laptop repair, deep thermal cleaning, MacBook diagnostics, desktop repair, and motherboard chip-level services across 6 Indian metro cities.",
     path: "/services"
   },
   "laptop-repair": {
     title: "Doorstep Laptop Repair Service at Home | Fixfly Innovations",
-    description: "Independent doorstep laptop repair & hardware diagnostics (screens, batteries, keyboards, hinges, power faults) across Mumbai, Thane, Navi Mumbai, Pune, Bangalore & Delhi NCR.",
+    description: "Doorstep laptop repair & hardware diagnostics (screens, batteries, keyboards, hinges, power faults) across Mumbai, Thane, Navi Mumbai, Pune, Bangalore & Delhi NCR.",
     path: "/laptop-repair"
   },
   "macbook-repair": {
     title: "Doorstep Apple MacBook Repair & Diagnostics | Fixfly Innovations",
-    description: "Independent MacBook Air & Pro hardware diagnostics, battery replacement, trackpad/keyboard service, and logic board repair across 6 Indian metro cities.",
+    description: "MacBook Air & Pro hardware diagnostics, battery replacement, trackpad/keyboard service, and logic board repair across 6 Indian metro cities.",
     path: "/macbook-repair"
   },
   "desktop-repair": {
@@ -51,7 +51,7 @@ const ROUTE_SEO_META = {
   },
   "all-in-one-pc-repair": {
     title: "Doorstep All-in-One PC Repair & Upgrades | Fixfly Innovations",
-    description: "Independent doorstep All-in-One PC & iMac repair, display/power diagnostics, SSD/RAM upgrades, and cooling maintenance across 6 Indian metro cities.",
+    description: "Doorstep All-in-One PC & iMac repair, display/power diagnostics, SSD/RAM upgrades, and cooling maintenance across 6 Indian metro cities.",
     path: "/all-in-one-pc-repair"
   },
   "gaming-pc-repair": {
@@ -82,7 +82,7 @@ const ROUTE_SEO_META = {
   },
   support: {
     title: "Customer Support & Booking Help | Fixfly Innovations (9931354354)",
-    description: "Contact Fixfly's independent repair support desk (9:00 AM - 9:30 PM daily) for doorstep bookings, warranty claims, and service status updates.",
+    description: "Contact Fixfly's repair support desk (9:00 AM - 9:30 PM daily) for doorstep bookings, warranty claims, and service status updates.",
     path: "/support"
   },
   blog: {
@@ -91,13 +91,13 @@ const ROUTE_SEO_META = {
     path: "/blog"
   },
   about: {
-    title: "About Fixfly Innovations Pvt. Ltd. | Independent Multi-City Repair Provider",
-    description: "Learn about Fixfly Innovations Pvt. Ltd. (est. 2019, Sion Mumbai Registered Desk), our structured ESD-safe workflow, and our independent multi-brand repair technicians.",
+    title: "About Fixfly Innovations Pvt. Ltd. | Multi-City Repair Provider",
+    description: "Learn about Fixfly Innovations Pvt. Ltd. (est. 2019, Sion Mumbai Registered Desk), our structured ESD-safe workflow, and our skilled multi-brand repair technicians.",
     path: "/about"
   },
   contact: {
     title: "Contact Fixfly Innovations | Helpline 9931354354 & Sion Mumbai Desk",
-    description: "Reach Fixfly Innovations Pvt. Ltd. in Sion, Mumbai or book independent doorstep laptop repair in Mumbai, Thane, Navi Mumbai, Pune, Bangalore & Delhi NCR.",
+    description: "Reach Fixfly Innovations Pvt. Ltd. in Sion, Mumbai or book doorstep laptop repair in Mumbai, Thane, Navi Mumbai, Pune, Bangalore & Delhi NCR.",
     path: "/contact"
   },
   warranty: {
@@ -107,7 +107,7 @@ const ROUTE_SEO_META = {
   },
   terms: {
     title: "Terms & Conditions, Pricing & Cancellation Policy | Fixfly Innovations",
-    description: "Review Fixfly's service terms, upfront diagnostic pricing disclosures, booking cancellation terms, data backup responsibility, and independent service scope.",
+    description: "Review Fixfly's service terms, upfront diagnostic pricing disclosures, booking cancellation terms, data backup responsibility, and service scope.",
     path: "/terms"
   },
   privacy: {

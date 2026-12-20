@@ -92,7 +92,19 @@
     ringingNow: false,
     lastRingBookingId: '',
     pwaDeferredPrompt: null,
-    pwaInstalled: false
+    pwaInstalled: false,
+    activeSettingsTab: 'general',
+    mailFolder: 'inbox',
+    mailMessages: [],
+    mailCounts: { inbox: 0, unread: 0, starred: 0, sent: 0, drafts: 0, spam: 0, trash: 0 },
+    mailSearch: '',
+    mailUnreadOnly: false,
+    selectedMailId: '',
+    mailSenderEmail: 'info@fixfly.in',
+    mailSenderFrom: 'Fixfly Innovations <info@fixfly.in>',
+    mailResendConfigured: false,
+    emailSignatureDraft: null,
+    settingsDraft: {}
   };
 
   function esc(val) {
@@ -1642,6 +1654,12 @@
           icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>'
         },
         {
+          id: 'mail',
+          label: 'Email',
+          action: "FixflyAdmin.switchOpsTab('mail')",
+          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>'
+        },
+        {
           id: 'reports',
           label: 'Reports & Logs',
           action: "FixflyAdmin.switchOpsTab('reports')",
@@ -1677,10 +1695,10 @@
           icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>'
         },
         {
-          id: 'cms:announcement',
-          label: 'Banners & Reviews',
-          action: "FixflyAdmin.openCmsTab('announcement')",
-          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"/></svg>'
+          id: 'cms:reviews',
+          label: 'Banner & Review',
+          action: "FixflyAdmin.openCmsTab('reviews')",
+          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>'
         }
       ]
     },
@@ -1877,30 +1895,8 @@
   }
 
   function buildSettingsPwaCardHtml() {
-    if (isNativeAndroidApk()) return '';
-    const installed = isPwaStandalone();
-    const readyDirect = Boolean(STATE.pwaDeferredPrompt);
-    return `
-      <div id="settings-pwa-card" class="bg-gradient-to-br from-brandNavy to-[#0B4A80] text-white rounded-3xl p-5 border border-sky-400/20 shadow-sm space-y-3 text-xs">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2.5">
-            <span class="w-9 h-9 rounded-2xl bg-sky-400/20 text-brandSky inline-flex items-center justify-center flex-shrink-0">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
-            </span>
-            <div>
-              <h3 class="text-sm font-extrabold font-heading">PC Desktop Software (PWA)</h3>
-              <p class="text-[11px] text-sky-200">Install Fixfly Admin directly on Windows / macOS</p>
-            </div>
-          </div>
-          <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold ${installed ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-sky-400/20 text-sky-100 border border-sky-300/30'}">${installed ? 'Installed ✓' : (readyDirect ? 'Ready' : 'PWA')}</span>
-        </div>
-        ${installed
-          ? `<div class="bg-white/10 rounded-2xl px-3.5 py-2.5 text-[11px] text-emerald-200 font-semibold">Fixfly Admin Software is installed and running in dedicated PC window mode.</div>`
-          : `<button type="button" onclick="FixflyAdmin.triggerPwaInstall()" class="w-full py-2.5 px-4 rounded-xl bg-brandSky hover:bg-sky-300 text-brandNavy font-extrabold text-xs transition cursor-pointer inline-flex items-center justify-center gap-2 shadow">
-               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
-               <span>Install Fixfly PC Software</span>
-             </button>`}
-      </div>`;
+    // Removed per user request — PC Desktop Software (PWA) card hidden from Settings.
+    return '';
   }
 
   function openPwaInstallGuideModal() {
@@ -2025,10 +2021,13 @@
         <div class="px-3 mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">${esc(group.title)}</div>
         <div class="space-y-1">
           ${group.items.map(item => {
-            const isActive = currentKey === item.id || (item.id === 'cms:announcement' && STATE.activeTab === 'cms' && ['announcement', 'reviews', 'rates', 'experts'].includes(STATE.activeCmsSubTab));
+            const isActive = currentKey === item.id;
             let badgeHtml = '';
             if (item.id === 'amc' && amcBadgeCount > 0) {
               badgeHtml = `<span id="sidebar-amc-badge" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow-xs">${amcBadgeCount > 99 ? '99+' : amcBadgeCount}</span>`;
+            } else if (item.id === 'mail' && Number(STATE.mailCounts && STATE.mailCounts.unread || 0) > 0) {
+              const mailUnread = Number(STATE.mailCounts.unread || 0);
+              badgeHtml = `<span id="sidebar-mail-badge" class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow-xs">${mailUnread > 99 ? '99+' : mailUnread}</span>`;
             } else if (item.id === 'tasks' && pendingCount > 0) {
               badgeHtml = `<span class="ml-auto min-w-[20px] h-5 px-1.5 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-blue-50 text-brandBlue'} text-[10px] font-extrabold inline-flex items-center justify-center">${pendingCount > 99 ? '99+' : pendingCount}</span>`;
             }
@@ -2040,7 +2039,7 @@
               </button>`;
           }).join('')}
         </div>
-      </div>`).join('') + buildDesktopSidebarPwaCardHtml();
+      </div>`).join('');
   }
 
   function renderNavState() {
@@ -2067,9 +2066,17 @@
   }
 
   function openCmsTab(subTab) {
-    STATE.activeCmsSubTab = subTab || 'software';
+    const cleanSub = subTab || 'software';
+    STATE.activeCmsSubTab = cleanSub;
     STATE.activeTab = 'cms';
     renderNavState();
+
+    const cmsTitleMap = {
+      blog: 'Blogs Manager',
+      reviews: 'Banner & Review Setup',
+      products: 'Products Catalog',
+      software: 'Software Catalog'
+    };
 
     const content = document.getElementById('ops-admin-content');
     const cms = document.getElementById('legacy-cms-container');
@@ -2078,15 +2085,26 @@
       content.innerHTML = `
         <div class="md:hidden flex items-center justify-between bg-white rounded-2xl p-3.5 border border-slate-200">
           <button type="button" onclick="FixflyAdmin.openMobileDrawer()" class="inline-flex items-center gap-1.5 text-xs font-extrabold text-brandBlue">☰ Menu</button>
-          <span class="text-xs font-bold text-slate-500">Website CMS</span>
+          <span class="text-xs font-extrabold text-brandNavy">${esc(cmsTitleMap[cleanSub] || 'Website CMS')}</span>
         </div>`;
     }
-    if (cms) cms.classList.remove('hidden');
+    if (cms) {
+      cms.classList.remove('hidden');
+      // Show ONLY the selected section cleanly — hide the cluttered cross-section CMS tab bar for Blogs / Banner & Review / Products / Software
+      const legacyTabBar = cms.querySelector('#tab-btn-software') ? cms.querySelector('#tab-btn-software').parentElement : null;
+      if (legacyTabBar) legacyTabBar.classList.add('hidden');
+      const legacyHero = cms.querySelector('h1') ? cms.querySelector('h1').closest('div.bg-white') : null;
+      if (legacyHero && ['blog', 'reviews', 'products', 'software'].includes(cleanSub)) {
+        legacyHero.classList.add('hidden');
+      } else if (legacyHero) {
+        legacyHero.classList.remove('hidden');
+      }
+    }
     if (typeof window.__fixflyInitLegacyCms === 'function') {
       window.__fixflyInitLegacyCms();
     }
     if (typeof window.switchTab === 'function') {
-      window.switchTab(STATE.activeCmsSubTab);
+      window.switchTab(cleanSub);
     }
   }
 
@@ -2248,12 +2266,26 @@
         STATE.notificationLogs = nRes.logs || [];
         STATE.whatsappMessages = nRes.whatsappMessages || [];
         renderReportsAndWarrantyTab();
+      } else if (tabId === 'mail') {
+        await loadMailFolder(STATE.mailFolder || 'inbox', { fresh: Boolean(opts.fresh) });
       } else if (tabId === 'settings') {
         const res = await apiFetch('/api/admin?view=settings' + freshQs);
         STATE.settings = res.settings || {};
         STATE.readiness = res.readiness || {};
         STATE.integrationConfig = res.integrationConfig || {};
         STATE.waTemplatesDraft = null;
+        STATE.emailSignatureDraft = Object.assign({}, STATE.integrationConfig.emailSignature || {
+          enabled: true,
+          layout: 'side-by-side',
+          accentColor: '#0879D1',
+          logoUrl: '/fixfly-logo-transparent.png',
+          businessName: 'Fixfly Innovations Pvt. Ltd.',
+          roleTagline: 'We Fix – You Fly',
+          phone: '+91 9931354354',
+          email: 'info@fixfly.in',
+          website: 'fixfly.in',
+          address: 'Mumbai, Maharashtra'
+        });
         renderSettingsTab();
       }
     } catch (err) {
@@ -4091,49 +4123,245 @@
   }
 
   // ==================== MORE SUBVIEWS (SERVICES, ENGINEERS, AMC, REPORTS, SETTINGS) ====================
+  function slugifyServiceSeo(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 90);
+  }
+
+  function onServiceTitleInput(val) {
+    const slugEl = document.getElementById('svc-seo-slug');
+    const urlEl = document.getElementById('svc-seo-url');
+    const metaTitleEl = document.getElementById('svc-meta-title');
+    if (slugEl && !slugEl.dataset.manualEdit) {
+      const slug = slugifyServiceSeo(val);
+      slugEl.value = slug;
+      if (urlEl && !urlEl.dataset.manualEdit) {
+        urlEl.value = slug ? ('https://fixfly.in/services/' + slug) : '';
+      }
+    }
+    if (metaTitleEl && !metaTitleEl.dataset.manualEdit && val) {
+      metaTitleEl.value = String(val).trim() + ' | Fixfly Innovations';
+    }
+  }
+
+  function onServiceSlugInput(val) {
+    const slugEl = document.getElementById('svc-seo-slug');
+    const urlEl = document.getElementById('svc-seo-url');
+    if (slugEl) slugEl.dataset.manualEdit = '1';
+    const clean = slugifyServiceSeo(val);
+    if (urlEl && !urlEl.dataset.manualEdit) {
+      urlEl.value = clean ? ('https://fixfly.in/services/' + clean) : '';
+    }
+  }
+
+  function updateServiceImagePreview(url) {
+    const wrap = document.getElementById('svc-image-preview-wrap');
+    const img = document.getElementById('svc-image-preview-img');
+    const clean = String(url || '').trim();
+    if (!wrap || !img) return;
+    if (!clean) {
+      wrap.classList.add('hidden');
+      img.removeAttribute('src');
+      return;
+    }
+    img.src = clean;
+    wrap.classList.remove('hidden');
+  }
+
+  async function uploadServiceImage(fileInput) {
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    if (!file) return;
+    const progressWrap = document.getElementById('svc-upload-progress-wrap');
+    const progressBar = document.getElementById('svc-upload-progress-bar');
+    const progressPct = document.getElementById('svc-upload-progress-pct');
+    const progressLabel = document.getElementById('svc-upload-progress-label');
+    const btn = document.getElementById('svc-image-upload-btn');
+    const urlInput = document.getElementById('svc-image-url');
+
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('Image too large. Max 2 MB recommended (5 MB hard limit).', true);
+      fileInput.value = '';
+      return;
+    }
+
+    const setProgress = (pct, label, tone) => {
+      if (progressWrap) progressWrap.classList.remove('hidden');
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (progressBar) {
+        progressBar.style.width = clamped + '%';
+        progressBar.className = 'h-full rounded-full transition-all duration-150 ' + (
+          tone === 'error' ? 'bg-rose-500' : tone === 'done' ? 'bg-emerald-500' : 'bg-gradient-to-r from-brandBlue to-indigo-500'
+        );
+      }
+      if (progressPct) progressPct.textContent = clamped + '%';
+      if (progressLabel) progressLabel.textContent = label || ('Uploading... ' + clamped + '%');
+      if (btn && tone !== 'done' && tone !== 'error') {
+        btn.disabled = true;
+        btn.innerHTML = '<span>⏳ Uploading ' + clamped + '%</span>';
+      }
+    };
+
+    if (!window.FixflyCloudinary || typeof window.FixflyCloudinary.uploadImage !== 'function') {
+      showToast('Cloudinary uploader not available right now.', true);
+      fileInput.value = '';
+      return;
+    }
+
+    setProgress(5, 'Preparing upload...');
+    try {
+      const result = await window.FixflyCloudinary.uploadImage(file, {
+        folder: 'fixfly/services',
+        onProgress: (pct) => setProgress(pct, 'Uploading service image...')
+      });
+      const uploadedUrl = (result && (result.optimizedUrl || result.url)) || '';
+      if (uploadedUrl && urlInput) {
+        urlInput.value = uploadedUrl;
+        updateServiceImagePreview(uploadedUrl);
+      }
+      setProgress(100, 'Upload complete ✓', 'done');
+      showToast('Service image uploaded (100%) ✓');
+    } catch (e) {
+      setProgress(100, (e && e.message) ? e.message : 'Upload failed', 'error');
+      showToast((e && e.message) || 'Image upload failed.', true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>📤 Upload Image</span>';
+      }
+      fileInput.value = '';
+    }
+  }
+
+  function resetServiceForm() {
+    const form = document.getElementById('ops-service-form');
+    if (form) form.reset();
+    ['svc-id', 'svc-seo-slug', 'svc-seo-url', 'svc-meta-title'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.value = ''; delete el.dataset.manualEdit; }
+    });
+    updateServiceImagePreview('');
+    const pw = document.getElementById('svc-upload-progress-wrap');
+    if (pw) pw.classList.add('hidden');
+  }
+
   function renderServicesTab() {
     const el = document.getElementById('ops-admin-content');
     el.innerHTML = `
       <div class="space-y-4">
         ${backToMoreBar('Repair Services Catalog')}
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Service</h2>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Service</h2>
+                <p class="text-[11px] text-slate-500">Image upload, pricing &amp; dedicated SEO fields</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-blue-50 text-brandBlue border border-blue-200">Catalog</span>
+            </div>
             <form id="ops-service-form" onsubmit="FixflyAdmin.saveService(event)" class="space-y-3 text-xs">
               <input type="hidden" id="svc-id">
-              <div><label class="block font-bold text-slate-700 mb-1">Service Title *</label><input type="text" id="svc-title" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Service Title *</label><input type="text" id="svc-title" oninput="FixflyAdmin.onServiceTitleInput(this.value)" required placeholder="e.g. Laptop Screen Replacement" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 focus:bg-white focus:border-brandBlue focus:outline-none"></div>
               <div class="grid grid-cols-2 gap-2">
                 <div><label class="block font-bold text-slate-700 mb-1">Category</label>
                   <select id="svc-category" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
                     <option value="laptop">Laptop</option><option value="macbook">MacBook</option><option value="desktop">Desktop PC</option><option value="all-in-one">All-in-One PC</option><option value="gaming-pc">Gaming PC</option><option value="cleaning">Deep Cleaning</option><option value="motherboard">Motherboard</option>
                   </select>
                 </div>
-                <div><label class="block font-bold text-slate-700 mb-1">Starting Rate</label><input type="text" id="svc-rate" placeholder="₹199" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+                <div><label class="block font-bold text-slate-700 mb-1">Starting Rate</label><input type="text" id="svc-rate" placeholder="₹199" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-bold text-brandBlue"></div>
               </div>
+
+              <!-- Service Image Upload with Live Progress % -->
+              <div class="p-3 rounded-2xl bg-gradient-to-br from-blue-50/70 to-indigo-50/50 border border-blue-200/80 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <label class="font-extrabold text-brandNavy">Service Image</label>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-indigo-700 border border-indigo-200">1200 × 800 px • 3:2 • Max 2 MB</span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input type="url" id="svc-image-url" oninput="FixflyAdmin.updateServiceImagePreview(this.value)" placeholder="Upload image or paste URL..." class="flex-1 min-w-0 bg-white border border-slate-300 rounded-xl px-3 py-2 text-[11px]">
+                  <input type="file" id="svc-image-file" accept="image/png,image/jpeg,image/webp" class="hidden" onchange="FixflyAdmin.uploadServiceImage(this)">
+                  <button type="button" id="svc-image-upload-btn" onclick="document.getElementById('svc-image-file').click()" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-brandBlue to-indigo-600 hover:from-[#0665af] hover:to-indigo-700 text-white font-extrabold text-[11px] shadow-xs whitespace-nowrap cursor-pointer">📤 Upload Image</button>
+                </div>
+                <div id="svc-upload-progress-wrap" class="hidden space-y-1">
+                  <div class="flex items-center justify-between text-[10px] font-bold text-brandNavy">
+                    <span id="svc-upload-progress-label">Uploading...</span>
+                    <span id="svc-upload-progress-pct" class="font-mono text-brandBlue">0%</span>
+                  </div>
+                  <div class="w-full h-2 bg-white rounded-full overflow-hidden border border-blue-200">
+                    <div id="svc-upload-progress-bar" class="h-full rounded-full bg-gradient-to-r from-brandBlue to-indigo-500 transition-all duration-150" style="width:0%"></div>
+                  </div>
+                </div>
+                <div id="svc-image-preview-wrap" class="hidden flex items-center gap-2.5 p-2 bg-white rounded-xl border border-slate-200">
+                  <img id="svc-image-preview-img" src="" alt="Service preview" class="w-20 h-14 rounded-lg object-cover border border-slate-200 flex-shrink-0">
+                  <div class="flex-1 min-w-0 text-[10px] text-slate-500 font-semibold">Image linked &amp; ready for service page</div>
+                  <button type="button" onclick="document.getElementById('svc-image-url').value=''; FixflyAdmin.updateServiceImagePreview('');" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 font-bold text-[10px] cursor-pointer">Remove</button>
+                </div>
+                <p class="text-[10px] text-slate-500">Perfect size: <strong>1200 × 800 px</strong> (3:2 Landscape, JPG/PNG/WebP, max 2 MB) for sharp mobile &amp; desktop cards.</p>
+              </div>
+
               <div><label class="block font-bold text-slate-700 mb-1">Description</label><textarea id="svc-desc" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Inclusions (1 per line)</label><textarea id="svc-inclusions" rows="3" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="svc-active" checked> Active on booking catalog</label>
+              <div><label class="block font-bold text-slate-700 mb-1">Inclusions (1 per line)</label><textarea id="svc-inclusions" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
+
+              <!-- Dedicated Per-Service SEO Settings -->
+              <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-extrabold text-emerald-950">🔍 Per-Service SEO Configuration</span>
+                  <span class="text-[10px] font-bold text-emerald-700">Google Ready</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">SEO Title</label><input type="text" id="svc-seo-title" placeholder="Doorstep Laptop Repair in Mumbai" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px]"></div>
+                  <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">SEO Slug</label><input type="text" id="svc-seo-slug" oninput="FixflyAdmin.onServiceSlugInput(this.value)" placeholder="laptop-screen-replacement" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-mono"></div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">Meta Title</label><input type="text" id="svc-meta-title" oninput="this.dataset.manualEdit='1'" placeholder="Laptop Screen Replacement | Fixfly" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px]"></div>
+                  <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">Image Alt Text</label><input type="text" id="svc-image-alt" placeholder="Technician replacing laptop screen at doorstep" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px]"></div>
+                </div>
+                <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">Meta Description</label><textarea id="svc-meta-description" rows="2" placeholder="150–160 chars summary for Google search results..." class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px]"></textarea></div>
+                <div><label class="block text-[10px] font-bold text-slate-700 mb-0.5">SEO URL</label><input type="text" id="svc-seo-url" oninput="this.dataset.manualEdit='1'" placeholder="https://fixfly.in/services/laptop-screen-replacement" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-brandBlue"></div>
+              </div>
+
+              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="svc-active" checked class="accent-brandBlue"> Active on booking catalog</label>
               <div class="flex gap-2">
-                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl">Save Service</button>
-                <button type="button" onclick="document.getElementById('ops-service-form').reset(); document.getElementById('svc-id').value='';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl">Reset</button>
+                <button type="submit" class="flex-1 bg-gradient-to-r from-brandBlue to-indigo-600 hover:from-[#0665af] hover:to-indigo-700 text-white font-extrabold py-2.5 rounded-xl shadow-sm cursor-pointer">💾 Save Service</button>
+                <button type="button" onclick="FixflyAdmin.resetServiceForm()" class="px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer">Reset</button>
               </div>
             </form>
           </div>
 
-          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <h2 class="text-base font-extrabold text-brandNavy font-heading">Catalog (${STATE.services.length})</h2>
-            <div class="space-y-2.5">
-              ${STATE.services.map(s => `
-                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div class="font-bold text-brandNavy">${esc(s.title)} <span class="text-brandBlue font-extrabold">(${esc(s.rate)})</span></div>
-                    <div class="text-slate-500">/${esc(s.id)} • ${esc(s.category)}</div>
+          <div class="lg:col-span-7 bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-base font-extrabold text-brandNavy font-heading">Services Catalog (${STATE.services.length})</h2>
+              <span class="text-[11px] text-slate-500 font-semibold">Click Edit to update image or SEO</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              ${STATE.services.map(s => {
+                const thumb = s.imageUrl || s.image || '';
+                const hasSeo = Boolean(s.metaTitle || s.seoTitle || s.metaDescription || s.seoSlug);
+                return `
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 hover:border-brandBlue/50 hover:shadow-xs transition flex flex-col justify-between gap-2.5 text-xs">
+                  <div class="flex items-start gap-3">
+                    ${thumb
+                      ? `<img src="${esc(thumb)}" alt="${esc(s.imageAlt || s.title)}" class="w-16 h-12 rounded-xl object-cover border border-slate-200 flex-shrink-0 bg-white">`
+                      : `<div class="w-16 h-12 rounded-xl bg-blue-50 border border-blue-200 text-brandBlue flex items-center justify-center font-bold text-lg flex-shrink-0">🛠</div>`}
+                    <div class="min-w-0 flex-1">
+                      <div class="font-extrabold text-brandNavy leading-snug break-words">${esc(s.title)}</div>
+                      <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span class="text-brandBlue font-extrabold">${esc(s.rate)}</span>
+                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-600">${esc(s.category)}</span>
+                        ${hasSeo ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">SEO ✓</span>` : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800">SEO Pending</span>`}
+                      </div>
+                      <div class="text-[10px] text-slate-400 font-mono truncate mt-0.5">${esc(s.seoUrl || ('/services/' + (s.seoSlug || s.id)))}</div>
+                    </div>
                   </div>
-                  <div class="flex gap-1.5">
-                    <button type="button" onclick="FixflyAdmin.editService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold">Edit</button>
-                    <button type="button" onclick="FixflyAdmin.deleteService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold">Delete</button>
+                  <div class="flex items-center gap-1.5 pt-2 border-t border-slate-200/80">
+                    <button type="button" onclick="FixflyAdmin.editService('${esc(s.id)}')" class="flex-1 px-3 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-brandBlue border border-slate-300 font-bold cursor-pointer">✏️ Edit</button>
+                    <button type="button" onclick="FixflyAdmin.deleteService('${esc(s.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold cursor-pointer">🗑 Delete</button>
                   </div>
-                </div>`).join('')}
+                </div>`;
+              }).join('')}
             </div>
           </div>
         </div>
@@ -4149,27 +4377,58 @@
     document.getElementById('svc-rate').value = s.rate || '';
     document.getElementById('svc-desc').value = s.description || '';
     document.getElementById('svc-inclusions').value = (s.inclusions || []).join('\n');
+    const imgUrl = s.imageUrl || s.image || '';
+    const imgEl = document.getElementById('svc-image-url');
+    if (imgEl) imgEl.value = imgUrl;
+    updateServiceImagePreview(imgUrl);
+
+    const seoTitleEl = document.getElementById('svc-seo-title');
+    const seoSlugEl = document.getElementById('svc-seo-slug');
+    const metaTitleEl = document.getElementById('svc-meta-title');
+    const metaDescEl = document.getElementById('svc-meta-description');
+    const altEl = document.getElementById('svc-image-alt');
+    const urlEl = document.getElementById('svc-seo-url');
+    if (seoTitleEl) seoTitleEl.value = s.seoTitle || '';
+    if (seoSlugEl) { seoSlugEl.value = s.seoSlug || s.id || ''; seoSlugEl.dataset.manualEdit = '1'; }
+    if (metaTitleEl) { metaTitleEl.value = s.metaTitle || ''; if (s.metaTitle) metaTitleEl.dataset.manualEdit = '1'; }
+    if (metaDescEl) metaDescEl.value = s.metaDescription || '';
+    if (altEl) altEl.value = s.imageAlt || '';
+    if (urlEl) { urlEl.value = s.seoUrl || ('https://fixfly.in/services/' + (s.seoSlug || s.id)); if (s.seoUrl) urlEl.dataset.manualEdit = '1'; }
+
     document.getElementById('svc-active').checked = s.active !== false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function saveService(event) {
     event.preventDefault();
     try {
+      const title = document.getElementById('svc-title').value.trim();
+      const rawSlug = ((document.getElementById('svc-seo-slug') || {}).value || '').trim();
+      const seoSlug = slugifyServiceSeo(rawSlug || title);
+      const imgUrl = ((document.getElementById('svc-image-url') || {}).value || '').trim();
       await apiFetch('/api/admin', {
         method: 'POST',
         body: JSON.stringify({
           action: 'save_service',
           id: document.getElementById('svc-id').value.trim() || undefined,
-          title: document.getElementById('svc-title').value.trim(),
+          title,
           category: document.getElementById('svc-category').value,
           rate: document.getElementById('svc-rate').value.trim(),
           description: document.getElementById('svc-desc').value.trim(),
           inclusions: document.getElementById('svc-inclusions').value,
+          imageUrl: imgUrl,
+          image: imgUrl,
+          imageAlt: ((document.getElementById('svc-image-alt') || {}).value || '').trim(),
+          seoTitle: ((document.getElementById('svc-seo-title') || {}).value || '').trim(),
+          seoSlug,
+          metaTitle: ((document.getElementById('svc-meta-title') || {}).value || '').trim(),
+          metaDescription: ((document.getElementById('svc-meta-description') || {}).value || '').trim(),
+          seoUrl: ((document.getElementById('svc-seo-url') || {}).value || '').trim() || ('https://fixfly.in/services/' + seoSlug),
           active: document.getElementById('svc-active').checked
         })
       });
-      showToast('Service saved.');
-      await switchOpsTab('services');
+      showToast('Service & SEO saved ✓');
+      await switchOpsTab('services', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -4178,7 +4437,7 @@
     try {
       await apiFetch('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'delete_service', id }) });
       showToast('Service deleted.');
-      await switchOpsTab('services');
+      await switchOpsTab('services', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -4639,26 +4898,30 @@
     el.innerHTML = `
       <div class="space-y-4">
         ${backToMoreBar('AMC Enquiries')}
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-          <h2 class="text-lg font-extrabold text-brandNavy font-heading">AMC Enquiries (${STATE.amcEnquiries.length})</h2>
+        <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-lg font-extrabold text-brandNavy font-heading">AMC Enquiries (${STATE.amcEnquiries.length})</h2>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-brandBlue border border-blue-200">Corporate &amp; Home Leads</span>
+          </div>
           ${STATE.amcEnquiries.length === 0
-            ? '<div class="text-sm text-slate-500 py-6 text-center">No AMC enquiries received yet.</div>'
+            ? '<div class="text-sm text-slate-500 py-8 text-center">No AMC enquiries received yet.</div>'
             : `<div class="space-y-3">${STATE.amcEnquiries.map(q => `
-                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 border-l-4 ${q.status === 'New' ? 'border-l-rose-500' : (q.status === 'Active' ? 'border-l-emerald-500' : 'border-l-brandBlue')} space-y-2 text-xs">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <div class="font-bold text-brandNavy text-sm">${esc(q.name)} ${q.companyName ? '— ' + esc(q.companyName) : ''}</div>
+                      <div class="font-extrabold text-brandNavy text-sm">${esc(q.name)} ${q.companyName ? '— ' + esc(q.companyName) : ''}</div>
                       <div class="text-slate-600">${esc(q.phone)} ${q.email ? '• ' + esc(q.email) : ''} • ${esc(q.city)} • <strong>${esc(q.deviceCount)}</strong></div>
                     </div>
                     <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass(q.status)}">${esc(q.status)}</span>
                   </div>
-                  ${q.notes ? `<div class="text-slate-700"><strong>Notes:</strong> ${esc(q.notes)}</div>` : ''}
+                  ${q.notes ? `<div class="text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-2"><strong>Notes:</strong> ${esc(q.notes)}</div>` : ''}
                   <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
                     <select id="amc-st-${esc(q.id)}" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold">
                       ${['New', 'Contacted', 'Quoted', 'Active', 'Closed'].map(st => `<option value="${st}" ${q.status === st ? 'selected' : ''}>${st}</option>`).join('')}
                     </select>
                     <input type="text" id="amc-note-${esc(q.id)}" value="${esc(q.adminNotes || '')}" placeholder="Internal admin note..." class="flex-1 min-w-[160px] bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
-                    <button type="button" onclick="FixflyAdmin.updateAmc('${esc(q.id)}')" class="px-3.5 py-1.5 rounded-lg bg-brandBlue text-white font-bold">Update</button>
+                    <button type="button" onclick="FixflyAdmin.updateAmc('${esc(q.id)}')" class="px-3.5 py-1.5 rounded-lg bg-brandBlue hover:bg-[#0665af] text-white font-bold cursor-pointer">Update</button>
+                    <button type="button" onclick="FixflyAdmin.openDeleteAmcModal('${esc(q.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold cursor-pointer">🗑 Delete</button>
                   </div>
                 </div>`).join('')}</div>`}
         </div>
@@ -4677,7 +4940,40 @@
         })
       });
       showToast('AMC enquiry updated.');
-      await switchOpsTab('amc');
+      await switchOpsTab('amc', { fresh: true });
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  function openDeleteAmcModal(id) {
+    const q = (STATE.amcEnquiries || []).find(x => x.id === id);
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-rose-200 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h3 class="text-base font-extrabold text-rose-700 font-heading">Delete AMC Enquiry?</h3>
+            <p class="text-xs text-slate-600 mt-1">Permanently remove enquiry from <strong>${esc((q && q.name) || id)}</strong>? This cannot be undone.</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 font-bold cursor-pointer">✕</button>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Cancel</button>
+          <button type="button" onclick="FixflyAdmin.deleteAmc('${esc(id)}')" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer">Delete Forever</button>
+        </div>
+      </div>`);
+  }
+
+  async function deleteAmc(id) {
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'delete_amc', id })
+      });
+      closeModal();
+      STATE.amcEnquiries = (STATE.amcEnquiries || []).filter(x => x.id !== id);
+      STATE.newAmcCount = STATE.amcEnquiries.filter(q => (q.status || 'New') === 'New').length;
+      renderDesktopSidebar();
+      renderAmcTab();
+      showToast('AMC enquiry deleted ✓');
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -4881,21 +5177,280 @@
       </div>`;
   }
 
+  function ensureEmailSignatureDraft() {
+    if (!STATE.emailSignatureDraft || typeof STATE.emailSignatureDraft !== 'object') {
+      const saved = (STATE.integrationConfig && STATE.integrationConfig.emailSignature) || {};
+      STATE.emailSignatureDraft = Object.assign({
+        enabled: true,
+        layout: 'side-by-side',
+        accentColor: '#0A2540',
+        logoUrl: '/fixfly-logo-transparent.png',
+        businessName: 'Fixfly Innovations Pvt. Ltd.',
+        roleTagline: 'We Fix – You Fly',
+        phone: '+91 9931354354',
+        email: 'info@fixfly.in',
+        website: 'fixfly.in',
+        address: 'Mumbai, Maharashtra'
+      }, saved);
+    }
+    return STATE.emailSignatureDraft;
+  }
+
+  function renderSignaturePreviewHtml(sig) {
+    const s = sig || ensureEmailSignatureDraft();
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(String(s.accentColor || '')) ? s.accentColor : '#0A2540';
+    const layout = ['side-by-side', 'stacked', 'minimal'].includes(s.layout) ? s.layout : 'side-by-side';
+    const name = esc(s.businessName || 'Fixfly Innovations Pvt. Ltd.');
+    const role = esc(s.roleTagline || '');
+    const phone = esc(s.phone || '');
+    const email = esc(s.email || '');
+    const website = esc(s.website || '');
+    const address = esc(s.address || '');
+    const logoUrl = String(s.logoUrl || '').trim();
+    const logoHtml = logoUrl
+      ? `<img src="${esc(logoUrl)}" alt="${name}" class="max-h-14 max-w-[140px] object-contain rounded-lg" onerror="this.style.display='none'">`
+      : '';
+    const contacts = [
+      phone ? `<span>📞 ${phone}</span>` : '',
+      email ? `<span>✉️ ${email}</span>` : '',
+      website ? `<span>🌐 ${website}</span>` : '',
+      address ? `<span>📍 ${address}</span>` : ''
+    ].filter(Boolean);
+
+    if (layout === 'minimal') {
+      return `
+        <div class="text-xs leading-relaxed text-slate-600">
+          <div class="italic text-slate-400 mb-2">Thanks &amp; regards,</div>
+          <div class="border-l-2 pl-3 py-0.5" style="border-color:${esc(color)}">
+            <div class="font-extrabold text-sm" style="color:${esc(color)}">${name}</div>
+            ${role ? `<div class="text-slate-600 font-medium">${role}</div>` : ''}
+            ${contacts.length ? `<div class="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500">${contacts.join('')}</div>` : ''}
+          </div>
+        </div>`;
+    }
+    if (layout === 'stacked') {
+      return `
+        <div class="text-xs leading-relaxed text-slate-600">
+          <div class="italic text-slate-400 mb-2">Thanks &amp; regards,</div>
+          <div class="border-t-2 pt-3 space-y-2" style="border-color:${esc(color)}">
+            ${logoHtml ? `<div>${logoHtml}</div>` : ''}
+            <div>
+              <div class="font-extrabold text-sm" style="color:${esc(color)}">${name}</div>
+              ${role ? `<div class="text-slate-600 font-medium">${role}</div>` : ''}
+            </div>
+            ${contacts.length ? `<div class="space-y-0.5 text-[11px] text-slate-500">${contacts.map(c => `<div>${c}</div>`).join('')}</div>` : ''}
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="text-xs leading-relaxed text-slate-600">
+        <div class="italic text-slate-400 mb-2.5 pb-2 border-b border-dashed border-slate-200">Thanks &amp; regards,</div>
+        <div class="flex items-center gap-3.5">
+          ${logoHtml ? `<div class="flex-shrink-0 bg-white rounded-xl p-1.5 border border-slate-100 shadow-sm">${logoHtml}</div>` : ''}
+          <div class="pl-3.5 border-l-[3px] min-w-0" style="border-color:${esc(color)}">
+            <div class="font-extrabold text-sm leading-tight" style="color:${esc(color)}">${name}</div>
+            ${role ? `<div class="text-slate-600 font-medium mt-0.5">${role}</div>` : ''}
+            ${contacts.length ? `<div class="flex flex-wrap gap-x-3 gap-y-0.5 mt-1.5 text-[11px] text-slate-500">${contacts.join('')}</div>` : ''}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function refreshSigPreview() {
+    const box = document.getElementById('sig-live-preview-body');
+    if (box) box.innerHTML = renderSignaturePreviewHtml(ensureEmailSignatureDraft());
+  }
+
+  function setSigLayout(layout) {
+    const d = ensureEmailSignatureDraft();
+    d.layout = ['side-by-side', 'stacked', 'minimal'].includes(layout) ? layout : 'side-by-side';
+    ['side-by-side', 'stacked', 'minimal'].forEach(key => {
+      const btn = document.getElementById('sig-layout-btn-' + key);
+      if (!btn) return;
+      if (key === d.layout) {
+        btn.className = 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-[#0A2540] text-white shadow-sm cursor-pointer transition';
+      } else {
+        btn.className = 'px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 hover:text-[#0A2540] cursor-pointer transition';
+      }
+    });
+    refreshSigPreview();
+  }
+
+  function setSigColor(hex) {
+    if (!/^#[0-9a-fA-F]{3,8}$/.test(String(hex || ''))) return;
+    const d = ensureEmailSignatureDraft();
+    d.accentColor = hex;
+    const picker = document.getElementById('sig-accent-picker');
+    if (picker) picker.value = hex;
+    document.querySelectorAll('[data-sig-swatch]').forEach(el => {
+      const match = el.getAttribute('data-sig-swatch').toLowerCase() === hex.toLowerCase();
+      el.style.outline = match ? '2px solid ' + hex : 'none';
+      el.style.outlineOffset = match ? '2px' : '0px';
+    });
+    refreshSigPreview();
+  }
+
+  function updateSigField(field, value) {
+    const d = ensureEmailSignatureDraft();
+    if (field === 'enabled') d.enabled = Boolean(value);
+    else d[field] = String(value == null ? '' : value);
+    refreshSigPreview();
+  }
+
+  async function uploadSigLogo(fileInput) {
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    if (!file) return;
+    const wrap = document.getElementById('sig-logo-progress-wrap');
+    const bar = document.getElementById('sig-logo-progress-bar');
+    const pctEl = document.getElementById('sig-logo-progress-pct');
+    const btn = document.getElementById('sig-logo-upload-btn');
+    if (file.size > 3 * 1024 * 1024) {
+      showToast('Logo too large (PNG/JPG up to 150 KB recommended, 3 MB max).', true);
+      fileInput.value = '';
+      return;
+    }
+    const setP = (pct, tone) => {
+      if (wrap) wrap.classList.remove('hidden');
+      const v = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+      if (bar) {
+        bar.style.width = v + '%';
+        bar.className = 'h-full rounded-full transition-all duration-150 ' + (tone === 'error' ? 'bg-rose-500' : tone === 'done' ? 'bg-emerald-500' : 'bg-blue-600');
+      }
+      if (pctEl) pctEl.textContent = v + '%';
+      if (btn && tone !== 'done' && tone !== 'error') { btn.disabled = true; btn.innerHTML = '⏳ ' + v + '%'; }
+    };
+    if (!window.FixflyCloudinary || typeof window.FixflyCloudinary.uploadImage !== 'function') {
+      showToast('Cloudinary uploader unavailable right now.', true);
+      fileInput.value = '';
+      return;
+    }
+    setP(10);
+    try {
+      const res = await window.FixflyCloudinary.uploadImage(file, {
+        folder: 'fixfly/branding',
+        onProgress: (p) => setP(p)
+      });
+      const url = (res && (res.optimizedUrl || res.url)) || '';
+      if (url) {
+        const d = ensureEmailSignatureDraft();
+        d.logoUrl = url;
+        const img = document.getElementById('sig-logo-thumb');
+        if (img) { img.src = url; img.classList.remove('hidden'); }
+        const ph = document.getElementById('sig-logo-placeholder');
+        if (ph) ph.classList.add('hidden');
+        refreshSigPreview();
+      }
+      setP(100, 'done');
+      showToast('Signature logo uploaded ✓');
+    } catch (e) {
+      setP(100, 'error');
+      showToast((e && e.message) || 'Logo upload failed.', true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = '🖼️ Change Logo'; }
+      fileInput.value = '';
+    }
+  }
+
+  function removeSigLogo() {
+    const d = ensureEmailSignatureDraft();
+    d.logoUrl = '';
+    const img = document.getElementById('sig-logo-thumb');
+    if (img) { img.src = ''; img.classList.add('hidden'); }
+    const ph = document.getElementById('sig-logo-placeholder');
+    if (ph) ph.classList.remove('hidden');
+    refreshSigPreview();
+    showToast('Logo removed from signature draft.');
+  }
+
+  async function saveEmailSignature() {
+    try {
+      const sig = ensureEmailSignatureDraft();
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'save_email_signature', signature: sig })
+      });
+      STATE.integrationConfig = Object.assign({}, STATE.integrationConfig || {}, { emailSignature: res.emailSignature || sig });
+      STATE.emailSignatureDraft = Object.assign({}, res.emailSignature || sig);
+      showToast('Email signature saved ✓ Auto-attached to outbound emails.');
+      refreshSigPreview();
+    } catch (e) { showToast(e.message || 'Failed to save signature.', true); }
+  }
+
+  function buildSavedSecretPillHtml(isSaved, masked, source) {
+    if (!isSaved) {
+      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">Not Set</span>';
+    }
+    const srcLabel = source === 'env' ? 'Server Env' : 'Cloud Firestore';
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white shadow-sm">Saved ✓</span>` +
+      `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">${esc(srcLabel)}</span>` +
+      (masked ? `<span class="font-mono text-[10px] text-slate-600 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5">${esc(masked)}</span>` : '');
+  }
+
+  function switchSettingsTab(tabKey) {
+    STATE.activeSettingsTab = tabKey || 'general';
+    renderSettingsTab();
+    const strip = document.getElementById('settings-slider-tabs');
+    const activeBtn = document.getElementById('settings-tab-btn-' + STATE.activeSettingsTab);
+    if (strip && activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }
+
+  function copySettingValue(idOrText, isRaw) {
+    let val = '';
+    if (isRaw) val = String(idOrText || '');
+    else {
+      const el = document.getElementById(idOrText);
+      val = el ? String(el.value || el.textContent || '').trim() : '';
+    }
+    if (!val) return showToast('Nothing to copy.', true);
+    copyText(val, 'Copied to clipboard ✓');
+  }
+
+  async function saveAnnouncementSetting(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    const text = ((document.getElementById('set-topOfferBanner') || {}).value || '').trim();
+    if (!text) return showToast('Enter an announcement banner message.', true);
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_settings',
+          settings: { topOfferBanner: text }
+        })
+      });
+      STATE.settings = Object.assign({}, STATE.settings || {}, (res && res.settings) || { topOfferBanner: text });
+      try { localStorage.setItem('fixfly_top_offer', text); } catch (e) {}
+      try {
+        await fetch('https://kvdb.io/fixfly_store_2026_v1/top_offer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: text
+        }).catch(() => {});
+      } catch (e) {}
+      const pv = document.getElementById('set-announcement-preview');
+      if (pv) pv.textContent = text;
+      showToast('Announcement banner saved & live on website ✓');
+    } catch (e) { showToast(e.message || 'Failed to save announcement.', true); }
+  }
+
   function renderSettingsTab() {
     const el = document.getElementById('ops-admin-content');
+    if (!el) return;
     const s = STATE.settings || {};
     const r = STATE.readiness || {};
     const ic = STATE.integrationConfig || {};
+    const sig = ensureEmailSignatureDraft();
     const templates = ensureWaTemplatesDraft();
     const availVars = Array.isArray(ic.availableTemplateVariables) ? ic.availableTemplateVariables : [];
     const btnUrlOpts = Array.isArray(ic.whatsappButtonUrlParamOptions) && ic.whatsappButtonUrlParamOptions.length
       ? ic.whatsappButtonUrlParamOptions
       : [
-          { key: 'bookingTrackCode', label: 'Booking Track Code (Recommended — e.g. FF-2026-0001 for https://fixfly.in/t/{{1}})' },
-          { key: 'bookingTrackPath', label: 'Relative Track Path (e.g. t/FF-2026-0001 for https://fixfly.in/{{1}})' },
-          { key: 'bookingAccessToken', label: 'Signed Direct Access Token (e.g. trk.<hmac> for https://fixfly.in/my-bookings?booking_token={{1}})' },
-          { key: 'taskLink', label: 'Full Direct Booking Access URL (https://fixfly.in/t/FF-2026-0001)' },
-          { key: 'none', label: 'None — Static URL Button or No Dynamic Button Variable' }
+          { key: 'bookingTrackCode', label: 'Booking Track Code (Recommended — e.g. FF-2026-0001)' },
+          { key: 'bookingTrackPath', label: 'Relative Track Path (e.g. t/FF-2026-0001)' },
+          { key: 'bookingAccessToken', label: 'Signed Direct Access Token' },
+          { key: 'taskLink', label: 'Full Direct Booking URL' },
+          { key: 'none', label: 'None — Static URL Button' }
         ];
     const varLabelByKey = Object.fromEntries(availVars.map(v => [v.key, v.label]));
     const configuredTplCount = templates.filter(t => {
@@ -4903,232 +5458,430 @@
       return d.enabled !== false && String(d.messageId || '').trim();
     }).length;
 
-    el.innerHTML = `
-      <div class="space-y-4">
-        ${backToMoreBar('Settings & Integrations')}
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-            <h2 class="text-base font-extrabold text-brandNavy font-heading">Business &amp; Invoice Details</h2>
-            <form onsubmit="FixflyAdmin.saveSettings(event)" class="space-y-3 text-xs">
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label class="block font-bold text-slate-700 mb-1">Business Name</label><input type="text" id="set-businessName" value="${esc(s.businessName || '')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Invoice Prefix</label><input type="text" id="set-invoicePrefix" value="${esc(s.invoicePrefix || 'FF-INV')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+    const validTabs = ['general', 'announcement', 'email', 'whatsapp', 'cloud'];
+    const activeTab = validTabs.includes(STATE.activeSettingsTab) ? STATE.activeSettingsTab : 'general';
+    STATE.activeSettingsTab = activeTab;
+
+    const tabDefs = [
+      { id: 'general', label: 'Business', icon: '🏢', activeCls: 'from-[#0A2540] to-blue-700 text-white shadow-md shadow-blue-900/20' },
+      { id: 'announcement', label: 'Announcement', icon: '📢', activeCls: 'from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25' },
+      { id: 'email', label: 'Email & Resend', icon: '✉️', activeCls: 'from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-500/25' },
+      { id: 'whatsapp', label: 'WhatsApp API', icon: '💬', activeCls: 'from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-500/25' },
+      { id: 'cloud', label: 'Cloud & Status', icon: '☁️', activeCls: 'from-slate-800 to-slate-600 text-white shadow-md shadow-slate-700/25' }
+    ];
+
+    const sigSwatches = ['#0A2540', '#10B981', '#2563EB', '#B45309', '#475569'];
+    const inboundUrl = ic.resendInboundWebhookUrl || ic.defaultInboundWebhookUrl || (window.location.origin + '/api/email-webhook?type=inbound');
+    const outboundUrl = ic.resendOutboundWebhookUrl || ic.defaultOutboundWebhookUrl || (window.location.origin + '/api/email-webhook?type=outbound');
+
+    let panelHtml = '';
+
+    if (activeTab === 'general') {
+      panelHtml = `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-sm space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div>
+              <h2 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Business &amp; Invoice Profile</h2>
+              <p class="text-[11px] text-slate-500">All fields stay saved permanently in Cloud Firestore and appear on invoices &amp; website footer.</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">Saved in Cloud ✓</span>
+          </div>
+          <form onsubmit="FixflyAdmin.saveSettings(event)" class="space-y-3 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Business Name</label><input type="text" id="set-businessName" value="${esc(s.businessName || 'Fixfly Innovations Pvt. Ltd.')}" required class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Invoice Prefix</label><input type="text" id="set-invoicePrefix" value="${esc(s.invoicePrefix || 'FF-INV')}" required class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 font-mono outline-none"></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div><label class="block font-bold text-slate-700 mb-1">Helpline Phone</label><input type="text" id="set-helplinePhone" value="${esc(s.helplinePhone || '+91 9931354354')}" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Landline</label><input type="text" id="set-landlinePhone" value="${esc(s.landlinePhone || '022-6964-7030')}" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Support Email</label><input type="email" id="set-supportEmail" value="${esc(s.supportEmail || 'info@fixfly.in')}" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div><label class="block font-bold text-slate-700 mb-1">WhatsApp Number</label><input type="text" id="set-whatsappNumber" value="${esc(s.whatsappNumber || '919931354354')}" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+              <div><label class="block font-bold text-slate-700 mb-1">Working Hours</label><input type="text" id="set-workingHours" value="${esc(s.workingHours || '')}" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none"></div>
+            </div>
+            <div><label class="block font-bold text-slate-700 mb-1">Registered Office Address</label><textarea id="set-registeredAddress" rows="2" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none">${esc(s.registeredAddress || '')}</textarea></div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div><label class="block font-bold text-slate-700 mb-1">Invoice Footer Terms</label><textarea id="set-invoiceFooterTerms" rows="2" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none">${esc(s.invoiceFooterTerms || '')}</textarea></div>
+              <div><label class="block font-bold text-slate-700 mb-1">AMC Intro Paragraph</label><textarea id="set-amcIntro" rows="2" class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none">${esc(s.amcIntro || '')}</textarea></div>
+            </div>
+            <div class="flex justify-end pt-1">
+              <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#0A2540] to-blue-700 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer transition">💾 Save Business Details</button>
+            </div>
+          </form>
+        </div>`;
+    } else if (activeTab === 'announcement') {
+      const offerText = s.topOfferBanner || 'Doorstep Laptop, Desktop, All-in-One & Gaming PC Repair • Book Online or Call 9931354354';
+      panelHtml = `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-100">
+            <div>
+              <h2 class="text-sm sm:text-base font-extrabold text-amber-950 font-heading">Top Website Announcement Bar</h2>
+              <p class="text-[11px] text-amber-800/80">Shown live across the top of the Fixfly customer website immediately after saving.</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">Live Sync</span>
+          </div>
+          <div class="rounded-2xl bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-300 border border-amber-400/70 px-4 py-2.5 text-center shadow-inner">
+            <div class="text-[10px] uppercase tracking-wider font-extrabold text-amber-900/70 mb-0.5">Live Website Preview</div>
+            <div id="set-announcement-preview" class="text-xs sm:text-sm font-extrabold text-amber-950">${esc(offerText)}</div>
+          </div>
+          <form onsubmit="FixflyAdmin.saveAnnouncementSetting(event)" class="space-y-3 text-xs">
+            <div>
+              <label class="block font-bold text-slate-700 mb-1">Announcement Text</label>
+              <input type="text" id="set-topOfferBanner" value="${esc(offerText)}" oninput="var p=document.getElementById('set-announcement-preview');if(p)p.textContent=this.value||'Preview announcement text';" placeholder="e.g. 10% Extra Discounts for Students • Free Pickup & Diagnosis" class="w-full bg-slate-50 focus:bg-white border border-amber-300 focus:border-amber-500 rounded-xl px-3.5 py-2.5 font-semibold outline-none">
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${['10% Extra Discounts for Students • Book Now', 'Free laptop cleaning with every doorstep repair', 'Same-Day Mumbai Engineer Visit • Call 9931354354'].map(chip =>
+                `<button type="button" onclick="var i=document.getElementById('set-topOfferBanner');if(i){i.value='${chip}';i.dispatchEvent(new Event('input'));}" class="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold cursor-pointer">+ ${chip}</button>`
+              ).join('')}
+            </div>
+            <div class="flex justify-end">
+              <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer transition">📢 Save &amp; Publish Announcement</button>
+            </div>
+          </form>
+        </div>`;
+    } else if (activeTab === 'email') {
+      panelHtml = `
+        <div class="space-y-4">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-indigo-200/80 shadow-sm space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div>
+                <h2 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Resend API (Full Access) &amp; Webhooks</h2>
+                <p class="text-[11px] text-slate-500">Connect your full-access Resend key for two-way Inbox, Sent box, Inbound &amp; Outbound webhooks.</p>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div><label class="block font-bold text-slate-700 mb-1">Helpline</label><input type="text" id="set-helplinePhone" value="${esc(s.helplinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Landline</label><input type="text" id="set-landlinePhone" value="${esc(s.landlinePhone || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Email</label><input type="email" id="set-supportEmail" value="${esc(s.supportEmail || 'info@fixfly.in')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" onclick="FixflyAdmin.syncResendEmails()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold cursor-pointer transition">↻ Sync Resend Mail</button>
+                <button type="button" onclick="FixflyAdmin.switchOpsTab('mail')" class="px-3 py-1.5 rounded-xl bg-[#0A2540] hover:bg-blue-900 text-white text-[11px] font-extrabold cursor-pointer transition">Open Email Inbox →</button>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><label class="block font-bold text-slate-700 mb-1">WhatsApp Number</label><input type="text" id="set-whatsappNumber" value="${esc(s.whatsappNumber || '919931354354')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
-                <div><label class="block font-bold text-slate-700 mb-1">Working Hours</label><input type="text" id="set-workingHours" value="${esc(s.workingHours || '')}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5"></div>
+            </div>
+
+            <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-3.5">
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                <div class="p-3.5 rounded-2xl bg-gradient-to-br from-indigo-50/80 to-blue-50/50 border border-indigo-200 space-y-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5">
+                    <span class="font-extrabold text-indigo-950">Resend API Key (All Access)</span>
+                    <div class="flex flex-wrap items-center gap-1">${buildSavedSecretPillHtml(ic.hasResendApiKey, ic.resendApiKeyMasked, ic.resendApiKeySource)}</div>
+                  </div>
+                  <input type="password" id="int-resend-key" autocomplete="new-password" placeholder="${ic.hasResendApiKey ? 'Saved: ' + (ic.resendApiKeyMasked || 're_••••••') + ' (leave blank to keep saved)' : 'Paste full-access Resend key (re_...)'}" class="w-full bg-white border border-indigo-300 focus:border-indigo-600 rounded-xl px-3 py-2 font-mono outline-none">
+                  <p class="text-[10px] text-indigo-800/80">Use a <strong>Full Access</strong> key from Resend → API Keys so both sending and receiving emails work seamlessly.</p>
+
+                  <div class="pt-1.5 border-t border-indigo-200/70 space-y-1.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="font-extrabold text-indigo-950">Webhook Signing Secret</span>
+                      <div class="flex flex-wrap items-center gap-1">${buildSavedSecretPillHtml(ic.hasResendWebhookSecret, ic.resendWebhookSecretMasked, ic.resendWebhookSecretSource)}</div>
+                    </div>
+                    <input type="password" id="int-resend-webhook-secret" autocomplete="new-password" placeholder="${ic.hasResendWebhookSecret ? 'Saved: ' + (ic.resendWebhookSecretMasked || 'whsec_••••••') + ' (leave blank to keep saved)' : 'Optional: whsec_... from Resend Webhooks'}" class="w-full bg-white border border-indigo-300 focus:border-indigo-600 rounded-xl px-3 py-2 font-mono outline-none">
+                  </div>
+                </div>
+
+                <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div class="font-extrabold text-brandNavy">Sender &amp; Alert Addresses</div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-0.5">From Email (Sender)</label>
+                    <input type="text" id="int-email-from" value="${esc(ic.emailFrom || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="Fixfly Innovations <info@fixfly.in>" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[11px] font-bold text-slate-700 mb-0.5">Reply-To Email</label>
+                      <input type="email" id="int-email-reply-to" value="${esc(ic.emailReplyTo || 'info@fixfly.in')}" placeholder="info@fixfly.in" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none">
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-bold text-slate-700 mb-0.5">Admin Alert Email</label>
+                      <input type="text" id="int-admin-alert-emails" value="${esc(ic.adminAlertEmails || 'fixfly.in@gmail.com')}" placeholder="fixfly.in@gmail.com" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none">
+                    </div>
+                  </div>
+                  <div class="pt-1.5 border-t border-slate-200 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-1">
+                      <span class="font-bold text-slate-700 text-[11px]">Optional SMTP Fallback</span>
+                      <div class="flex items-center gap-1">${ic.hasSmtpPass ? buildSavedSecretPillHtml(true, ic.smtpPassMasked, ic.smtpPassSource) : '<span class="text-[10px] text-slate-400">Optional</span>'}</div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                      <input type="text" id="int-smtp-host" value="${esc(ic.smtpHost || '')}" placeholder="smtp.gmail.com" class="col-span-2 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 outline-none">
+                      <input type="number" id="int-smtp-port" value="${esc(ic.smtpPort || 465)}" placeholder="465" class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 outline-none">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input type="email" id="int-smtp-user" value="${esc(ic.smtpUser || '')}" placeholder="SMTP Username" class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 outline-none">
+                      <input type="password" id="int-smtp-pass" autocomplete="new-password" placeholder="${ic.hasSmtpPass ? 'Saved: ' + (ic.smtpPassMasked || '••••') + ' (blank = keep)' : 'SMTP App Password'}" class="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 outline-none">
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div><label class="block font-bold text-slate-700 mb-1">Office Address</label><textarea id="set-registeredAddress" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.registeredAddress || '')}</textarea></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Invoice Footer Terms</label><textarea id="set-invoiceFooterTerms" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.invoiceFooterTerms || '')}</textarea></div>
-              <div><label class="block font-bold text-slate-700 mb-1">AMC Intro</label><textarea id="set-amcIntro" rows="2" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">${esc(s.amcIntro || '')}</textarea></div>
-              <button type="submit" class="px-6 py-3 rounded-xl bg-brandBlue text-white font-bold shadow cursor-pointer">Save Settings</button>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-extrabold text-emerald-950 text-[11px]">📥 Inbound Webhook URL (Incoming Mail)</span>
+                    <button type="button" onclick="FixflyAdmin.copySettingValue('int-inbound-webhook')" class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold cursor-pointer">Copy</button>
+                  </div>
+                  <input type="url" id="int-inbound-webhook" value="${esc(inboundUrl)}" class="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 font-mono text-[11px] outline-none">
+                  <div class="text-[10px] text-emerald-800">Event in Resend: <code class="font-mono font-bold">email.received</code></div>
+                </div>
+                <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-extrabold text-sky-950 text-[11px]">📤 Outbound Webhook URL (Delivery Status)</span>
+                    <button type="button" onclick="FixflyAdmin.copySettingValue('int-outbound-webhook')" class="px-2 py-0.5 rounded-lg bg-sky-600 text-white text-[10px] font-bold cursor-pointer">Copy</button>
+                  </div>
+                  <input type="url" id="int-outbound-webhook" value="${esc(outboundUrl)}" class="w-full bg-white border border-sky-300 rounded-xl px-2.5 py-1.5 font-mono text-[11px] outline-none">
+                  <div class="text-[10px] text-sky-800">Events: <code class="font-mono font-bold">email.sent, delivered, opened, bounced</code></div>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex flex-1 min-w-[220px] max-w-md gap-1.5">
+                  <input type="email" id="int-test-email-target" placeholder="Send test email to..." class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none">
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('email')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold cursor-pointer whitespace-nowrap">Test Mail</button>
+                </div>
+                <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer transition">💾 Save Email &amp; Webhook Settings</button>
+              </div>
             </form>
           </div>
 
-          <div class="space-y-4">
-            ${buildSettingsPwaCardHtml()}
-            <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3 text-xs">
+          <!-- Custom Email Signature Builder -->
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 class="text-base font-extrabold text-brandNavy font-heading">Auto WhatsApp &amp; Email Setup</h3>
-                <p class="text-[11px] text-slate-500 mt-0.5">Configure Resend / SMTP Email &amp; official <strong>Fast2SMS WhatsApp API</strong> credentials (stored securely server-side in Firestore).</p>
+                <h3 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Email Signature</h3>
+                <p class="text-[11px] text-slate-500">No coding needed — fill details below and preview updates instantly.</p>
               </div>
-              <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-2.5">
-                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div class="font-extrabold text-brandNavy">Email Delivery (Resend or SMTP)</div>
-                  <input type="password" id="int-resend-key" placeholder="${ic.hasResendApiKey ? 'Resend API Key saved (enter to update)' : 'Resend API Key (re_...)'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <div class="grid grid-cols-3 gap-2">
-                    <input type="text" id="int-smtp-host" value="${esc(ic.smtpHost || '')}" placeholder="SMTP Host (smtp.gmail.com)" class="col-span-2 bg-white border border-slate-300 rounded-xl px-3 py-2">
-                    <input type="number" id="int-smtp-port" value="${esc(ic.smtpPort || 465)}" placeholder="465" class="bg-white border border-slate-300 rounded-xl px-3 py-2">
+              <div class="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 gap-0.5">
+                ${[
+                  { key: 'side-by-side', label: 'Side-by-Side' },
+                  { key: 'stacked', label: 'Stacked' },
+                  { key: 'minimal', label: 'Minimal' }
+                ].map(opt => `<button type="button" id="sig-layout-btn-${opt.key}" onclick="FixflyAdmin.setSigLayout('${opt.key}')" class="${(sig.layout || 'side-by-side') === opt.key ? 'px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-[#0A2540] text-white shadow-sm cursor-pointer transition' : 'px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 hover:text-[#0A2540] cursor-pointer transition'}">${opt.label}</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              <div class="lg:col-span-6 p-4 rounded-2xl border border-slate-200 bg-slate-50/40 space-y-3">
+                <div class="flex flex-wrap items-center gap-3">
+                  <div class="w-28 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 overflow-hidden shadow-xs">
+                    <img id="sig-logo-thumb" src="${esc(sig.logoUrl || '')}" alt="Signature Logo" class="max-h-full max-w-full object-contain ${sig.logoUrl ? '' : 'hidden'}">
+                    <span id="sig-logo-placeholder" class="text-[10px] font-bold text-slate-400 ${sig.logoUrl ? 'hidden' : ''}">No Logo</span>
                   </div>
-                  <input type="email" id="int-smtp-user" value="${esc(ic.smtpUser || '')}" placeholder="SMTP Email / Username" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="password" id="int-smtp-pass" placeholder="${ic.hasSmtpPass ? 'SMTP Password saved (enter to update)' : 'SMTP App Password'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-700 mb-0.5">From Email (Sender — info@fixfly.in)</label>
-                    <input type="text" id="int-email-from" value="${esc(ic.emailFrom || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="Fixfly Innovations <info@fixfly.in>" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-700 mb-0.5">Admin New Booking Alert Email</label>
-                    <input type="text" id="int-admin-alert-emails" value="${esc(ic.adminAlertEmails || 'fixfly.in@gmail.com')}" placeholder="fixfly.in@gmail.com" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  </div>
+                  <label id="sig-logo-upload-btn" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0A2540] hover:bg-blue-900 text-white font-extrabold text-xs cursor-pointer shadow-sm transition">
+                    <span>🖼️ Change Logo</span>
+                    <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" onchange="FixflyAdmin.uploadSigLogo(this)">
+                  </label>
+                  <button type="button" onclick="FixflyAdmin.removeSigLogo()" title="Remove Logo" class="p-2.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 cursor-pointer transition">🗑️</button>
+                </div>
+                <div id="sig-logo-progress-wrap" class="hidden space-y-1">
+                  <div class="flex justify-between text-[10px] font-bold text-slate-600"><span>Uploading logo...</span><span id="sig-logo-progress-pct">0%</span></div>
+                  <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div id="sig-logo-progress-bar" class="h-full bg-blue-600 rounded-full transition-all duration-150" style="width:0%"></div></div>
                 </div>
 
-                <div class="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="font-extrabold text-emerald-900">Fast2SMS WhatsApp API</div>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${ic.hasFast2smsApiKey ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-800 border border-amber-300'}">${ic.hasFast2smsApiKey ? 'API Key Saved ✓' : 'Key Required'}</span>
-                  </div>
-                  <div class="text-[10px] font-mono text-emerald-800 bg-white/80 border border-emerald-200 rounded-lg px-2 py-1 truncate">${esc(ic.fast2smsEndpoint || 'https://www.fast2sms.com/dev/whatsapp')}</div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Fast2SMS API Key</label>
-                    <input type="password" id="int-fast2sms-key" autocomplete="new-password" placeholder="${ic.hasFast2smsApiKey ? 'Fast2SMS API Key saved (enter new key to replace)' : 'Enter Fast2SMS API Key'}" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">WhatsApp Business Sender Number</label>
-                    <input type="text" id="int-fast2sms-sender" value="${esc(ic.fast2smsSenderNumber || '')}" placeholder="e.g. +91 9931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Fast2SMS WABA Phone Number ID (Recommended)</label>
-                    <input type="text" id="int-fast2sms-phone-id" value="${esc(ic.fast2smsPhoneNumberId || '')}" placeholder="Copy from Fast2SMS → WhatsApp → Numbers (e.g. 579519398574288)" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2 font-mono">
-                    <p class="text-[10px] text-emerald-800/80 mt-0.5">Sent as <code class="font-mono">phone_number_id</code> to Fast2SMS <code class="font-mono">/dev/whatsapp</code> API.</p>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Vendor App Login OTP Template ID (Fast2SMS)</label>
-                    <input type="text" id="int-fast2sms-vendor-otp-tpl" value="${esc(ic.fast2smsVendorOtpTemplateId || '')}" placeholder="Enter Fast2SMS WhatsApp OTP Message ID (6-digit {{1}})" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2 font-mono">
-                    <p class="text-[10px] text-emerald-800/80 mt-0.5">Used when Fixfly Engineers sign in to Fixfly Vendor with their 10-digit WhatsApp OTP.</p>
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold text-emerald-950 mb-0.5">Admin Alert WhatsApp Number</label>
-                    <input type="text" id="int-wa-admin" value="${esc(ic.whatsappAdminRecipients || '')}" placeholder="e.g. +919931354354" class="w-full bg-white border border-emerald-300 rounded-xl px-3 py-2">
-                  </div>
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                  <span class="text-[11px] font-bold text-slate-600 mr-1">Color</span>
+                  ${sigSwatches.map(hex => {
+                    const active = String(sig.accentColor || '#0A2540').toLowerCase() === hex.toLowerCase();
+                    return `<button type="button" data-sig-swatch="${hex}" onclick="FixflyAdmin.setSigColor('${hex}')" class="w-6 h-6 rounded-full border-2 border-white shadow cursor-pointer transition hover:scale-110" style="background:${hex};outline:${active ? '2px solid ' + hex : 'none'};outline-offset:2px" title="${hex}"></button>`;
+                  }).join('')}
+                  <input type="color" id="sig-accent-picker" value="${esc(sig.accentColor || '#0A2540')}" oninput="FixflyAdmin.setSigColor(this.value)" class="w-7 h-7 rounded-lg border border-slate-300 bg-white p-0.5 cursor-pointer" title="Custom color">
                 </div>
 
-                <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold shadow transition cursor-pointer">Save Auto-Notification Setup</button>
-              </form>
-
-              <div class="pt-2 border-t border-slate-100 space-y-2.5">
-                <div class="font-bold text-slate-700">Test Live Email Delivery</div>
-                <div class="flex gap-1.5">
-                  <input type="email" id="int-test-email-target" placeholder="Test Email Address" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
-                  <button type="button" onclick="FixflyAdmin.sendTestNotif('email')" class="px-3 py-2 rounded-xl bg-brandBlue text-white font-bold cursor-pointer">Test Mail</button>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-slate-200/80">
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Name / Business Name</label>
+                    <input type="text" value="${esc(sig.businessName || '')}" oninput="FixflyAdmin.updateSigField('businessName', this.value)" placeholder="Fixfly Innovations" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Role / Tagline</label>
+                    <input type="text" value="${esc(sig.roleTagline || '')}" oninput="FixflyAdmin.updateSigField('roleTagline', this.value)" placeholder="We Fix – You Fly" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Phone / WhatsApp</label>
+                    <input type="text" value="${esc(sig.phone || '')}" oninput="FixflyAdmin.updateSigField('phone', this.value)" placeholder="e.g. +91 9931354354" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Email (Optional)</label>
+                    <input type="email" value="${esc(sig.email || '')}" oninput="FixflyAdmin.updateSigField('email', this.value)" placeholder="e.g. info@fixfly.in" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Website (Optional)</label>
+                    <input type="text" value="${esc(sig.website || '')}" oninput="FixflyAdmin.updateSigField('website', this.value)" placeholder="e.g. fixfly.in" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">City / Address (Optional)</label>
+                    <input type="text" value="${esc(sig.address || '')}" oninput="FixflyAdmin.updateSigField('address', this.value)" placeholder="e.g. Mumbai, Maharashtra" class="w-full bg-white border border-slate-300 focus:border-[#0A2540] rounded-xl px-3 py-2 outline-none">
+                  </div>
                 </div>
+                <p class="text-[10px] text-slate-500">Logo auto-adjusts cleanly for any shape (wide, square, round, or tall). PNG/JPG up to 150 KB recommended.</p>
               </div>
 
-              <div class="pt-2 border-t border-slate-100 space-y-2">
-                <div class="font-bold text-emerald-900">Test Fast2SMS WhatsApp Delivery</div>
-                <input type="text" id="int-test-wa-phone" placeholder="Test 10-digit WhatsApp Number (e.g. 9876543210)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs">
-                <div class="flex gap-1.5">
-                  <select id="int-test-wa-template" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold text-brandNavy">
+              <div class="lg:col-span-6 space-y-3">
+                <div class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                  <div class="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                    <span class="font-extrabold text-brandNavy text-xs">Live Signature Preview</span>
+                    <span class="text-[11px] font-extrabold text-emerald-600">Updates in real time</span>
+                  </div>
+                  <div id="sig-live-preview-body" class="p-4 min-h-[120px]">${renderSignaturePreviewHtml(sig)}</div>
+                  <div class="px-4 py-2.5 bg-slate-50/70 border-t border-slate-100 text-[10px] text-slate-500">
+                    Automatically added at the bottom of emails sent from this address.
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                    <input type="checkbox" ${sig.enabled !== false ? 'checked' : ''} onchange="FixflyAdmin.updateSigField('enabled', this.checked)" class="w-4 h-4 accent-emerald-600 rounded">
+                    <span>Auto-attach signature to sent emails</span>
+                  </label>
+                  <button type="button" onclick="FixflyAdmin.saveEmailSignature()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer transition">✓ Save Email Signature</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    } else if (activeTab === 'whatsapp') {
+      panelHtml = `
+        <div class="space-y-4 text-xs">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-emerald-200 shadow-sm space-y-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
+              <div>
+                <h2 class="text-sm sm:text-base font-extrabold text-emerald-950 font-heading">Fast2SMS WhatsApp API</h2>
+                <p class="text-[11px] text-slate-500">Endpoint: <code class="font-mono">${esc(ic.fast2smsEndpoint || 'https://www.fast2sms.com/dev/whatsapp')}</code></p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">${buildSavedSecretPillHtml(ic.hasFast2smsApiKey, ic.fast2smsApiKeyMasked, ic.fast2smsApiKeySource)}</div>
+            </div>
+            <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div class="sm:col-span-2">
+                  <label class="block font-bold text-emerald-950 mb-1">Fast2SMS API Key</label>
+                  <input type="password" id="int-fast2sms-key" autocomplete="new-password" placeholder="${ic.hasFast2smsApiKey ? 'Saved: ' + (ic.fast2smsApiKeyMasked || '••••••') + ' (leave blank to keep saved)' : 'Enter Fast2SMS API Key'}" class="w-full bg-emerald-50/40 focus:bg-white border border-emerald-300 rounded-xl px-3 py-2 font-mono outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-emerald-950 mb-1">WhatsApp Sender Number</label>
+                  <input type="text" id="int-fast2sms-sender" value="${esc(ic.fast2smsSenderNumber || '')}" placeholder="e.g. +91 9931354354" class="w-full bg-slate-50 border border-emerald-300 rounded-xl px-3 py-2 outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-emerald-950 mb-1">WABA Phone Number ID</label>
+                  <input type="text" id="int-fast2sms-phone-id" value="${esc(ic.fast2smsPhoneNumberId || '')}" placeholder="e.g. 579519398574288" class="w-full bg-slate-50 border border-emerald-300 rounded-xl px-3 py-2 font-mono outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-emerald-950 mb-1">Vendor Login OTP Template ID</label>
+                  <input type="text" id="int-fast2sms-vendor-otp-tpl" value="${esc(ic.fast2smsVendorOtpTemplateId || '')}" placeholder="Fast2SMS OTP Message ID" class="w-full bg-slate-50 border border-emerald-300 rounded-xl px-3 py-2 font-mono outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-emerald-950 mb-1">Admin Alert WhatsApp Number</label>
+                  <input type="text" id="int-wa-admin" value="${esc(ic.whatsappAdminRecipients || '')}" placeholder="e.g. +919931354354" class="w-full bg-slate-50 border border-emerald-300 rounded-xl px-3 py-2 outline-none">
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex flex-wrap gap-1.5 flex-1 min-w-[240px]">
+                  <input type="text" id="int-test-wa-phone" placeholder="Test 10-digit WhatsApp no." class="w-44 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 outline-none">
+                  <select id="int-test-wa-template" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 font-semibold text-brandNavy outline-none">
                     ${templates.map(t => {
                       const d = STATE.waTemplatesDraft[t.key] || t;
-                      const idLabel = d.messageId ? ('ID: ' + d.messageId) : 'No Message ID';
-                      return `<option value="${esc(t.key)}">${esc(t.label)} (${esc(idLabel)})</option>`;
+                      return `<option value="${esc(t.key)}">${esc(t.label)} (${d.messageId ? 'ID: ' + esc(d.messageId) : 'No ID'})</option>`;
                     }).join('')}
                   </select>
-                  <button type="button" onclick="FixflyAdmin.sendTestNotif('whatsapp')" class="px-3 py-2 rounded-xl bg-[#25D366] hover:bg-emerald-600 text-white font-extrabold cursor-pointer whitespace-nowrap">Send Test WA</button>
+                  <button type="button" onclick="FixflyAdmin.sendTestNotif('whatsapp')" class="px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-emerald-600 text-white font-extrabold cursor-pointer">Send Test WA</button>
                 </div>
-                <div id="wa-test-response-box">${renderTestWaResponseHtml()}</div>
+                <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer">💾 Save WhatsApp Setup</button>
               </div>
-            </div>
-
-            <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-2.5 text-xs">
-              <div class="flex items-center justify-between gap-2">
-                <h3 class="text-base font-extrabold text-brandNavy font-heading">Cloud Sync &amp; Server Status</h3>
-                <button type="button" onclick="FixflyAdmin.testFirestore()" class="px-2.5 py-1.5 rounded-xl bg-brandNavy text-white text-[11px] font-bold cursor-pointer">Test Firestore</button>
-              </div>
-              ${(!r.firebaseAdmin || r.firebaseAdmin.status !== 'configured') ? `
-                <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 space-y-1.5">
-                  <div class="font-extrabold">⚠️ Temporary Memory Mode (Refresh par Keys &amp; Data Reset Hoga)</div>
-                  <div>Vercel par permanent save &amp; auto-sync ke liye <strong>Vercel → Settings → Environment Variables</strong> me add karke <strong>Redeploy</strong> karein:</div>
-                  <div class="font-mono text-[10px] bg-white/80 rounded-lg p-2 border border-rose-200 space-y-0.5 select-all">
-                    <div>FIREBASE_SERVICE_ACCOUNT_JSON = &lt;Firebase Service Account JSON&gt;</div>
-                    <div>FIREBASE_DATABASE_ID = ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21</div>
-                    <div>FAST2SMS_API_KEY = &lt;Your Fast2SMS API Key&gt;</div>
-                    <div>RESEND_API_KEY = re_...</div>
-                  </div>
-                </div>` : `
-                <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 font-bold">
-                  ✓ Cloud Firestore Active — All tasks, bookings, Fast2SMS keys &amp; template mappings save permanently.
-                </div>`}
-              ${Object.entries({
-                'Firebase Firestore DB': r.firebaseAdmin,
-                'Email Auto-Send (Resend/SMTP)': r.email,
-                'WhatsApp Auto-Send (Fast2SMS)': r.whatsapp,
-                'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
-                'Session Security': r.sessionSecurity
-              }).map(([label, obj]) => `
-                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                  <span class="font-bold text-brandNavy">${label}</span>
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
-                </div>`).join('')}
-            </div>
-          </div>
-        </div>
-
-        <!-- Fast2SMS WhatsApp Template Mapping (Strictly 6 Approved Customer Templates) -->
-        <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-base font-extrabold text-brandNavy font-heading">Fast2SMS Approved WhatsApp Templates (${configuredTplCount}/${templates.length} Configured)</h2>
-              <p class="text-[11px] text-slate-500 mt-0.5">Only the <strong>6 approved customer WhatsApp templates</strong> are enabled. Enter your actual Fast2SMS <strong>Message ID</strong> and body variable order. The customer-specific passwordless <strong>View My Booking</strong> dynamic URL button parameter is automatically appended last in <code class="font-mono">variables_values</code> per Fast2SMS format.</p>
-            </div>
-            <button type="button" onclick="FixflyAdmin.saveIntegrations(event)" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow cursor-pointer">Save Template Mapping</button>
+            </form>
+            <div id="wa-test-response-box">${renderTestWaResponseHtml()}</div>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            ${templates.map(tpl => {
-              const d = STATE.waTemplatesDraft[tpl.key] || tpl;
-              const vars = Array.isArray(d.variables) ? d.variables : [];
-              const btnParam = d.buttonUrlParam || tpl.defaultButtonUrlParam || 'bookingTrackCode';
-              const hasDynBtn = btnParam !== 'none';
-              const fullPreviewVars = vars.slice();
-              if (hasDynBtn && (!fullPreviewVars.length || fullPreviewVars[fullPreviewVars.length - 1] !== btnParam)) {
-                fullPreviewVars.push(btnParam + ' [View My Booking Button]');
-              }
-              return `
-                <div class="p-4 rounded-2xl border ${d.enabled !== false ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-100/80 border-slate-200 opacity-75'} space-y-2.5">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="font-extrabold text-brandNavy text-sm">${esc(tpl.label)}</span>
-                        <span class="font-mono px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-200">${esc(tpl.key)}</span>
-                        <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">${fullPreviewVars.length} param${fullPreviewVars.length === 1 ? '' : 's'} sent</span>
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Approved WhatsApp Templates (${configuredTplCount}/${templates.length})</h3>
+                <p class="text-[11px] text-slate-500">Map your Fast2SMS Message IDs and dynamic URL button parameters.</p>
+              </div>
+              <button type="button" onclick="FixflyAdmin.saveIntegrations(event)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold cursor-pointer">Save Templates</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${templates.map(tpl => {
+                const d = STATE.waTemplatesDraft[tpl.key] || tpl;
+                const vars = Array.isArray(d.variables) ? d.variables : [];
+                const btnParam = d.buttonUrlParam || tpl.defaultButtonUrlParam || 'bookingTrackCode';
+                const hasDynBtn = btnParam !== 'none';
+                const fullPreviewVars = vars.slice();
+                if (hasDynBtn && (!fullPreviewVars.length || fullPreviewVars[fullPreviewVars.length - 1] !== btnParam)) fullPreviewVars.push(btnParam + ' [Btn]');
+                return `
+                  <div class="p-3.5 rounded-2xl border ${d.enabled !== false ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-100/80 border-slate-200 opacity-70'} space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span class="font-extrabold text-brandNavy">${esc(tpl.label)}</span>
+                          <span class="font-mono px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-800">${esc(tpl.key)}</span>
+                          <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-800">${fullPreviewVars.length} params</span>
+                        </div>
                       </div>
-                      <div class="text-[11px] text-slate-500 mt-0.5">${esc(tpl.description || '')}</div>
+                      <label class="inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer">
+                        <input type="checkbox" id="wa-tpl-enabled-${esc(tpl.key)}" ${d.enabled !== false ? 'checked' : ''} onchange="FixflyAdmin.toggleWaTemplate('${esc(tpl.key)}', this.checked)" class="w-4 h-4 accent-emerald-600">
+                        <span>On</span>
+                      </label>
                     </div>
-                    <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer flex-shrink-0">
-                      <input type="checkbox" id="wa-tpl-enabled-${esc(tpl.key)}" ${d.enabled !== false ? 'checked' : ''} onchange="FixflyAdmin.toggleWaTemplate('${esc(tpl.key)}', this.checked)" class="w-4 h-4 accent-emerald-600 rounded">
-                      <span>On</span>
-                    </label>
-                  </div>
-
-                  <div>
-                    <label class="block text-[11px] font-bold text-slate-700 mb-1">Fast2SMS Approved Message ID</label>
-                    <input type="text" id="wa-tpl-msgid-${esc(tpl.key)}" value="${esc(d.messageId || '')}" placeholder="Enter actual Fast2SMS Message ID" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs">
-                  </div>
-
-                  <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-[11px] font-extrabold text-emerald-900">🔗 Dynamic URL Button Parameter (Select "None" if Static URL / No Button)</span>
-                    </div>
+                    <input type="text" id="wa-tpl-msgid-${esc(tpl.key)}" value="${esc(d.messageId || '')}" placeholder="Fast2SMS Message ID" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 font-mono text-xs">
                     <select id="wa-tpl-btnparam-${esc(tpl.key)}" onchange="FixflyAdmin.setWaTemplateButtonParam('${esc(tpl.key)}', this.value)" class="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-brandNavy">
                       ${btnUrlOpts.map(opt => `<option value="${esc(opt.key)}" ${btnParam === opt.key ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                     </select>
-                  </div>
-
-                  <div class="space-y-1.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-[11px] font-bold text-slate-700">Body Variables (${vars.length})</span>
-                      <button type="button" onclick="FixflyAdmin.resetWaTemplateVars('${esc(tpl.key)}')" class="text-[10px] font-bold text-brandBlue hover:underline cursor-pointer">Reset Default</button>
+                    <div class="flex flex-wrap gap-1">
+                      ${vars.map((vKey, idx) => `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-semibold"><span class="font-mono text-brandBlue font-extrabold">{{${idx + 1}}}</span>${esc(vKey)}${idx > 0 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, -1)" class="text-slate-400 hover:text-brandNavy cursor-pointer">←</button>` : ''}${idx < vars.length - 1 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, 1)" class="text-slate-400 hover:text-brandNavy cursor-pointer">→</button>` : ''}<button type="button" onclick="FixflyAdmin.removeWaTemplateVar('${esc(tpl.key)}', ${idx})" class="text-rose-500 font-bold cursor-pointer">×</button></span>`).join('')}
                     </div>
-                    <div class="flex flex-wrap gap-1.5">
-                      ${vars.length === 0
-                        ? `<span class="text-[11px] text-slate-400 italic">${hasDynBtn ? 'No body variables (only View My Booking button parameter will be sent)' : 'No variables will be sent (static template)'}</span>`
-                        : vars.map((vKey, idx) => `
-                            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-semibold text-brandNavy">
-                              <span class="text-[10px] font-mono font-extrabold text-brandBlue">{{${idx + 1}}}</span>
-                              <span>${esc(vKey)}</span>
-                              ${idx > 0 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, -1)" title="Move Left" class="text-slate-400 hover:text-brandNavy font-bold px-0.5 cursor-pointer">←</button>` : ''}
-                              ${idx < vars.length - 1 ? `<button type="button" onclick="FixflyAdmin.moveWaTemplateVar('${esc(tpl.key)}', ${idx}, 1)" title="Move Right" class="text-slate-400 hover:text-brandNavy font-bold px-0.5 cursor-pointer">→</button>` : ''}
-                              <button type="button" onclick="FixflyAdmin.removeWaTemplateVar('${esc(tpl.key)}', ${idx})" title="Remove Variable" class="text-rose-500 hover:text-rose-700 font-bold px-0.5 cursor-pointer">×</button>
-                            </span>`).join('')}
-                    </div>
-                    <div class="flex gap-1.5 pt-0.5">
-                      <select id="wa-tpl-var-select-${esc(tpl.key)}" class="flex-1 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-700">
+                    <div class="flex gap-1.5">
+                      <select id="wa-tpl-var-select-${esc(tpl.key)}" class="flex-1 bg-white border border-slate-300 rounded-xl px-2 py-1 text-[10px]">
                         ${availVars.map(v => `<option value="${esc(v.key)}">${esc(v.key)} — ${esc(varLabelByKey[v.key] || v.label)}</option>`).join('')}
                       </select>
-                      <button type="button" onclick="FixflyAdmin.addWaTemplateVar('${esc(tpl.key)}')" class="px-2.5 py-1.5 rounded-xl bg-brandNavy text-white text-[11px] font-bold cursor-pointer">+ Add Var</button>
+                      <button type="button" onclick="FixflyAdmin.addWaTemplateVar('${esc(tpl.key)}')" class="px-2 py-1 rounded-xl bg-brandNavy text-white text-[10px] font-bold cursor-pointer">+ Var</button>
+                      <button type="button" onclick="FixflyAdmin.resetWaTemplateVars('${esc(tpl.key)}')" class="px-2 py-1 rounded-xl bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer">Reset</button>
                     </div>
-                    <div class="text-[10px] font-mono text-slate-600 bg-white rounded-lg px-2 py-1 border border-slate-200 truncate">variables_values: ${esc(fullPreviewVars.map(v => '{' + v + '}').join(' | '))}</div>
-                  </div>
-                </div>`;
-            }).join('')}
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+        </div>`;
+    } else {
+      panelHtml = `
+        <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3.5 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+            <div>
+              <h2 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Cloud Sync &amp; Server Readiness</h2>
+              <p class="text-[11px] text-slate-500">Live health status of Firestore, Resend Email, Fast2SMS WhatsApp, and session security.</p>
+            </div>
+            <button type="button" onclick="FixflyAdmin.testFirestore()" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-blue-900 text-white font-extrabold cursor-pointer">Test Firestore</button>
+          </div>
+          ${(!r.firebaseAdmin || r.firebaseAdmin.status !== 'configured') ? `
+            <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 space-y-1.5">
+              <div class="font-extrabold">⚠️ Temporary Memory Mode — Configure Vercel Environment Variables</div>
+              <div class="font-mono text-[10px] bg-white rounded-xl p-2.5 border border-rose-200 space-y-0.5 select-all">
+                <div>FIREBASE_SERVICE_ACCOUNT_JSON = &lt;Service Account JSON&gt;</div>
+                <div>FIREBASE_DATABASE_ID = ai-studio-android-fixfly-c77eac2e-72ca-4dbb-9d52-2ce4e17c0a21</div>
+                <div>FAST2SMS_API_KEY = &lt;Fast2SMS API Key&gt;</div>
+                <div>RESEND_API_KEY = re_...</div>
+              </div>
+            </div>` : `
+            <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold">
+              ✓ Cloud Firestore Active — Bookings, products, services, email inbox &amp; API keys save permanently.
+            </div>`}
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            ${Object.entries({
+              'Firebase Firestore DB': r.firebaseAdmin,
+              'Email (Resend / SMTP)': r.email,
+              'WhatsApp (Fast2SMS)': r.whatsapp,
+              'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
+              'Session Security': r.sessionSecurity
+            }).map(([label, obj]) => `
+              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <span class="font-bold text-brandNavy">${label}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${badgeClass(obj && obj.status)}">${esc((obj && obj.status) || 'pending_config')}</span>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    el.innerHTML = `
+      <div class="space-y-3.5">
+        ${backToMoreBar('Settings & Integrations')}
+        <div id="settings-slider-tabs" class="bg-white rounded-2xl p-1.5 border border-slate-200 shadow-sm overflow-x-auto" style="-webkit-overflow-scrolling:touch;scrollbar-width:none;">
+          <div class="flex items-center gap-1.5 min-w-max">
+            ${tabDefs.map(t => `
+              <button type="button" id="settings-tab-btn-${t.id}" onclick="FixflyAdmin.switchSettingsTab('${t.id}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer transition-all flex items-center gap-1.5 ${activeTab === t.id ? 'bg-gradient-to-r ' + t.activeCls : 'text-slate-600 hover:bg-slate-100 hover:text-brandNavy'}">
+                <span>${t.icon}</span><span>${t.label}</span>
+              </button>`).join('')}
           </div>
         </div>
+        ${panelHtml}
       </div>`;
   }
 
@@ -5151,35 +5904,47 @@
   async function saveIntegrations(event) {
     if (event && event.preventDefault) event.preventDefault();
     syncWaTemplatesDraftFromDom();
+    const valOf = (id) => {
+      const el = document.getElementById(id);
+      return el ? String(el.value || '').trim() : undefined;
+    };
+    const integrations = {};
+    const addIfPresent = (key, id) => {
+      const v = valOf(id);
+      if (v !== undefined) integrations[key] = v;
+    };
+    addIfPresent('resendApiKey', 'int-resend-key');
+    addIfPresent('resendWebhookSecret', 'int-resend-webhook-secret');
+    addIfPresent('resendInboundWebhookUrl', 'int-inbound-webhook');
+    addIfPresent('resendOutboundWebhookUrl', 'int-outbound-webhook');
+    addIfPresent('smtpHost', 'int-smtp-host');
+    addIfPresent('smtpPort', 'int-smtp-port');
+    addIfPresent('smtpUser', 'int-smtp-user');
+    addIfPresent('smtpPass', 'int-smtp-pass');
+    addIfPresent('emailFrom', 'int-email-from');
+    addIfPresent('emailReplyTo', 'int-email-reply-to');
+    addIfPresent('adminAlertEmails', 'int-admin-alert-emails');
+    addIfPresent('fast2smsApiKey', 'int-fast2sms-key');
+    addIfPresent('fast2smsSenderNumber', 'int-fast2sms-sender');
+    addIfPresent('fast2smsPhoneNumberId', 'int-fast2sms-phone-id');
+    addIfPresent('fast2smsVendorOtpTemplateId', 'int-fast2sms-vendor-otp-tpl');
+    addIfPresent('whatsappAdminRecipients', 'int-wa-admin');
+    if (STATE.waTemplatesDraft && Object.keys(STATE.waTemplatesDraft).length) {
+      integrations.whatsappTemplates = STATE.waTemplatesDraft;
+    }
+
     try {
       const res = await apiFetch('/api/admin', {
         method: 'POST',
-        body: JSON.stringify({
-          action: 'save_integrations',
-          integrations: {
-            resendApiKey: ((document.getElementById('int-resend-key') || {}).value || '').trim(),
-            smtpHost: ((document.getElementById('int-smtp-host') || {}).value || '').trim(),
-            smtpPort: ((document.getElementById('int-smtp-port') || {}).value || '').trim(),
-            smtpUser: ((document.getElementById('int-smtp-user') || {}).value || '').trim(),
-            smtpPass: ((document.getElementById('int-smtp-pass') || {}).value || '').trim(),
-            emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
-            adminAlertEmails: ((document.getElementById('int-admin-alert-emails') || {}).value || '').trim(),
-            fast2smsApiKey: ((document.getElementById('int-fast2sms-key') || {}).value || '').trim(),
-            fast2smsSenderNumber: ((document.getElementById('int-fast2sms-sender') || {}).value || '').trim(),
-            fast2smsPhoneNumberId: ((document.getElementById('int-fast2sms-phone-id') || {}).value || '').trim(),
-            fast2smsVendorOtpTemplateId: ((document.getElementById('int-fast2sms-vendor-otp-tpl') || {}).value || '').trim(),
-            whatsappAdminRecipients: ((document.getElementById('int-wa-admin') || {}).value || '').trim(),
-            whatsappTemplates: STATE.waTemplatesDraft || {}
-          }
-        })
+        body: JSON.stringify({ action: 'save_integrations', integrations })
       });
       STATE.waTemplatesDraft = null;
       if (res.persistedToCloud) {
-        showToast('Saved permanently in Cloud Firestore! Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ' | Fast2SMS WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending') + ' (' + (res.configuredTemplatesCount || 0) + ' templates ready)');
+        showToast('Saved permanently ✓ Email: ' + (res.emailConfigured ? 'Active' : 'Pending') + ' | WA: ' + (res.whatsappConfigured ? 'Active' : 'Pending'));
       } else {
-        showToast('Warning: Firestore is unavailable — saved in temporary memory only! Configure FIREBASE_SERVICE_ACCOUNT_JSON so credentials persist permanently.', true);
+        showToast('Saved in temporary memory only — configure FIREBASE_SERVICE_ACCOUNT_JSON for permanent storage.', true);
       }
-      await switchOpsTab('settings');
+      await switchOpsTab('settings', { fresh: true });
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -5244,9 +6009,410 @@
           }
         })
       });
-      showToast('Business settings saved.');
-      await switchOpsTab('settings');
+      showToast('Business settings saved ✓');
+      await switchOpsTab('settings', { fresh: true });
     } catch (e) { showToast(e.message, true); }
+  }
+
+  // ==================== BUSINESS MAIL (3-COLUMN INBOX & SENT BOX) ====================
+  function getAvatarColor(seed) {
+    const palette = [
+      'bg-[#0A2540] text-white',
+      'bg-indigo-600 text-white',
+      'bg-emerald-600 text-white',
+      'bg-blue-600 text-white',
+      'bg-amber-500 text-white',
+      'bg-rose-600 text-white',
+      'bg-teal-600 text-white'
+    ];
+    let hash = 0;
+    const str = String(seed || 'FF');
+    for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    return palette[hash % palette.length];
+  }
+
+  function formatMailDateShort(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+    } catch (e) { return ''; }
+  }
+
+  function formatMailDateTime(iso) {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  async function loadMailFolder(folder, opts = {}) {
+    const targetFolder = String(folder || STATE.mailFolder || 'inbox').toLowerCase();
+    STATE.mailFolder = targetFolder;
+    const qs = new URLSearchParams({ view: 'mail', folder: targetFolder });
+    if (STATE.mailSearch) qs.set('search', STATE.mailSearch);
+    if (STATE.mailUnreadOnly) qs.set('unread', '1');
+    if (opts.fresh) qs.set('fresh', '1');
+    const res = await apiFetch('/api/admin?' + qs.toString());
+    STATE.mailMessages = Array.isArray(res.messages) ? res.messages : [];
+    STATE.mailCounts = Object.assign({ inbox: 0, unread: 0, starred: 0, sent: 0, drafts: 0, spam: 0, trash: 0 }, res.counts || {});
+    STATE.mailSenderEmail = res.senderEmail || 'info@fixfly.in';
+    STATE.mailSenderFrom = res.senderFrom || 'Fixfly Innovations <info@fixfly.in>';
+    STATE.mailResendConfigured = Boolean(res.resendConfigured);
+    if (res.emailSignature) STATE.emailSignatureDraft = Object.assign({}, res.emailSignature);
+    if (STATE.selectedMailId && !STATE.mailMessages.some(m => m.id === STATE.selectedMailId)) {
+      STATE.selectedMailId = '';
+    }
+    renderMailTab();
+  }
+
+  function selectMailFolder(folder) {
+    STATE.selectedMailId = '';
+    loadMailFolder(folder).catch(e => showToast(e.message, true));
+  }
+
+  let _mailSearchTimer = null;
+  function handleMailSearch(value) {
+    STATE.mailSearch = String(value || '');
+    clearTimeout(_mailSearchTimer);
+    _mailSearchTimer = setTimeout(() => {
+      loadMailFolder(STATE.mailFolder || 'inbox').catch(e => showToast(e.message, true));
+    }, 260);
+  }
+
+  function toggleMailUnreadFilter() {
+    STATE.mailUnreadOnly = !STATE.mailUnreadOnly;
+    loadMailFolder(STATE.mailFolder || 'inbox').catch(e => showToast(e.message, true));
+  }
+
+  async function selectMailMessage(mailId) {
+    STATE.selectedMailId = mailId;
+    const msg = (STATE.mailMessages || []).find(m => m.id === mailId);
+    renderMailTab();
+    if (msg && !msg.read) {
+      msg.read = true;
+      if (STATE.mailCounts && STATE.mailCounts.unread > 0 && (msg.folder || 'inbox') === 'inbox') {
+        STATE.mailCounts.unread -= 1;
+      }
+      renderMailTab();
+      try {
+        await apiFetch('/api/admin', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'update_email_flags', id: mailId, read: true })
+        });
+      } catch (e) {}
+    }
+  }
+
+  async function toggleMailStar(mailId, ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const msg = (STATE.mailMessages || []).find(m => m.id === mailId);
+    if (!msg) return;
+    const next = !msg.starred;
+    msg.starred = next;
+    renderMailTab();
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'update_email_flags', id: mailId, starred: next })
+      });
+      await loadMailFolder(STATE.mailFolder);
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  async function moveMailFolder(mailId, folder) {
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'update_email_flags', id: mailId, folder })
+      });
+      STATE.selectedMailId = '';
+      showToast('Moved to ' + folder.charAt(0).toUpperCase() + folder.slice(1) + ' ✓');
+      await loadMailFolder(STATE.mailFolder, { fresh: true });
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  async function deleteMailPermanent(mailId) {
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'delete_email_permanent', id: mailId })
+      });
+      STATE.selectedMailId = '';
+      showToast('Email deleted permanently.');
+      await loadMailFolder(STATE.mailFolder, { fresh: true });
+    } catch (e) { showToast(e.message, true); }
+  }
+
+  async function syncResendEmails() {
+    try {
+      showToast('Syncing emails from Resend...');
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'sync_resend_emails' })
+      });
+      showToast(`Synced ✓ (${res.importedReceived || 0} incoming, ${res.importedSent || 0} sent)`);
+      if (STATE.activeTab === 'mail') await loadMailFolder(STATE.mailFolder || 'inbox', { fresh: true });
+    } catch (e) { showToast(e.message || 'Resend sync failed.', true); }
+  }
+
+  function renderMailStatusBadge(status) {
+    const st = String(status || '').toLowerCase();
+    if (st === 'delivered' || st === 'opened' || st === 'clicked') return `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800">${esc(st.toUpperCase())}</span>`;
+    if (st === 'sent') return `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-sky-100 text-sky-800">SENT</span>`;
+    if (st === 'bounced' || st === 'failed' || st === 'complained') return `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-rose-100 text-rose-800">${esc(st.toUpperCase())}</span>`;
+    if (st === 'pending_config') return `<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 text-amber-800">KEY NEEDED</span>`;
+    return '';
+  }
+
+  function openMailSettings() {
+    STATE.activeSettingsTab = 'email';
+    switchOpsTab('settings');
+  }
+
+  function renderMailTab() {
+    const el = document.getElementById('ops-admin-content');
+    if (!el) return;
+    const c = STATE.mailCounts || {};
+    const folder = STATE.mailFolder || 'inbox';
+    const msgs = STATE.mailMessages || [];
+    const selected = msgs.find(m => m.id === STATE.selectedMailId) || null;
+    const folders = [
+      { id: 'inbox', label: 'Inbox', icon: '📥', badge: c.unread || 0, badgeCls: 'bg-emerald-500 text-white' },
+      { id: 'starred', label: 'Starred', icon: '⭐', badge: c.starred || 0, badgeCls: 'bg-amber-400 text-amber-950' },
+      { id: 'sent', label: 'Sent', icon: '📤', badge: c.sent || 0, badgeCls: 'bg-sky-100 text-sky-800' },
+      { id: 'drafts', label: 'Drafts', icon: '📝', badge: c.drafts || 0, badgeCls: 'bg-slate-200 text-slate-700' },
+      { id: 'spam', label: 'Spam', icon: '🚫', badge: c.spam || 0, badgeCls: 'bg-amber-200 text-amber-900' },
+      { id: 'trash', label: 'Trash', icon: '🗑️', badge: c.trash || 0, badgeCls: 'bg-rose-100 text-rose-700' }
+    ];
+
+    const listHtml = msgs.length === 0
+      ? `<div class="p-8 text-center text-xs text-slate-400 space-y-2">
+          <div class="text-2xl">📭</div>
+          <div class="font-bold text-slate-600">No emails in ${esc(folder)}</div>
+          <div class="text-[11px]">${folder === 'inbox' ? 'Click Sync Resend or configure your Inbound Webhook in Mail Settings.' : 'Emails you send or move here will appear here.'}</div>
+        </div>`
+      : msgs.map(m => {
+          const isSel = selected && selected.id === m.id;
+          const isUnread = !m.read && folder !== 'sent' && folder !== 'drafts';
+          const displayName = m.direction === 'outbound'
+            ? ('To: ' + (m.to || 'Recipient'))
+            : (m.fromName || m.fromEmail || m.from || 'Sender');
+          const initials = String(displayName.replace(/^To:\s*/i, '').trim() || 'FF').slice(0, 2).toUpperCase();
+          return `
+            <div onclick="FixflyAdmin.selectMailMessage('${esc(m.id)}')" class="px-3 py-2.5 border-b border-slate-100 cursor-pointer transition flex items-start gap-2.5 ${isSel ? 'bg-blue-50/90 border-l-4 border-l-indigo-600' : isUnread ? 'bg-white hover:bg-slate-50' : 'bg-slate-50/40 hover:bg-slate-50'}">
+              <div class="flex flex-col items-center gap-1 pt-0.5 flex-shrink-0">
+                <div class="w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-extrabold shadow-xs ${getAvatarColor(displayName)}">${esc(initials)}</div>
+                <button type="button" onclick="FixflyAdmin.toggleMailStar('${esc(m.id)}', event)" class="text-xs leading-none cursor-pointer ${m.starred ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}" title="Star">${m.starred ? '★' : '☆'}</button>
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs truncate ${isUnread ? 'font-extrabold text-[#0A2540]' : 'font-semibold text-slate-700'}">${esc(displayName)}</span>
+                  <span class="text-[10px] font-bold text-slate-400 flex-shrink-0">${esc(formatMailDateShort(m.receivedAt || m.sentAt || m.createdAt))}</span>
+                </div>
+                <div class="flex items-center gap-1.5 mt-0.5">
+                  <span class="text-xs truncate ${isUnread ? 'font-bold text-slate-900' : 'font-medium text-slate-600'}">${esc(m.subject || '(No Subject)')}</span>
+                  ${m.direction === 'outbound' ? renderMailStatusBadge(m.deliveryStatus) : ''}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate mt-0.5">${esc(m.snippet || m.text || '(No message preview)')}</div>
+              </div>
+            </div>`;
+        }).join('');
+
+    const readerHtml = !selected
+      ? `<div class="h-full min-h-[340px] flex flex-col items-center justify-center text-center p-8 text-slate-400 space-y-2.5">
+          <div class="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-2xl">✉️</div>
+          <div class="text-sm font-extrabold text-slate-700">Select an email to read</div>
+          <div class="text-xs max-w-xs">Click any conversation from the list to view full content, check delivery status, or reply with your custom Fixfly signature.</div>
+        </div>`
+      : `<div class="flex flex-col h-full">
+          <div class="p-4 border-b border-slate-200 bg-slate-50/60 space-y-3">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm sm:text-base font-extrabold text-[#0A2540]">${esc(selected.subject || '(No Subject)')}</h3>
+                  ${selected.direction === 'outbound' ? renderMailStatusBadge(selected.deliveryStatus) : '<span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-emerald-100 text-emerald-800">INBOUND</span>'}
+                </div>
+                <div class="text-[11px] text-slate-600 mt-1 space-y-0.5">
+                  <div><strong>From:</strong> ${esc(selected.from || selected.fromEmail || 'Unknown')}</div>
+                  <div><strong>To:</strong> ${esc(selected.to || STATE.mailSenderEmail || 'info@fixfly.in')}${selected.cc ? ' &nbsp; <strong>Cc:</strong> ' + esc(selected.cc) : ''}</div>
+                  <div class="text-[10px] text-slate-400">${esc(formatMailDateTime(selected.receivedAt || selected.sentAt || selected.createdAt))}</div>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${selected.folder !== 'drafts'
+                  ? `<button type="button" onclick="FixflyAdmin.openMailReply('${esc(selected.id)}')" class="px-3 py-1.5 rounded-xl bg-[#0A2540] hover:bg-blue-900 text-white text-[11px] font-extrabold cursor-pointer">↩ Reply</button>`
+                  : `<button type="button" onclick="FixflyAdmin.openMailComposeModal('${esc(selected.id)}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold cursor-pointer">✏️ Edit Draft</button>`}
+                <button type="button" onclick="FixflyAdmin.toggleMailStar('${esc(selected.id)}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-[11px] font-bold cursor-pointer ${selected.starred ? 'text-amber-500 border-amber-300 bg-amber-50' : 'text-slate-600'}">${selected.starred ? '★ Starred' : '☆ Star'}</button>
+                ${folder !== 'spam' ? `<button type="button" onclick="FixflyAdmin.moveMailFolder('${esc(selected.id)}', 'spam')" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-amber-800 text-[11px] font-bold cursor-pointer">Spam</button>` : ''}
+                ${folder !== 'trash'
+                  ? `<button type="button" onclick="FixflyAdmin.moveMailFolder('${esc(selected.id)}', 'trash')" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 border border-slate-300 text-rose-700 text-[11px] font-bold cursor-pointer">Trash</button>`
+                  : `<button type="button" onclick="FixflyAdmin.deleteMailPermanent('${esc(selected.id)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer">Delete Forever</button>`}
+              </div>
+            </div>
+            ${selected.error ? `<div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 font-semibold">⚠️ ${esc(selected.error)}</div>` : ''}
+          </div>
+          <div class="p-4 sm:p-5 flex-1 overflow-y-auto bg-white text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(selected.text || selected.snippet || 'No body content recorded for this email.')}</div>
+        </div>`;
+
+    el.innerHTML = `
+      <div class="space-y-3">
+        ${backToMoreBar('Business Mail')}
+        <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <!-- Top toolbar -->
+          <div class="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-blue-50/40">
+            <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-[#0A2540]">
+              <span>✉️</span><span>All Mailboxes (${(c.inbox || 0) + (c.sent || 0)})</span>
+            </div>
+            <div class="flex-1 min-w-[180px] relative">
+              <input type="text" value="${esc(STATE.mailSearch || '')}" oninput="FixflyAdmin.handleMailSearch(this.value)" placeholder="Search subject, sender, content..." class="w-full bg-white border border-slate-300 focus:border-indigo-500 rounded-xl px-3.5 py-1.5 text-xs outline-none">
+            </div>
+            <button type="button" onclick="FixflyAdmin.toggleMailUnreadFilter()" class="px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${STATE.mailUnreadOnly ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">Unread</button>
+            <button type="button" onclick="FixflyAdmin.syncResendEmails()" title="Sync from Resend API" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold cursor-pointer">↻ Sync</button>
+            <button type="button" onclick="FixflyAdmin.openMailSettings()" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-[#0A2540] cursor-pointer">⚙️ Mail Settings</button>
+          </div>
+
+          <!-- 3-Column body -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 min-h-[540px]">
+            <!-- Left folder rail -->
+            <aside class="lg:col-span-2 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-50/50 p-3 flex flex-col justify-between gap-4">
+              <div class="space-y-2.5">
+                <button type="button" onclick="FixflyAdmin.openMailComposeModal()" class="w-full py-2.5 rounded-xl bg-[#0A2540] hover:bg-blue-900 text-white text-xs font-extrabold shadow-md cursor-pointer transition flex items-center justify-center gap-1.5">
+                  <span>✍️</span><span>Compose</span>
+                </button>
+                <nav class="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0">
+                  ${folders.map(f => {
+                    const active = folder === f.id;
+                    return `<button type="button" onclick="FixflyAdmin.selectMailFolder('${f.id}')" class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs whitespace-nowrap cursor-pointer transition ${active ? 'bg-slate-200/90 text-[#0A2540] font-extrabold' : 'text-slate-600 hover:bg-slate-100 font-semibold'}">
+                      <span class="flex items-center gap-2"><span>${f.icon}</span><span>${f.label}</span></span>
+                      ${f.badge > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${f.badgeCls}">${f.badge}</span>` : ''}
+                    </button>`;
+                  }).join('')}
+                </nav>
+              </div>
+              <div class="hidden lg:block pt-3 border-t border-slate-200 space-y-0.5 text-[10px]">
+                <div class="font-extrabold ${STATE.mailResendConfigured ? 'text-emerald-700' : 'text-amber-700'}">${STATE.mailResendConfigured ? '● Resend API • Connected' : '● Resend API • Setup Needed'}</div>
+                <div class="text-slate-500 font-mono truncate">${esc(STATE.mailSenderEmail || 'info@fixfly.in')}</div>
+              </div>
+            </aside>
+
+            <!-- Middle list -->
+            <section class="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col max-h-[560px]">
+              <div class="px-3 py-2 border-b border-slate-200 bg-white flex items-center justify-between text-[11px] font-extrabold text-slate-600 capitalize">
+                <span>${esc(folder)}</span>
+                <span class="text-slate-400 font-bold">${msgs.length} email${msgs.length === 1 ? '' : 's'}</span>
+              </div>
+              <div class="flex-1 overflow-y-auto">${listHtml}</div>
+            </section>
+
+            <!-- Right reader pane -->
+            <section class="lg:col-span-6 bg-white flex flex-col max-h-[560px]">${readerHtml}</section>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function openMailComposeModal(draftId) {
+    const draft = draftId ? (STATE.mailMessages || []).find(m => m.id === draftId) : null;
+    const sig = ensureEmailSignatureDraft();
+    openModalShell(`
+      <div class="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl">
+        <div class="px-5 py-3.5 bg-gradient-to-r from-[#0A2540] to-indigo-700 text-white flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold font-heading">${draft ? 'Edit Draft Email' : 'New Business Email'}</h3>
+            <p class="text-[10px] text-blue-100">From: ${esc(STATE.mailSenderFrom || 'Fixfly Innovations <info@fixfly.in>')}</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold cursor-pointer">×</button>
+        </div>
+        <form onsubmit="FixflyAdmin.sendMailFromModal(event, '${esc(draft ? draft.id : '')}')" class="p-4 sm:p-5 space-y-3 text-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div><label class="block font-bold text-slate-700 mb-1">To *</label><input type="email" id="mail-comp-to" required value="${esc(draft ? (draft.to || '') : '')}" placeholder="customer@example.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 outline-none"></div>
+            <div><label class="block font-bold text-slate-700 mb-1">Cc (Optional)</label><input type="text" id="mail-comp-cc" value="${esc(draft ? (draft.cc || '') : '')}" placeholder="team@fixfly.in" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 outline-none"></div>
+          </div>
+          <div><label class="block font-bold text-slate-700 mb-1">Subject *</label><input type="text" id="mail-comp-subject" required value="${esc(draft ? (draft.subject || '') : '')}" placeholder="Subject line" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-semibold outline-none"></div>
+          <div><label class="block font-bold text-slate-700 mb-1">Message *</label><textarea id="mail-comp-body" required rows="7" placeholder="Type your email message here..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 outline-none leading-relaxed">${esc(draft ? (draft.text || '') : '')}</textarea></div>
+          <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+            <input type="checkbox" id="mail-comp-sig" ${sig.enabled !== false ? 'checked' : ''} class="w-4 h-4 accent-emerald-600 rounded">
+            <span>Attach Fixfly Email Signature automatically</span>
+          </label>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            <button type="button" onclick="FixflyAdmin.saveMailDraft('${esc(draft ? draft.id : '')}')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold cursor-pointer">💾 Save Draft</button>
+            <div class="flex gap-2">
+              <button type="button" onclick="FixflyAdmin.closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 font-bold cursor-pointer">Cancel</button>
+              <button type="submit" id="mail-comp-send-btn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:opacity-95 text-white font-extrabold shadow-md cursor-pointer">📤 Send Email</button>
+            </div>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  function openMailReply(mailId) {
+    const msg = (STATE.mailMessages || []).find(m => m.id === mailId);
+    if (!msg) return;
+    openMailComposeModal();
+    setTimeout(() => {
+      const toEl = document.getElementById('mail-comp-to');
+      const subEl = document.getElementById('mail-comp-subject');
+      const bodyEl = document.getElementById('mail-comp-body');
+      const replyTo = msg.direction === 'outbound' ? (msg.to || '') : (msg.fromEmail || msg.from || '');
+      if (toEl) toEl.value = replyTo.replace(/.*<([^>]+)>.*/, '$1').trim();
+      const subj = String(msg.subject || '');
+      if (subEl) subEl.value = /^re:/i.test(subj) ? subj : ('Re: ' + subj);
+      if (bodyEl) bodyEl.value = `\n\n--- On ${formatMailDateTime(msg.receivedAt || msg.sentAt || msg.createdAt)}, ${msg.fromName || replyTo} wrote: ---\n${msg.text || msg.snippet || ''}`;
+      if (bodyEl) { bodyEl.focus(); bodyEl.setSelectionRange(0, 0); }
+    }, 30);
+  }
+
+  async function saveMailDraft(draftId) {
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_email_draft',
+          id: draftId || undefined,
+          to: ((document.getElementById('mail-comp-to') || {}).value || '').trim(),
+          cc: ((document.getElementById('mail-comp-cc') || {}).value || '').trim(),
+          subject: ((document.getElementById('mail-comp-subject') || {}).value || '').trim(),
+          text: ((document.getElementById('mail-comp-body') || {}).value || '').trim()
+        })
+      });
+      closeModal();
+      showToast('Draft saved ✓');
+      await loadMailFolder(STATE.mailFolder, { fresh: true });
+    } catch (e) { showToast(e.message || 'Failed to save draft.', true); }
+  }
+
+  async function sendMailFromModal(event, draftId) {
+    event.preventDefault();
+    const btn = document.getElementById('mail-comp-send-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'send_email',
+          draftId: draftId || undefined,
+          to: document.getElementById('mail-comp-to').value.trim(),
+          cc: document.getElementById('mail-comp-cc').value.trim(),
+          subject: document.getElementById('mail-comp-subject').value.trim(),
+          text: document.getElementById('mail-comp-body').value.trim(),
+          includeSignature: Boolean((document.getElementById('mail-comp-sig') || {}).checked)
+        })
+      });
+      closeModal();
+      if (res.mail && res.mail.deliveryStatus === 'pending_config') {
+        showToast('Saved to Sent (configure Resend API Key in Settings to send live).', true);
+      } else {
+        showToast('Email sent successfully ✓');
+      }
+      await loadMailFolder('sent', { fresh: true });
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = '📤 Send Email'; }
+      showToast(e.message || 'Failed to send email.', true);
+    }
   }
 
   // ==================== SHARED BOTTOM-SHEET / MODAL HOST ====================
@@ -6306,6 +7472,29 @@
     applyReportFilters,
     retryNotification,
     saveSettings,
+    saveAnnouncementSetting,
+    switchSettingsTab,
+    copySettingValue,
+    setSigLayout,
+    setSigColor,
+    updateSigField,
+    uploadSigLogo,
+    removeSigLogo,
+    saveEmailSignature,
+    loadMailFolder,
+    selectMailFolder,
+    handleMailSearch,
+    toggleMailUnreadFilter,
+    selectMailMessage,
+    toggleMailStar,
+    moveMailFolder,
+    deleteMailPermanent,
+    syncResendEmails,
+    openMailComposeModal,
+    openMailSettings,
+    openMailReply,
+    saveMailDraft,
+    sendMailFromModal,
     saveIntegrations,
     toggleWaTemplate,
     setWaTemplateButtonParam,

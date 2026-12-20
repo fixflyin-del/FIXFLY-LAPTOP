@@ -2,7 +2,7 @@
 
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
-const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification, sanitizeTemplateMappingInput } = require('./_lib/notifications');
+const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification, sanitizeTemplateMappingInput, buildEmailSignatureHtml, sendEmailViaProvider } = require('./_lib/notifications');
 const {
   OPEN_STATUSES,
   AMC_STATUSES,
@@ -22,6 +22,24 @@ const {
   sanitizeEngineerForAdmin,
   deleteEngineerEarningLedger
 } = require('./_lib/vendorEarnings');
+
+function maskSecretPreview(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (s.length <= 6) return '••••••';
+  const prefixLen = s.startsWith('re_') ? 3 : Math.min(3, Math.floor(s.length / 4));
+  const suffixLen = Math.min(4, Math.max(2, s.length - prefixLen - 4));
+  return `${s.slice(0, prefixLen)}••••••${s.slice(-suffixLen)}`;
+}
+
+function slugifySeoText(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 90);
+}
 
 module.exports = async function handler(req, res) {
   attachCorsContext(req, res);
@@ -524,6 +542,14 @@ module.exports = async function handler(req, res) {
         if (firestoreDiag.active) {
           readiness.firebaseAdmin = { status: 'configured', mode: 'firestore', databaseId: firestoreDiag.databaseId };
         }
+        const savedSecrets = await db.getIntegrationSecrets();
+        const resendFromEnv = Boolean(String(process.env.RESEND_API_KEY || '').trim());
+        const resendWebhookFromEnv = Boolean(String(process.env.RESEND_WEBHOOK_SECRET || '').trim());
+        const fast2smsFromEnv = Boolean(String(process.env.FAST2SMS_API_KEY || '').trim());
+        const smtpPassFromEnv = Boolean(String(process.env.SMTP_PASS || '').trim());
+        const reqProto = String((req.headers && req.headers['x-forwarded-proto']) || 'https').split(',')[0].trim();
+        const reqHost = String((req.headers && req.headers.host) || 'fixfly.in').trim();
+        const baseOrigin = `${reqProto}://${reqHost}`;
         return sendJson(res, 200, {
           ok: true,
           settings,
@@ -532,15 +558,29 @@ module.exports = async function handler(req, res) {
           integrationConfig: {
             emailProvider: cfg.resendApiKey ? 'resend' : (cfg.smtpHost ? 'smtp' : ''),
             hasResendApiKey: Boolean(cfg.resendApiKey),
+            resendApiKeyMasked: maskSecretPreview(cfg.resendApiKey),
+            resendApiKeySource: resendFromEnv ? 'env' : (savedSecrets && savedSecrets.resendApiKey ? 'firestore' : ''),
+            hasResendWebhookSecret: Boolean(cfg.resendWebhookSecret),
+            resendWebhookSecretMasked: maskSecretPreview(cfg.resendWebhookSecret),
+            resendWebhookSecretSource: resendWebhookFromEnv ? 'env' : (savedSecrets && savedSecrets.resendWebhookSecret ? 'firestore' : ''),
+            resendInboundWebhookUrl: cfg.resendInboundWebhookUrl || `${baseOrigin}/api/email-webhook?type=inbound`,
+            resendOutboundWebhookUrl: cfg.resendOutboundWebhookUrl || `${baseOrigin}/api/email-webhook?type=outbound`,
+            defaultInboundWebhookUrl: `${baseOrigin}/api/email-webhook?type=inbound`,
+            defaultOutboundWebhookUrl: `${baseOrigin}/api/email-webhook?type=outbound`,
+            emailSignature: cfg.emailSignature,
             smtpHost: cfg.smtpHost,
             smtpPort: cfg.smtpPort,
             smtpUser: cfg.smtpUser,
             hasSmtpPass: Boolean(cfg.smtpPass),
+            smtpPassMasked: maskSecretPreview(cfg.smtpPass),
+            smtpPassSource: smtpPassFromEnv ? 'env' : (savedSecrets && savedSecrets.smtpPass ? 'firestore' : ''),
             emailFrom: cfg.emailFrom,
             emailReplyTo: cfg.emailReplyTo,
             whatsappProvider: 'fast2sms',
             fast2smsEndpoint: FAST2SMS_WHATSAPP_ENDPOINT,
             hasFast2smsApiKey: Boolean(cfg.fast2smsApiKey),
+            fast2smsApiKeyMasked: maskSecretPreview(cfg.fast2smsApiKey),
+            fast2smsApiKeySource: fast2smsFromEnv ? 'env' : (savedSecrets && savedSecrets.fast2smsApiKey ? 'firestore' : ''),
             fast2smsSenderNumber: cfg.fast2smsSenderNumber,
             fast2smsPhoneNumberId: cfg.fast2smsPhoneNumberId,
             fast2smsVendorOtpTemplateId: cfg.fast2smsVendorOtpTemplateId,
@@ -551,6 +591,68 @@ module.exports = async function handler(req, res) {
             adminAlertEmails: cfg.adminAlertEmails
           }
         });
+      }
+
+      if (view === 'mail') {
+        const [allMails, cfg] = await Promise.all([
+          db.listCollection('mailMessages', null, listOpts),
+          getResolvedNotificationConfig()
+        ]);
+        const folderFilter = String(q.folder || 'inbox').trim().toLowerCase();
+        const searchTerm = String(q.search || '').trim().toLowerCase();
+        const unreadOnly = q.unread === '1' || q.unread === 'true';
+
+        const counts = { inbox: 0, unread: 0, starred: 0, sent: 0, drafts: 0, spam: 0, trash: 0 };
+        for (const m of allMails) {
+          if (!m) continue;
+          const f = String(m.folder || (m.direction === 'outbound' ? 'sent' : 'inbox')).toLowerCase();
+          if (f === 'inbox') {
+            counts.inbox += 1;
+            if (!m.read) counts.unread += 1;
+          } else if (f === 'sent') counts.sent += 1;
+          else if (f === 'drafts') counts.drafts += 1;
+          else if (f === 'spam') counts.spam += 1;
+          else if (f === 'trash') counts.trash += 1;
+          if (m.starred && f !== 'trash') counts.starred += 1;
+        }
+
+        const filtered = allMails
+          .filter(m => {
+            if (!m) return false;
+            const f = String(m.folder || (m.direction === 'outbound' ? 'sent' : 'inbox')).toLowerCase();
+            if (folderFilter === 'starred') {
+              if (!m.starred || f === 'trash') return false;
+            } else if (f !== folderFilter) {
+              return false;
+            }
+            if (unreadOnly && m.read) return false;
+            if (searchTerm) {
+              const hay = [m.subject, m.from, m.fromName, m.fromEmail, m.to, m.snippet, m.text].filter(Boolean).join(' ').toLowerCase();
+              if (!hay.includes(searchTerm)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => String(b.receivedAt || b.sentAt || b.updatedAt || b.createdAt || '').localeCompare(String(a.receivedAt || a.sentAt || a.updatedAt || a.createdAt || '')));
+
+        const senderMatch = String(cfg.emailFrom || '').match(/<([^>]+)>/);
+        return sendJson(res, 200, {
+          ok: true,
+          folder: folderFilter,
+          messages: filtered.slice(0, 200),
+          counts,
+          senderEmail: senderMatch ? senderMatch[1] : String(cfg.emailFrom || 'info@fixfly.in'),
+          senderFrom: cfg.emailFrom || 'Fixfly Innovations <info@fixfly.in>',
+          resendConfigured: Boolean(cfg.resendApiKey),
+          emailSignature: cfg.emailSignature
+        });
+      }
+
+      if (view === 'products') {
+        const [products, software] = await Promise.all([
+          db.ensureSeedProducts(listOpts),
+          db.ensureSeedSoftware(listOpts)
+        ]);
+        return sendJson(res, 200, { ok: true, products, software });
       }
 
       return sendError(res, 400, `Unsupported admin view "${view}".`);
@@ -565,10 +667,14 @@ module.exports = async function handler(req, res) {
       if (action === 'save_service') {
         const title = String(body.title || '').trim();
         if (!title) return sendError(res, 400, 'Service title is required.');
-        const id = String(body.id || title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || db.newId('svc'));
+        const seoSlug = slugifySeoText(body.seoSlug || body.slug || body.id || title);
+        const id = String(body.id || seoSlug || db.newId('svc'));
         const inclusions = Array.isArray(body.inclusions)
           ? body.inclusions.map(s => String(s).trim()).filter(Boolean)
           : String(body.inclusions || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const finalSlug = seoSlug || slugifySeoText(id);
+        const rawSeoUrl = String(body.seoUrl || '').trim();
+        const seoUrl = rawSeoUrl || `https://fixfly.in/services/${finalSlug}`;
 
         const service = await db.setDoc('services', id, {
           title,
@@ -576,16 +682,92 @@ module.exports = async function handler(req, res) {
           rate: String(body.rate || '₹199').trim(),
           description: String(body.description || '').trim(),
           inclusions,
+          imageUrl: String(body.imageUrl || body.image || '').trim(),
+          image: String(body.imageUrl || body.image || '').trim(),
+          imageAlt: String(body.imageAlt || title).trim(),
+          seoTitle: String(body.seoTitle || '').trim(),
+          seoSlug: finalSlug,
+          metaTitle: String(body.metaTitle || '').trim(),
+          metaDescription: String(body.metaDescription || '').trim(),
+          seoUrl,
           active: body.active !== false,
           updatedAt: now
         }, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('services');
         return sendJson(res, 200, { ok: true, service });
       }
 
       if (action === 'delete_service') {
         if (!body.id) return sendError(res, 400, 'Service ID is required.');
         await db.deleteDoc('services', body.id);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('services');
         return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'save_product') {
+        const title = String(body.title || '').trim();
+        if (!title) return sendError(res, 400, 'Product title is required.');
+        const id = String(body.id || ('prod-' + Date.now()));
+        const product = await db.setDoc('products', id, {
+          id,
+          title,
+          itemType: String(body.itemType || 'hardware').trim(),
+          price: String(body.price || 'Check on Amazon.in').trim(),
+          directPrice: String(body.directPrice || '').trim(),
+          badge: String(body.badge || 'Hardware Supply').trim(),
+          rating: String(body.rating || 'Amazon Store').trim(),
+          reviewsCount: String(body.reviewsCount || 'Listed on Amazon.in').trim(),
+          availabilityNote: String(body.availabilityNote || 'Available on Amazon.in & Direct Buy').trim(),
+          image: String(body.image || body.imageUrl || '').trim(),
+          amazonUrl: String(body.amazonUrl || '').trim(),
+          directBuyUrl: String(body.directBuyUrl || '').trim(),
+          description: String(body.description || '').trim(),
+          active: body.active !== false,
+          updatedAt: now
+        }, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('products');
+        return sendJson(res, 200, { ok: true, product });
+      }
+
+      if (action === 'delete_product') {
+        if (!body.id) return sendError(res, 400, 'Product ID is required.');
+        await db.deleteDoc('products', String(body.id));
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('products');
+        return sendJson(res, 200, { ok: true, deletedId: String(body.id) });
+      }
+
+      if (action === 'save_software') {
+        const title = String(body.title || '').trim();
+        if (!title) return sendError(res, 400, 'Software title is required.');
+        const id = String(body.id || ('sw-' + Date.now()));
+        const bullets = Array.isArray(body.bullets)
+          ? body.bullets.map(s => String(s).trim()).filter(Boolean)
+          : String(body.bullets || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const software = await db.setDoc('software', id, {
+          id,
+          title,
+          category: String(body.category || 'Operating Systems').trim(),
+          price: Number(body.price) || 0,
+          priceDisplay: String(body.priceDisplay || (Number(body.price) > 0 ? ('₹' + Number(body.price)) : 'Service Quote via Support')).trim(),
+          badge: String(body.badge || 'Setup Service').trim(),
+          image: String(body.image || body.imageUrl || '').trim(),
+          amazonUrl: String(body.amazonUrl || '').trim(),
+          directBuyUrl: String(body.directBuyUrl || '').trim(),
+          bullets,
+          description: String(body.description || '').trim(),
+          availabilityLabel: String(body.availabilityLabel || 'Available for Direct Buy & Setup Support').trim(),
+          active: body.active !== false,
+          updatedAt: now
+        }, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('software');
+        return sendJson(res, 200, { ok: true, software });
+      }
+
+      if (action === 'delete_software') {
+        if (!body.id) return sendError(res, 400, 'Software ID is required.');
+        await db.deleteDoc('software', String(body.id));
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('software');
+        return sendJson(res, 200, { ok: true, deletedId: String(body.id) });
       }
 
       if (action === 'save_engineer') {
@@ -868,6 +1050,15 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, { ok: true, enquiry });
       }
 
+      if (action === 'delete_amc') {
+        if (!body.id) return sendError(res, 400, 'AMC enquiry ID is required.');
+        const existing = await db.getDoc('amcEnquiries', String(body.id));
+        if (!existing) return sendError(res, 404, 'AMC enquiry not found.');
+        await db.deleteDoc('amcEnquiries', String(body.id));
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('amcEnquiries');
+        return sendJson(res, 200, { ok: true, deletedId: String(body.id) });
+      }
+
       if (action === 'save_settings') {
         const incoming = body.settings;
         if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
@@ -940,6 +1131,9 @@ module.exports = async function handler(req, res) {
           }
         };
         setSecret('resendApiKey');
+        setSecret('resendWebhookSecret');
+        setStr('resendInboundWebhookUrl');
+        setStr('resendOutboundWebhookUrl');
         setStr('smtpHost');
         if (incoming.smtpPort !== undefined && String(incoming.smtpPort).trim()) {
           patch.smtpPort = Number(incoming.smtpPort) || 465;
@@ -954,6 +1148,22 @@ module.exports = async function handler(req, res) {
         setStr('fast2smsVendorOtpTemplateId');
         setStr('whatsappAdminRecipients');
         setStr('adminAlertEmails');
+
+        if (incoming.emailSignature && typeof incoming.emailSignature === 'object' && !Array.isArray(incoming.emailSignature)) {
+          const s = incoming.emailSignature;
+          patch.emailSignature = {
+            enabled: s.enabled !== false,
+            layout: ['side-by-side', 'stacked', 'minimal'].includes(s.layout) ? s.layout : 'side-by-side',
+            accentColor: /^#[0-9a-fA-F]{3,8}$/.test(String(s.accentColor || '')) ? String(s.accentColor) : '#0879D1',
+            logoUrl: String(s.logoUrl || '').trim().slice(0, 500),
+            businessName: String(s.businessName || '').trim().slice(0, 120),
+            roleTagline: String(s.roleTagline || '').trim().slice(0, 120),
+            phone: String(s.phone || '').trim().slice(0, 60),
+            email: String(s.email || '').trim().slice(0, 120),
+            website: String(s.website || '').trim().slice(0, 120),
+            address: String(s.address || '').trim().slice(0, 160)
+          };
+        }
 
         if (incoming.whatsappTemplates && typeof incoming.whatsappTemplates === 'object' && !Array.isArray(incoming.whatsappTemplates)) {
           const existingSecrets = await db.getIntegrationSecrets();
@@ -975,11 +1185,233 @@ module.exports = async function handler(req, res) {
           persistedToCloud,
           firestore: db.getFirestoreDiagnostics(),
           emailConfigured: Boolean(cfg.resendApiKey || (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass)),
+          hasResendApiKey: Boolean(cfg.resendApiKey),
+          resendApiKeyMasked: maskSecretPreview(cfg.resendApiKey),
+          hasResendWebhookSecret: Boolean(cfg.resendWebhookSecret),
+          resendWebhookSecretMasked: maskSecretPreview(cfg.resendWebhookSecret),
+          emailSignature: cfg.emailSignature,
+          hasSmtpPass: Boolean(cfg.smtpPass),
+          smtpPassMasked: maskSecretPreview(cfg.smtpPass),
+          hasFast2smsApiKey: Boolean(cfg.fast2smsApiKey),
+          fast2smsApiKeyMasked: maskSecretPreview(cfg.fast2smsApiKey),
           whatsappConfigured: Boolean(cfg.fast2smsApiKey),
           vendorOtpConfigured: Boolean(cfg.fast2smsApiKey && cfg.fast2smsVendorOtpTemplateId),
           whatsappProvider: 'fast2sms',
           configuredTemplatesCount
         });
+      }
+
+      if (action === 'save_email_signature') {
+        const s = body.signature && typeof body.signature === 'object' ? body.signature : body;
+        const emailSignature = {
+          enabled: s.enabled !== false,
+          layout: ['side-by-side', 'stacked', 'minimal'].includes(s.layout) ? s.layout : 'side-by-side',
+          accentColor: /^#[0-9a-fA-F]{3,8}$/.test(String(s.accentColor || '')) ? String(s.accentColor) : '#0879D1',
+          logoUrl: String(s.logoUrl || '').trim().slice(0, 500),
+          businessName: String(s.businessName || '').trim().slice(0, 120),
+          roleTagline: String(s.roleTagline || '').trim().slice(0, 120),
+          phone: String(s.phone || '').trim().slice(0, 60),
+          email: String(s.email || '').trim().slice(0, 120),
+          website: String(s.website || '').trim().slice(0, 120),
+          address: String(s.address || '').trim().slice(0, 160)
+        };
+        await db.saveIntegrationSecrets({ emailSignature });
+        return sendJson(res, 200, { ok: true, emailSignature });
+      }
+
+      if (action === 'send_email') {
+        const to = String(body.to || '').trim();
+        const cc = String(body.cc || '').trim();
+        const subject = String(body.subject || '').trim();
+        const bodyText = String(body.text || body.body || '').trim();
+        const includeSignature = body.includeSignature !== false;
+        if (!to) return sendError(res, 400, 'Recipient email address is required.');
+        if (!subject) return sendError(res, 400, 'Email subject is required.');
+        if (!bodyText) return sendError(res, 400, 'Email message body is required.');
+
+        const cfg = await getResolvedNotificationConfig();
+        const escHtml = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const reqProto = String((req.headers && req.headers['x-forwarded-proto']) || 'https').split(',')[0].trim();
+        const reqHost = String((req.headers && req.headers.host) || 'fixfly.in').trim();
+        const sigHtml = includeSignature ? buildEmailSignatureHtml(cfg.emailSignature, `${reqProto}://${reqHost}`) : '';
+        const html = `<div style="font-family:'Segoe UI',Arial,sans-serif;font-size:14px;color:#1e293b;line-height:1.6;">${escHtml(bodyText).replace(/\r?\n/g, '<br>')}${sigHtml}</div>`;
+
+        let sendRes = { provider: 'unconfigured', providerMessageId: '', from: cfg.emailFrom };
+        let deliveryStatus = 'sent';
+        let sendErrorMsg = '';
+        try {
+          sendRes = await sendEmailViaProvider({ to, subject, html, text: bodyText });
+          if (sendRes && sendRes.pendingConfig) {
+            deliveryStatus = 'pending_config';
+            sendErrorMsg = 'Resend API Key is not configured yet. Add it in Settings → Email & Resend.';
+          }
+        } catch (err) {
+          deliveryStatus = 'failed';
+          sendErrorMsg = err.message || 'Email delivery failed.';
+        }
+
+        const draftId = String(body.draftId || '').trim();
+        const docId = draftId || db.newId('mail');
+        const senderMatch = String(sendRes.from || cfg.emailFrom || '').match(/<([^>]+)>/);
+        const saved = await db.setDoc('mailMessages', docId, {
+          id: docId,
+          providerMessageId: (sendRes && sendRes.providerMessageId) || '',
+          direction: 'outbound',
+          folder: 'sent',
+          from: sendRes.from || cfg.emailFrom || 'Fixfly Innovations <info@fixfly.in>',
+          fromName: (cfg.emailSignature && cfg.emailSignature.businessName) || 'Fixfly Innovations',
+          fromEmail: senderMatch ? senderMatch[1] : 'info@fixfly.in',
+          to,
+          cc,
+          subject,
+          snippet: bodyText.replace(/\s+/g, ' ').slice(0, 180),
+          text: bodyText,
+          html,
+          attachments: [],
+          read: true,
+          starred: false,
+          deliveryStatus,
+          error: sendErrorMsg,
+          threadKey: subject.replace(/^(re|fwd?):\s*/i, '').trim().toLowerCase() || docId,
+          sentAt: now,
+          createdAt: now,
+          updatedAt: now
+        }, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
+        return sendJson(res, deliveryStatus === 'failed' ? 502 : 200, {
+          ok: deliveryStatus !== 'failed',
+          error: sendErrorMsg || undefined,
+          mail: saved
+        });
+      }
+
+      if (action === 'save_email_draft') {
+        const docId = String(body.id || db.newId('draft'));
+        const to = String(body.to || '').trim();
+        const cc = String(body.cc || '').trim();
+        const subject = String(body.subject || '(Untitled Draft)').trim();
+        const bodyText = String(body.text || body.body || '').trim();
+        const saved = await db.setDoc('mailMessages', docId, {
+          id: docId,
+          direction: 'outbound',
+          folder: 'drafts',
+          to,
+          cc,
+          subject,
+          snippet: bodyText.replace(/\s+/g, ' ').slice(0, 180) || '(Empty draft)',
+          text: bodyText,
+          html: '',
+          read: true,
+          starred: false,
+          deliveryStatus: 'draft',
+          updatedAt: now,
+          createdAt: now
+        }, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
+        return sendJson(res, 200, { ok: true, mail: saved });
+      }
+
+      if (action === 'update_email_flags') {
+        const id = String(body.id || '').trim();
+        if (!id) return sendError(res, 400, 'Email ID is required.');
+        const existing = await db.getDoc('mailMessages', id);
+        if (!existing) return sendError(res, 404, 'Email not found.');
+        const patch = { updatedAt: now };
+        if (body.read !== undefined) patch.read = Boolean(body.read);
+        if (body.starred !== undefined) patch.starred = Boolean(body.starred);
+        if (body.folder && ['inbox', 'sent', 'drafts', 'spam', 'trash'].includes(String(body.folder))) {
+          patch.folder = String(body.folder);
+        }
+        const saved = await db.setDoc('mailMessages', id, patch, true);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
+        return sendJson(res, 200, { ok: true, mail: saved });
+      }
+
+      if (action === 'delete_email_permanent') {
+        const id = String(body.id || '').trim();
+        if (!id) return sendError(res, 400, 'Email ID is required.');
+        await db.deleteDoc('mailMessages', id);
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
+        return sendJson(res, 200, { ok: true, deletedId: id });
+      }
+
+      if (action === 'sync_resend_emails') {
+        const cfg = await getResolvedNotificationConfig();
+        if (!cfg.resendApiKey) {
+          return sendError(res, 400, 'Save your full-access Resend API Key first in Settings → Email & Resend.');
+        }
+        let importedSent = 0;
+        let importedReceived = 0;
+        const headers = { 'Authorization': `Bearer ${cfg.resendApiKey}` };
+
+        try {
+          const sentResp = await fetch('https://api.resend.com/emails?limit=50', { headers });
+          if (sentResp.ok) {
+            const sentData = await sentResp.json().catch(() => ({}));
+            const list = Array.isArray(sentData.data) ? sentData.data : [];
+            for (const item of list) {
+              if (!item || !item.id) continue;
+              const docId = `rs_${String(item.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
+              await db.setDoc('mailMessages', docId, {
+                id: docId,
+                providerMessageId: item.id,
+                direction: 'outbound',
+                folder: 'sent',
+                from: item.from || cfg.emailFrom || 'Fixfly Innovations <info@fixfly.in>',
+                fromName: 'Fixfly Innovations',
+                fromEmail: 'info@fixfly.in',
+                to: Array.isArray(item.to) ? item.to.join(', ') : String(item.to || ''),
+                subject: String(item.subject || '(No Subject)'),
+                snippet: String(item.last_event || 'Synced from Resend').slice(0, 140),
+                read: true,
+                deliveryStatus: String(item.last_event || 'sent').toLowerCase(),
+                sentAt: item.created_at || now,
+                createdAt: item.created_at || now,
+                updatedAt: now
+              }, true);
+              importedSent += 1;
+            }
+          }
+        } catch (e) {}
+
+        try {
+          const recResp = await fetch('https://api.resend.com/emails/receiving?limit=50', { headers });
+          if (recResp.ok) {
+            const recData = await recResp.json().catch(() => ({}));
+            const list = Array.isArray(recData.data) ? recData.data : [];
+            for (const item of list) {
+              if (!item || !item.id) continue;
+              const docId = `in_${String(item.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
+              const existing = await db.getDoc('mailMessages', docId);
+              if (existing) continue;
+              const fromRaw = Array.isArray(item.from) ? item.from[0] : String(item.from || '');
+              await db.setDoc('mailMessages', docId, {
+                id: docId,
+                providerMessageId: item.id,
+                direction: 'inbound',
+                folder: 'inbox',
+                from: fromRaw,
+                fromName: fromRaw.split('<')[0].replace(/"/g, '').trim() || fromRaw.split('@')[0] || 'Sender',
+                fromEmail: (fromRaw.match(/<([^>]+)>/) || [null, fromRaw])[1] || fromRaw,
+                to: Array.isArray(item.to) ? item.to.join(', ') : String(item.to || 'info@fixfly.in'),
+                subject: String(item.subject || '(No Subject)'),
+                snippet: 'Open email to view full content',
+                text: String(item.text || ''),
+                html: String(item.html || ''),
+                read: false,
+                starred: false,
+                deliveryStatus: 'received',
+                receivedAt: item.created_at || now,
+                createdAt: item.created_at || now,
+                updatedAt: now
+              }, true);
+              importedReceived += 1;
+            }
+          }
+        } catch (e) {}
+
+        if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
+        return sendJson(res, 200, { ok: true, importedSent, importedReceived });
       }
 
       if (action === 'test_firestore') {

@@ -225,6 +225,7 @@ const PLATFORM_API_ROUTES = {
   '/api/vendor': require('./api/vendor'),
   '/api/files': require('./api/files'),
   '/api/whatsapp-webhook': require('./api/whatsapp-webhook'),
+  '/api/email-webhook': require('./api/email-webhook'),
   '/api/blogs': require('./api/blogs'),
   '/api/blogs/delete': require('./api/blogs')
 };
