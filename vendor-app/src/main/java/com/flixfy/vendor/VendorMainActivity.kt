@@ -86,7 +86,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import java.io.File
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flixfy.vendor.alert.VendorAlertMonitorService
 import com.flixfy.vendor.alert.VendorPollReceiver
@@ -132,6 +134,14 @@ class VendorMainActivity : ComponentActivity() {
   private val pendingAction = _pendingAction.asStateFlow()
 
   private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+  private var pendingCameraOutputUri: Uri? = null
+
+  private val cameraCaptureLauncher =
+    registerForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+      val outUri = pendingCameraOutputUri
+      pendingCameraOutputUri = null
+      deliverFileChooserResult(if (saved && outUri != null) arrayOf(outUri) else null)
+    }
 
   private val singlePhotoPickerLauncher =
     registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -139,18 +149,28 @@ class VendorMainActivity : ComponentActivity() {
     }
 
   private val multiPhotoPickerLauncher =
-    registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(2)) { uris ->
-      deliverFileChooserResult(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
+      deliverFileChooserResult(if (uris.isNotEmpty()) uris.take(5).toTypedArray() else null)
     }
 
   private val documentPickerLauncher =
     registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-      deliverFileChooserResult(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+      deliverFileChooserResult(if (uris.isNotEmpty()) uris.take(5).toTypedArray() else null)
     }
 
   private fun deliverFileChooserResult(uris: Array<Uri>?) {
     pendingFilePathCallback?.onReceiveValue(uris)
     pendingFilePathCallback = null
+  }
+
+  private fun createTempProofPhotoUri(): Uri? {
+    return try {
+      val dir = File(cacheDir, "proof_photos").apply { if (!exists()) mkdirs() }
+      val file = File.createTempFile("proof_${System.currentTimeMillis()}_", ".jpg", dir)
+      FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+    } catch (_: Exception) {
+      null
+    }
   }
 
   internal fun launchFileChooser(
@@ -162,10 +182,23 @@ class VendorMainActivity : ComponentActivity() {
 
     val acceptTypes = params?.acceptTypes?.filter { it.isNotBlank() }.orEmpty()
     val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+    val wantsCapture = params?.isCaptureEnabled == true
     val wantsOnlyImages =
       acceptTypes.isEmpty() || acceptTypes.all { it.startsWith("image/") || it == "*/*" }
 
     return try {
+      if (wantsCapture && wantsOnlyImages) {
+        val outputUri = createTempProofPhotoUri()
+        if (outputUri != null) {
+          pendingCameraOutputUri = outputUri
+          try {
+            cameraCaptureLauncher.launch(outputUri)
+            return true
+          } catch (_: Exception) {
+            pendingCameraOutputUri = null
+          }
+        }
+      }
       if (wantsOnlyImages) {
         val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         if (allowMultiple) {
@@ -179,6 +212,7 @@ class VendorMainActivity : ComponentActivity() {
       }
       true
     } catch (_: Exception) {
+      pendingCameraOutputUri = null
       deliverFileChooserResult(null)
       false
     }
@@ -595,21 +629,33 @@ private fun FixflyVendorLiveWebViewApp(
     onConsumedLaunchAction()
   }
 
+  var lastBackPressAtMs by remember { mutableStateOf(0L) }
+
   BackHandler(enabled = true) {
     val wv = webViewRef
     if (wv != null) {
       wv.evaluateJavascript("window.FixflyVendor && window.FixflyVendor.handleBack ? window.FixflyVendor.handleBack() : 'root'") { result ->
         val clean = result?.trim('"')
-        if (clean != "handled") {
-          if (wv.canGoBack()) {
-            wv.goBack()
-          } else {
-            activity.finish()
-          }
+        if (clean == "handled") {
+          lastBackPressAtMs = 0L
+          return@evaluateJavascript
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressAtMs < 2_000L) {
+          activity.finish()
+        } else {
+          lastBackPressAtMs = now
+          Toast.makeText(activity, "Press back again to exit Fixfly Vendor", Toast.LENGTH_SHORT).show()
         }
       }
     } else {
-      activity.finish()
+      val now = System.currentTimeMillis()
+      if (now - lastBackPressAtMs < 2_000L) {
+        activity.finish()
+      } else {
+        lastBackPressAtMs = now
+        Toast.makeText(activity, "Press back again to exit Fixfly Vendor", Toast.LENGTH_SHORT).show()
+      }
     }
   }
 
@@ -1049,7 +1095,10 @@ private fun FixflyVendorLiveWebViewApp(
       visible = showSplash,
       exit = fadeOut()
     ) {
-      VendorSplashScreen(onFinished = { showSplash = false })
+      VendorSplashScreen(
+        isDirectLink = !launchAction?.deepLinkUrl.isNullOrBlank(),
+        onFinished = { showSplash = false }
+      )
     }
   }
 }

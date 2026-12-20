@@ -71,42 +71,61 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun VendorSplashScreen(
+  isDirectLink: Boolean = false,
   onFinished: () -> Unit
 ) {
   var showCard1 by remember { mutableStateOf(false) }
   var showCard2 by remember { mutableStateOf(false) }
   var showCard3 by remember { mutableStateOf(false) }
-  val logoScale = remember { Animatable(0.86f) }
+  val logoScale = remember { Animatable(0.84f) }
   val logoAlpha = remember { Animatable(0f) }
   val progress = remember { Animatable(0f) }
 
-  val infinite = rememberInfiniteTransition(label = "splash_halo")
+  val infinite = rememberInfiniteTransition(label = "splash_ambient")
   val haloPulse by infinite.animateFloat(
     initialValue = 0.92f,
-    targetValue = 1.08f,
+    targetValue = 1.10f,
     animationSpec = infiniteRepeatable(
       animation = tween(1600, easing = FastOutSlowInEasing),
       repeatMode = RepeatMode.Reverse
     ),
     label = "halo_scale"
   )
+  val logoFloatY by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = -6f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(1800, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Reverse
+    ),
+    label = "logo_float"
+  )
+  val shimmerShift by infinite.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(1800, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "top_bar_shimmer"
+  )
 
   LaunchedEffect(Unit) {
     logoAlpha.animateTo(1f, tween(420))
   }
   LaunchedEffect(Unit) {
-    logoScale.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+    logoScale.animateTo(1f, tween(540, easing = FastOutSlowInEasing))
   }
   LaunchedEffect(Unit) {
-    delay(240)
+    delay(220)
     showCard1 = true
-    delay(160)
+    delay(150)
     showCard2 = true
-    delay(160)
+    delay(150)
     showCard3 = true
   }
   LaunchedEffect(Unit) {
-    progress.animateTo(1f, tween(2300, easing = FastOutSlowInEasing))
+    progress.animateTo(1f, tween(2250, easing = FastOutSlowInEasing))
     delay(180)
     onFinished()
   }
@@ -116,7 +135,7 @@ fun VendorSplashScreen(
       .fillMaxSize()
       .background(
         Brush.verticalGradient(
-          colors = listOf(Color(0xFFFFFFFF), Color(0xFFF0F7FF), Color(0xFFE6F2FE))
+          colors = listOf(Color(0xFFFFFFFF), Color(0xFFF3F8FF), Color(0xFFE8F3FF))
         )
       )
       .clickable(
@@ -124,151 +143,212 @@ fun VendorSplashScreen(
         indication = null,
         onClick = onFinished
       )
-      .windowInsetsPadding(WindowInsets.safeDrawing)
-      .padding(horizontal = 24.dp, vertical = 20.dp)
-      .testTag("vendor_splash_screen"),
-    contentAlignment = Alignment.Center
+      .testTag("vendor_splash_screen")
   ) {
-    Column(
+    // Soft corner radial glows matching User app splash atmosphere
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(FixflyBrand.Sky.copy(alpha = 0.22f), Color.Transparent),
+          center = Offset(size.width * 0.18f, size.height * 0.14f),
+          radius = size.minDimension * 0.65f
+        ),
+        center = Offset(size.width * 0.18f, size.height * 0.14f),
+        radius = size.minDimension * 0.65f
+      )
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(FixflyBrand.Blue.copy(alpha = 0.18f), Color.Transparent),
+          center = Offset(size.width * 0.86f, size.height * 0.84f),
+          radius = size.minDimension * 0.68f
+        ),
+        center = Offset(size.width * 0.86f, size.height * 0.84f),
+        radius = size.minDimension * 0.68f
+      )
+    }
+
+    // Animated top shimmer accent bar
+    Canvas(
       modifier = Modifier
         .fillMaxWidth()
-        .widthIn(max = 440.dp),
-      horizontalAlignment = Alignment.CenterHorizontally
+        .height(4.dp)
+        .align(Alignment.TopCenter)
     ) {
-      // Logo with subtle sky radial halo
-      Box(
-        contentAlignment = Alignment.Center,
+      val startX = -size.width + (shimmerShift * size.width * 2f)
+      drawRect(
+        brush = Brush.horizontalGradient(
+          colors = listOf(FixflyBrand.Blue, FixflyBrand.Sky, FixflyBrand.Navy, FixflyBrand.Blue),
+          startX = startX,
+          endX = startX + size.width
+        )
+      )
+    }
+
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(horizontal = 24.dp, vertical = 20.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center
+    ) {
+      Column(
         modifier = Modifier
-          .size(152.dp)
-          .alpha(logoAlpha.value)
-          .scale(logoScale.value)
+          .fillMaxWidth()
+          .widthIn(max = 440.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
       ) {
+        // Logo with pulsing sky radial halo + gentle float
         Box(
+          contentAlignment = Alignment.Center,
           modifier = Modifier
-            .size(136.dp)
-            .scale(haloPulse)
-            .clip(CircleShape)
-            .background(
-              Brush.radialGradient(
-                colors = listOf(
-                  FixflyBrand.Sky.copy(alpha = 0.28f),
-                  FixflyBrand.Blue.copy(alpha = 0.08f),
-                  Color.Transparent
+            .width(240.dp)
+            .height(116.dp)
+            .alpha(logoAlpha.value)
+            .scale(logoScale.value)
+        ) {
+          Box(
+            modifier = Modifier
+              .width(220.dp)
+              .height(98.dp)
+              .scale(haloPulse)
+              .clip(RoundedCornerShape(999.dp))
+              .background(
+                Brush.radialGradient(
+                  colors = listOf(
+                    FixflyBrand.Sky.copy(alpha = 0.34f),
+                    FixflyBrand.Blue.copy(alpha = 0.10f),
+                    Color.Transparent
+                  )
                 )
               )
+          )
+          Image(
+            painter = painterResource(id = R.drawable.fixfly_logo_transparent),
+            contentDescription = stringResource(id = R.string.app_name),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .width(210.dp)
+              .height(86.dp)
+              .padding(top = (logoFloatY + 6f).dp.coerceAtLeast(0.dp))
+          )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Surface(
+          shape = RoundedCornerShape(999.dp),
+          color = FixflyBrand.Blue.copy(alpha = 0.10f),
+          border = BorderStroke(1.dp, FixflyBrand.Blue.copy(alpha = 0.22f))
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(FixflyBrand.Blue)
             )
-        )
-        Image(
-          painter = painterResource(id = R.drawable.fixfly_logo_transparent),
-          contentDescription = stringResource(id = R.string.app_name),
-          contentScale = ContentScale.Fit,
-          modifier = Modifier
-            .width(142.dp)
-            .height(64.dp)
-        )
-      }
+            Text(
+              text = stringResource(id = R.string.splash_company_pill),
+              style = MaterialTheme.typography.labelSmall,
+              color = FixflyBrand.Blue
+            )
+          }
+        }
 
-      Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = FixflyBrand.Blue.copy(alpha = 0.10f),
-        border = BorderStroke(1.dp, FixflyBrand.Blue.copy(alpha = 0.22f))
-      ) {
+        Spacer(modifier = Modifier.height(12.dp))
+
         Text(
-          text = stringResource(id = R.string.splash_company_pill),
-          style = MaterialTheme.typography.labelSmall,
-          color = FixflyBrand.Blue,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+          text = stringResource(id = R.string.splash_headline),
+          style = MaterialTheme.typography.headlineMedium,
+          color = FixflyBrand.Navy,
+          textAlign = TextAlign.Center
         )
-      }
 
-      Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-      Text(
-        text = stringResource(id = R.string.splash_headline),
-        style = MaterialTheme.typography.headlineMedium,
-        color = FixflyBrand.Navy,
-        textAlign = TextAlign.Center
-      )
+        Text(
+          text = stringResource(id = R.string.splash_subtitle),
+          style = MaterialTheme.typography.bodyMedium,
+          color = FixflyBrand.SlateText,
+          textAlign = TextAlign.Center
+        )
 
-      Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-      Text(
-        text = stringResource(id = R.string.splash_subtitle),
-        style = MaterialTheme.typography.bodyMedium,
-        color = FixflyBrand.SlateText,
-        textAlign = TextAlign.Center
-      )
-
-      Spacer(modifier = Modifier.height(22.dp))
-
-      // 3 Staggered Fixfly Trust Credential Cards
-      Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-      ) {
-        AnimatedVisibility(
-          visible = showCard1,
-          enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
+        // 3 Staggered Fixfly Trust Credential Cards
+        Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth()
         ) {
-          SplashCredentialCard(
-            title = stringResource(id = R.string.splash_iso_title),
-            subtitle = stringResource(id = R.string.splash_iso_subtitle),
-            leading = { IsoSealBadge() }
-          )
+          AnimatedVisibility(
+            visible = showCard1,
+            enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
+          ) {
+            SplashCredentialCard(
+              title = stringResource(id = R.string.splash_iso_title),
+              subtitle = stringResource(id = R.string.splash_iso_subtitle),
+              leading = { IsoSealBadge() }
+            )
+          }
+
+          AnimatedVisibility(
+            visible = showCard2,
+            enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
+          ) {
+            SplashCredentialCard(
+              title = stringResource(id = R.string.splash_reviews_title),
+              subtitle = stringResource(id = R.string.splash_reviews_subtitle),
+              subtitleColor = Color(0xFFD97706),
+              leading = { GoogleGLogoBadge() }
+            )
+          }
+
+          AnimatedVisibility(
+            visible = showCard3,
+            enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
+          ) {
+            SplashCredentialCard(
+              title = stringResource(id = R.string.splash_sameday_title),
+              subtitle = stringResource(id = R.string.splash_sameday_subtitle),
+              leading = { SameDayBoltBadge() }
+            )
+          }
         }
 
-        AnimatedVisibility(
-          visible = showCard2,
-          enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
-        ) {
-          SplashCredentialCard(
-            title = stringResource(id = R.string.splash_reviews_title),
-            subtitle = stringResource(id = R.string.splash_reviews_subtitle),
-            subtitleColor = Color(0xFFD97706),
-            leading = { GoogleGLogoBadge() }
-          )
-        }
+        Spacer(modifier = Modifier.height(26.dp))
 
-        AnimatedVisibility(
-          visible = showCard3,
-          enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 2 }
-        ) {
-          SplashCredentialCard(
-            title = stringResource(id = R.string.splash_sameday_title),
-            subtitle = stringResource(id = R.string.splash_sameday_subtitle),
-            leading = { SameDayBoltBadge() }
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(26.dp))
-
-      // Smooth Fixfly progress bar
-      Box(
-        modifier = Modifier
-          .width(180.dp)
-          .height(5.dp)
-          .clip(RoundedCornerShape(999.dp))
-          .background(FixflyBrand.Blue.copy(alpha = 0.14f))
-      ) {
+        // Smooth Fixfly progress bar
         Box(
           modifier = Modifier
-            .fillMaxWidth(progress.value)
+            .width(190.dp)
             .height(5.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(
-              Brush.horizontalGradient(listOf(FixflyBrand.Navy, FixflyBrand.Blue, FixflyBrand.Sky))
-            )
+            .background(FixflyBrand.Blue.copy(alpha = 0.14f))
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth(progress.value)
+              .height(5.dp)
+              .clip(RoundedCornerShape(999.dp))
+              .background(
+                Brush.horizontalGradient(listOf(FixflyBrand.Navy, FixflyBrand.Blue, FixflyBrand.Sky))
+              )
+          )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+          text = if (isDirectLink) "Opening your assigned booking..." else "Preparing Fixfly Vendor portal...",
+          style = MaterialTheme.typography.labelSmall,
+          color = FixflyBrand.SlateMuted
         )
       }
-
-      Spacer(modifier = Modifier.height(10.dp))
-
-      Text(
-        text = "FIXFLY VENDOR • ENGINEER APP",
-        style = MaterialTheme.typography.labelSmall,
-        color = FixflyBrand.SlateMuted
-      )
     }
   }
 }

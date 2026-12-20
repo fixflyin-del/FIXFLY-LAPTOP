@@ -238,15 +238,27 @@ async function getResolvedNotificationConfig() {
   const smtpSecure = String(process.env.SMTP_SECURE || (saved.smtpSecure != null ? String(saved.smtpSecure) : (smtpPort === 465 ? 'true' : 'false'))) !== 'false';
   const smtpUser = String(process.env.SMTP_USER || saved.smtpUser || '').trim();
   const smtpPass = String(process.env.SMTP_PASS || saved.smtpPass || '').trim();
-  const emailFrom = String(process.env.EMAIL_FROM || saved.emailFrom || (smtpUser ? `Fixfly Innovations <${smtpUser}>` : 'Fixfly Innovations <info@fixfly.in>')).trim();
-  const emailReplyTo = String(process.env.EMAIL_REPLY_TO || saved.emailReplyTo || 'info@fixfly.in').trim();
+  const DEFAULT_EMAIL_FROM = 'Fixfly Innovations <info@fixfly.in>';
+  const DEFAULT_ADMIN_ALERT_EMAIL = 'fixfly.in@gmail.com';
+  const normalizeEmailFrom = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return DEFAULT_EMAIL_FROM;
+    if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(val)) {
+      return `Fixfly Innovations <${val.toLowerCase()}>`;
+    }
+    return val;
+  };
+  const rawEmailFrom = String(process.env.EMAIL_FROM || saved.emailFrom || '').trim();
+  const emailFrom = rawEmailFrom
+    ? normalizeEmailFrom(rawEmailFrom)
+    : (resendApiKey ? DEFAULT_EMAIL_FROM : (smtpUser && !smtpUser.toLowerCase().endsWith('@fixfly.in') ? normalizeEmailFrom(smtpUser) : DEFAULT_EMAIL_FROM));
+  const emailReplyTo = String(process.env.EMAIL_REPLY_TO || saved.emailReplyTo || 'info@fixfly.in').trim() || 'info@fixfly.in';
 
   const fast2smsApiKey = String(process.env.FAST2SMS_API_KEY || saved.fast2smsApiKey || '').trim();
   const fast2smsSenderNumber = String(process.env.FAST2SMS_SENDER_NUMBER || saved.fast2smsSenderNumber || '').trim();
   const fast2smsPhoneNumberId = String(process.env.FAST2SMS_PHONE_NUMBER_ID || saved.fast2smsPhoneNumberId || '').trim();
   const fast2smsVendorOtpTemplateId = String(process.env.FAST2SMS_VENDOR_OTP_TEMPLATE_ID || saved.fast2smsVendorOtpTemplateId || '').trim();
   const whatsappAdminRecipients = String(process.env.WHATSAPP_ADMIN_RECIPIENTS || saved.whatsappAdminRecipients || '').trim();
-  const DEFAULT_ADMIN_ALERT_EMAIL = 'fixfly.in@gmail.com';
   const rawAdminEmails = String(process.env.ADMIN_ALERT_EMAILS || saved.adminAlertEmails || DEFAULT_ADMIN_ALERT_EMAIL).trim();
   const adminEmailList = Array.from(new Set(
     [DEFAULT_ADMIN_ALERT_EMAIL].concat(
@@ -276,26 +288,29 @@ async function getResolvedNotificationConfig() {
   };
 }
 
-async function sendEmailViaProvider({ to, subject, html, text, attachments = [] }) {
+async function sendEmailViaProvider({ to, subject, html, text, attachments = [], from = null, replyTo = null }) {
   const cfg = await getResolvedNotificationConfig();
-  const from = cfg.emailFrom;
-  const replyTo = cfg.emailReplyTo;
+  const rawFrom = String(from || cfg.emailFrom || 'Fixfly Innovations <info@fixfly.in>').trim();
+  const effectiveFrom = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(rawFrom)
+    ? `Fixfly Innovations <${rawFrom.toLowerCase()}>`
+    : rawFrom;
+  const effectiveReplyTo = String(replyTo || cfg.emailReplyTo || 'info@fixfly.in').trim();
   const toList = Array.from(new Set(
     (Array.isArray(to) ? to : String(to || '').split(/[,;]+/))
       .map(v => String(v || '').trim())
       .filter(Boolean)
   ));
-  if (!toList.length) return { provider: 'unconfigured', pendingConfig: true };
+  if (!toList.length) return { provider: 'unconfigured', pendingConfig: true, from: effectiveFrom };
 
   if (cfg.resendApiKey) {
     const resendPayload = {
-      from,
+      from: effectiveFrom,
       to: toList,
       subject,
       html,
       text
     };
-    if (replyTo) resendPayload.reply_to = replyTo;
+    if (effectiveReplyTo) resendPayload.reply_to = effectiveReplyTo;
     if (Array.isArray(attachments) && attachments.length > 0) {
       resendPayload.attachments = attachments.map(a => ({
         filename: a.filename,
@@ -312,8 +327,12 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
       body: JSON.stringify(resendPayload)
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.message || data.error || `Resend API error ${resp.status}`);
-    return { provider: 'resend', providerMessageId: data.id || '' };
+    if (!resp.ok) {
+      const msg = data.message || data.error || `Resend API error ${resp.status}`;
+      console.error(`[Fixfly Email] Resend send failed (from=${effectiveFrom}, to=${toList.join(',')}): ${msg}`);
+      throw new Error(msg);
+    }
+    return { provider: 'resend', providerMessageId: data.id || '', from: effectiveFrom };
   }
 
   if (cfg.smtpHost && cfg.smtpUser && cfg.smtpPass && nodemailer) {
@@ -324,18 +343,18 @@ async function sendEmailViaProvider({ to, subject, html, text, attachments = [] 
       auth: { user: cfg.smtpUser, pass: cfg.smtpPass }
     });
     const info = await transporter.sendMail({
-      from,
+      from: effectiveFrom,
       to: toList.join(', '),
-      replyTo,
+      replyTo: effectiveReplyTo,
       subject,
       text,
       html,
       attachments: attachments.map(a => ({ filename: a.filename, content: a.content, contentType: a.contentType || 'application/pdf' }))
     });
-    return { provider: 'smtp', providerMessageId: info.messageId || '' };
+    return { provider: 'smtp', providerMessageId: info.messageId || '', from: effectiveFrom };
   }
 
-  return { provider: 'unconfigured', pendingConfig: true };
+  return { provider: 'unconfigured', pendingConfig: true, from: effectiveFrom };
 }
 
 async function sendWhatsAppViaProvider({
@@ -602,7 +621,7 @@ async function sendVendorLoginOtpWhatsapp({ phone10, otp }) {
   };
 }
 
-async function dispatchEmail({ bookingId = null, customerId = null, templateKey, to, subject, html, text, attachments = [], logId = null }) {
+async function dispatchEmail({ bookingId = null, customerId = null, templateKey, to, subject, html, text, attachments = [], logId = null, from = null, replyTo = null }) {
   if (!to) {
     return { status: 'skipped', reason: 'No recipient email address.' };
   }
@@ -613,11 +632,13 @@ async function dispatchEmail({ bookingId = null, customerId = null, templateKey,
   let status = 'pending_config';
   let provider = 'unconfigured';
   let providerMessageId = '';
+  let senderFrom = String(from || '').trim() || 'Fixfly Innovations <info@fixfly.in>';
   let error = '';
 
   try {
-    const res = await sendEmailViaProvider({ to, subject, html, text, attachments });
+    const res = await sendEmailViaProvider({ to, subject, html, text, attachments, from, replyTo });
     provider = res.provider;
+    if (res.from) senderFrom = res.from;
     if (res.pendingConfig) {
       status = 'pending_config';
       error = 'Email provider (RESEND_API_KEY or SMTP_HOST/USER/PASS) is not yet configured in Vercel Environment Variables.';
@@ -628,18 +649,20 @@ async function dispatchEmail({ bookingId = null, customerId = null, templateKey,
   } catch (err) {
     status = 'failed';
     error = err.message || 'Email delivery failed.';
+    console.error(`[Fixfly Email] dispatchEmail failed (${templateKey}, to=${to}): ${error}`);
   }
 
   const record = await db.setDoc('notificationLogs', id, {
     channel: 'email',
     provider,
     templateKey,
+    from: senderFrom,
     recipient: to,
     bookingId,
     customerId,
     subject,
     textPreview: String(text || '').slice(0, 500),
-    payload: { to, subject, html, text },
+    payload: { from: senderFrom, replyTo: replyTo || 'info@fixfly.in', to, subject, html, text },
     status,
     attempts,
     providerMessageId,
@@ -829,6 +852,8 @@ async function retryNotificationLog(logId) {
       bookingId: existing.bookingId,
       customerId: existing.customerId,
       templateKey: existing.templateKey,
+      from: p.from || existing.from || null,
+      replyTo: p.replyTo || null,
       to: p.to || existing.recipient,
       subject: p.subject || existing.subject || 'Fixfly Service Update',
       html: p.html || `<p>${existing.textPreview || ''}</p>`,
@@ -1388,6 +1413,9 @@ async function notifyBookingEvent(eventKey, {
 
   const resolvedNotifCfg = await getResolvedNotificationConfig();
   const adminAlertTo = resolvedNotifCfg.adminAlertEmails || 'fixfly.in@gmail.com';
+  const adminAlertFrom = (resolvedNotifCfg.emailFrom && resolvedNotifCfg.emailFrom.toLowerCase().includes('info@fixfly.in'))
+    ? resolvedNotifCfg.emailFrom
+    : 'Fixfly Innovations <info@fixfly.in>';
   if ((eventKey === 'booking_confirmed' || eventKey === 'admin_created_task' || eventKey === 'newbooking' || eventKey === 'warranty_support_booking') && adminAlertTo) {
     const alertLabel = eventKey === 'warranty_support_booking' ? 'New Warranty Support Task Received' : 'New Task Received';
     const addressDisplay = String(booking.serviceAddress || '').trim() || 'Not provided';
@@ -1397,6 +1425,8 @@ async function notifyBookingEvent(eventKey, {
       bookingId: booking.id,
       customerId: (customer && customer.id) || booking.customerId || null,
       templateKey: 'admin_new_booking',
+      from: adminAlertFrom,
+      replyTo: 'info@fixfly.in',
       to: adminAlertTo,
       subject: `New Task Received: ${code} — ${custName} (${deviceLabel})`,
       text: `${alertLabel}: ${code}${booking.originalBookingCode ? ` (Ref: ${booking.originalBookingCode})` : ''}\nCustomer: ${custName}\nPhone: ${custPhoneDisplay}\nEmail: ${emailDisplay}\nAddress: ${addressDisplay}\nDevice: ${deviceLabel}\nIssue: ${issueText}\nSlot: ${slot}\nOpen Admin Panel: https://fixfly.in/admin`,

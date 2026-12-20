@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261219a';
+  const VENDOR_PORTAL_VERSION = '20261219c';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -769,6 +769,19 @@
   }
 
   // ==================== MODAL CONTROLS ====================
+  let suppressNextPopClose = false;
+
+  function pushVendorBackGuard(reason) {
+    try {
+      if (window.history && typeof window.history.pushState === 'function') {
+        const cur = window.history.state;
+        if (!cur || cur.ffvGuard !== reason) {
+          window.history.pushState({ ffvGuard: reason, ts: Date.now() }, '', window.location.href);
+        }
+      }
+    } catch (_) {}
+  }
+
   function openModal(title, bodyHtml) {
     const root = document.getElementById('vendor-modal-root');
     const titleEl = document.getElementById('vendor-modal-title');
@@ -779,6 +792,7 @@
     root.classList.remove('hidden');
     state.modalOpen = true;
     document.body.style.overflow = 'hidden';
+    pushVendorBackGuard('modal');
     const native = getNativeBridge();
     if (native && typeof native.setPullBlocked === 'function') {
       try { native.setPullBlocked(true); } catch (_) {}
@@ -959,6 +973,7 @@
     }
     state.selectedTaskId = bookingId;
     state.view = 'taskDetail';
+    pushVendorBackGuard('taskDetail');
     const allCached = [
       ...(state.tasksByBucket.new || []),
       ...(state.tasksByBucket.rescheduled || []),
@@ -1128,76 +1143,84 @@
     const engName = (state.engineer && state.engineer.name) || 'Fixfly Engineer';
 
     const html = `
-      <form id="vendor-complete-form" class="space-y-4">
-        <div class="bg-blue-50 border border-blue-200 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
-          <div>
-            <p class="font-extrabold text-brandNavy">${esc(task.bookingCode)} • ${esc(task.customerName)}</p>
-            <p class="text-[11px] text-slate-600 mt-0.5">${esc(task.deviceSummary || task.deviceCategory)} — ${esc(task.serviceType)}</p>
+      <form id="vendor-complete-form" class="space-y-3 text-xs">
+        <div class="rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 p-3 text-white shadow-md flex items-center justify-between gap-2.5">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold tracking-wide uppercase">✓ Complete</span>
+              <span class="text-[11px] font-bold text-emerald-50 truncate">${esc(task.bookingCode)}</span>
+            </div>
+            <p class="text-sm font-extrabold truncate mt-0.5">${esc(task.customerName)}</p>
+            <p class="text-[11px] text-emerald-100 truncate">${esc(task.deviceSummary || task.deviceCategory)} • ${esc(task.serviceType)}</p>
           </div>
-          <span class="px-2.5 py-1 rounded-full bg-white border border-blue-200 text-brandBlue font-extrabold text-[10px] shrink-0">Paid Invoice</span>
+          <div class="text-right shrink-0 bg-white/15 backdrop-blur-xs rounded-xl px-2.5 py-1.5 border border-white/25">
+            <div class="text-[9px] font-bold uppercase tracking-wider text-emerald-100">Invoice</div>
+            <div class="text-[11px] font-extrabold">Auto Paid</div>
+          </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Work Performed / Resolution Note *</label>
-          <textarea id="vc-resolution" required rows="2" placeholder="Describe the repair work performed..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none"></textarea>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">Work Performed / Resolution *</label>
+            <textarea id="vc-resolution" required rows="2" placeholder="e.g. SSD replaced, thermal paste applied &amp; tested OK" class="w-full px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/35 text-xs focus:bg-white focus:border-emerald-500 focus:outline-none"></textarea>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Engineer Name *</label>
+            <input id="vc-engineer" type="text" required value="${esc(engName)}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-slate-50 focus:bg-white focus:border-emerald-500 focus:outline-none">
+          </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Engineer Name *</label>
-          <input id="vc-engineer" type="text" required value="${esc(engName)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm bg-slate-50 focus:bg-white focus:border-brandBlue focus:outline-none">
-        </div>
-
-        <div class="border border-slate-200 rounded-2xl p-3.5 space-y-2.5 bg-slate-50/70">
+        <div class="border border-sky-200 rounded-2xl p-2.5 space-y-2 bg-gradient-to-br from-sky-50/70 to-indigo-50/50">
           <div class="flex items-center justify-between gap-2">
-            <p class="text-xs font-extrabold text-brandNavy">Spare Parts Used</p>
-            <button type="button" id="vc-add-spare-btn" class="px-3 py-1.5 rounded-lg bg-brandBlue text-white text-xs font-bold shadow-sm hover:bg-blue-700">+ Add Spare</button>
+            <p class="text-[11px] font-extrabold text-brandNavy flex items-center gap-1.5">
+              <span class="w-5 h-5 rounded-lg bg-sky-100 text-brandBlue inline-flex items-center justify-center text-[11px]">⚙</span>
+              <span>Spare Parts Used</span>
+            </p>
+            <button type="button" id="vc-add-spare-btn" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-brandBlue to-indigo-600 text-white text-[11px] font-extrabold shadow-xs active:scale-95 transition">+ Add Spare</button>
           </div>
-          <div id="vc-spares-container" class="space-y-2">
-            <p id="vc-no-spares-hint" class="text-[11px] text-slate-400">No spare parts added. Tap "+ Add Spare" if any component was replaced.</p>
+          <div id="vc-spares-container" class="space-y-1.5">
+            <p id="vc-no-spares-hint" class="text-[10.5px] text-slate-500">No spares added yet. Tap "+ Add Spare" if any part was replaced.</p>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-3 gap-2">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Service Charge (₹)</label>
-            <input id="vc-service-charge" type="number" min="0" step="1" value="0" inputmode="decimal" class="vc-calc-input w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold focus:border-brandBlue focus:outline-none">
+            <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Service (₹)</label>
+            <input id="vc-service-charge" type="number" min="0" step="1" value="0" inputmode="decimal" class="vc-calc-input w-full px-2.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs font-extrabold text-emerald-900 focus:border-emerald-500 focus:outline-none">
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Service Warranty</label>
-            <select id="vc-service-warranty" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:border-brandBlue focus:outline-none">
+            <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Warranty</label>
+            <select id="vc-service-warranty" class="w-full px-2 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white focus:border-emerald-500 focus:outline-none">
               ${warrantySelectOptions('none')}
             </select>
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Discount (₹)</label>
-            <input id="vc-discount" type="number" min="0" step="1" value="0" inputmode="decimal" class="vc-calc-input w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-bold focus:border-brandBlue focus:outline-none">
+            <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Discount (₹)</label>
+            <input id="vc-discount" type="number" min="0" step="1" value="0" inputmode="decimal" class="vc-calc-input w-full px-2.5 py-2 rounded-xl border border-amber-200 bg-white text-xs font-extrabold text-amber-800 focus:border-amber-500 focus:outline-none">
           </div>
         </div>
 
-        <div class="bg-brandNavy text-white rounded-2xl p-4 space-y-2 text-xs">
-          <div class="flex justify-between"><span>Spares Total</span><span id="vc-sum-spares" class="font-bold">₹0</span></div>
-          <div class="flex justify-between"><span>Service Charge</span><span id="vc-sum-service" class="font-bold">₹0</span></div>
-          <div class="flex justify-between text-sky-300"><span>Discount</span><span id="vc-sum-discount">- ₹0</span></div>
-          <div class="flex justify-between text-base font-extrabold border-t border-white/20 pt-2">
-            <span>Grand Total (Auto Paid)</span>
-            <span id="vc-sum-grand">₹0</span>
+        <div class="bg-gradient-to-br from-[#0B1F3A] via-[#102E54] to-[#0F4C5C] text-white rounded-2xl p-3 space-y-1.5 text-[11px] shadow-md">
+          <div class="flex justify-between items-center text-sky-100">
+            <span>Spares <strong id="vc-sum-spares" class="text-white">₹0</strong> • Service <strong id="vc-sum-service" class="text-white">₹0</strong></span>
+            <span class="text-amber-300 font-bold">Disc <span id="vc-sum-discount">- ₹0</span></span>
           </div>
-          <div class="flex justify-between text-emerald-300 font-bold">
-            <span>Pending Balance</span>
-            <span>₹0 (Paid in Full)</span>
+          <div class="flex justify-between items-center border-t border-white/15 pt-1.5">
+            <span class="text-sm font-extrabold">Grand Total (Paid)</span>
+            <span id="vc-sum-grand" class="text-base font-extrabold text-white">₹0</span>
           </div>
-          <div class="flex justify-between items-center bg-white/10 rounded-xl px-3 py-2 mt-1">
-            <span class="text-sky-200 font-semibold">Your 50% Engineer Earning</span>
+          <div class="flex justify-between items-center bg-emerald-400/15 border border-emerald-300/30 rounded-xl px-2.5 py-1.5">
+            <span class="text-emerald-200 font-bold">Your 50% Earning</span>
             <span id="vc-sum-earning" class="text-sm font-extrabold text-emerald-300">₹0</span>
           </div>
         </div>
 
-        <div class="flex gap-2.5 pt-1">
-          <button type="submit" id="vc-submit-btn" class="flex-1 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20">
-            ✓ Complete &amp; Generate Paid Invoice
+        <div class="flex gap-2 pt-0.5">
+          <button type="submit" id="vc-submit-btn" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-emerald-600/25 active:scale-[0.985] transition">
+            ✓ Complete &amp; Send Paid Invoice
           </button>
-          <button type="button" id="vc-cancel-modal-btn" class="px-4 py-3.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">
-            Cancel
+          <button type="button" id="vc-cancel-modal-btn" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+            Back
           </button>
         </div>
       </form>
@@ -1340,62 +1363,134 @@
     if (!task || task.status === 'Completed' || task.status === 'Cancelled') return;
     const minDate = todayYmd();
     const currentSlot = task.visitTime || '12:00 PM - 3:00 PM';
+    const quickReasons = ['Spare part ordered', 'Customer requested next slot', 'Device inspection needed'];
 
     const html = `
-      <form id="vendor-reschedule-form" class="space-y-4">
-        <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs">
-          <p class="font-extrabold text-brandNavy">${esc(task.bookingCode)} • ${esc(task.customerName)}</p>
-          <p class="text-[11px] text-slate-600 mt-0.5">Customer receives exact same WhatsApp &amp; Email update with any attached photos.</p>
+      <form id="vendor-reschedule-form" class="space-y-3 text-xs">
+        <div class="rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 p-3 text-white shadow-md flex items-center justify-between gap-2.5">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wide">📅 Reschedule</span>
+              <span class="text-[11px] font-bold text-amber-50 truncate">${esc(task.bookingCode)}</span>
+            </div>
+            <p class="text-sm font-extrabold truncate mt-0.5">${esc(task.customerName)}</p>
+            <p class="text-[11px] text-amber-100 truncate">Customer receives updated Email &amp; WhatsApp with proof photos.</p>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-white/20 border border-white/25 inline-flex items-center justify-center text-base shrink-0">🕒</span>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Reason *</label>
-          <textarea id="vr-reason" required rows="2" placeholder="Explain why the visit is being rescheduled..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none"></textarea>
+        <div class="space-y-1.5">
+          <label class="block text-[11px] font-extrabold text-amber-900">Reschedule Reason *</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${quickReasons.map(r => `<button type="button" class="vr-reason-chip px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold cursor-pointer transition" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}
+          </div>
+          <textarea id="vr-reason" required rows="2" placeholder="Explain why the visit is being rescheduled..." class="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/35 text-xs focus:bg-white focus:border-amber-500 focus:outline-none"></textarea>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">New Date *</label>
-            <input id="vr-date" type="date" required min="${minDate}" value="${esc(task.visitDate && task.visitDate >= minDate ? task.visitDate : minDate)}" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none">
+            <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">New Date *</label>
+            <input id="vr-date" type="date" required min="${minDate}" value="${esc(task.visitDate && task.visitDate >= minDate ? task.visitDate : minDate)}" class="w-full px-2.5 py-2 rounded-xl border border-amber-200 bg-white text-xs font-bold text-slate-800 focus:border-amber-500 focus:outline-none">
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1">Time Slot *</label>
-            <input id="vr-time" type="text" required value="${esc(currentSlot)}" placeholder="12:00 PM - 3:00 PM" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none">
+            <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Time Slot *</label>
+            <input id="vr-time" type="text" required value="${esc(currentSlot)}" placeholder="12:00 PM - 3:00 PM" class="w-full px-2.5 py-2 rounded-xl border border-amber-200 bg-white text-xs font-bold text-slate-800 focus:border-amber-500 focus:outline-none">
           </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Optional Photos (Max 2 — Cloud Hosted)</label>
-          <input id="vr-files" type="file" accept="image/jpeg,image/png,image/webp" multiple class="w-full text-xs border border-slate-200 rounded-xl p-2.5 bg-slate-50">
-          <div id="vr-preview" class="flex gap-2 mt-2"></div>
-          <p id="vr-upload-status" class="text-[11px] text-slate-500 mt-1">Uploaded to Cloudinary and embedded directly in the customer reschedule email.</p>
+        <!-- Attractive 2–5 Image Proof Capture & Upload Card -->
+        <div class="rounded-2xl border-2 border-dashed border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-sky-50/60 to-amber-50/50 p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-[11px] font-extrabold text-brandNavy flex items-center gap-1.5">
+                <span>📸 Proof Photos (2 to 5 Required)</span>
+              </p>
+              <p class="text-[10px] text-slate-500">Capture live photo or pick from gallery</p>
+            </div>
+            <span id="vr-photo-count-pill" class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0">0/5 • Min 2</span>
+          </div>
+
+          <input id="vr-camera-input" type="file" accept="image/*" capture="environment" class="hidden">
+          <input id="vr-files" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple class="hidden">
+
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="vr-capture-btn" class="vendor-card-tap py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-extrabold text-[11px] shadow-sm inline-flex items-center justify-center gap-1.5 cursor-pointer">
+              <span>📷</span><span>Take Photo</span>
+            </button>
+            <button type="button" id="vr-gallery-btn" class="vendor-card-tap py-2.5 px-3 rounded-xl bg-white hover:bg-sky-50 text-brandBlue border border-sky-300 font-extrabold text-[11px] shadow-2xs inline-flex items-center justify-center gap-1.5 cursor-pointer">
+              <span>🖼️</span><span>Upload Photos</span>
+            </button>
+          </div>
+
+          <div id="vr-preview" class="grid grid-cols-5 gap-1.5"></div>
+          <p id="vr-upload-status" class="text-[10.5px] font-semibold text-slate-600">Add 2 to 5 clear proof images to continue.</p>
         </div>
 
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Internal Note (Optional — Admin Only)</label>
-          <input id="vr-internal" type="text" placeholder="Optional private note for Fixfly Admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none">
+          <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Internal Note (Admin Only — Optional)</label>
+          <input id="vr-internal" type="text" placeholder="Optional private note for Fixfly Admin" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-amber-500 focus:outline-none">
         </div>
 
-        <div class="flex gap-2.5 pt-1">
-          <button type="submit" id="vr-submit-btn" class="flex-1 py-3.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-sm shadow-lg shadow-amber-600/20">
-            Confirm Reschedule &amp; Notify
+        <div class="flex gap-2 pt-0.5">
+          <button type="submit" id="vr-submit-btn" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-105 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-amber-500/25 active:scale-[0.985] transition">
+            📅 Confirm Reschedule &amp; Notify
           </button>
-          <button type="button" id="vr-cancel-modal-btn" class="px-4 py-3.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">
-            Cancel
+          <button type="button" id="vr-cancel-modal-btn" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+            Back
           </button>
         </div>
       </form>
     `;
 
-    openModal(`Reschedule Task • ${task.bookingCode}`, html);
+    openModal(`Reschedule • ${task.bookingCode}`, html);
     document.getElementById('vr-cancel-modal-btn').addEventListener('click', closeModal);
+    document.querySelectorAll('.vr-reason-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById('vr-reason');
+        if (el) { el.value = btn.getAttribute('data-reason') || ''; el.focus(); }
+      });
+    });
 
     let selectedImages = [];
     let isUploadingPhotos = false;
 
+    const camInput = document.getElementById('vr-camera-input');
     const filesInput = document.getElementById('vr-files');
     const previewEl = document.getElementById('vr-preview');
     const statusEl = document.getElementById('vr-upload-status');
+    const countPill = document.getElementById('vr-photo-count-pill');
+
+    function renderProofGrid() {
+      const n = selectedImages.length;
+      if (countPill) {
+        if (n >= 2) {
+          countPill.className = 'px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold shrink-0';
+          countPill.textContent = `${n}/5 • Ready ✓`;
+        } else {
+          countPill.className = 'px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0';
+          countPill.textContent = `${n}/5 • Min 2`;
+        }
+      }
+      previewEl.innerHTML = selectedImages.map((img, i) => `
+        <div class="relative aspect-square rounded-xl overflow-hidden border-2 ${img.url ? 'border-emerald-400' : 'border-sky-300'} bg-white shadow-2xs">
+          <img src="${esc(img.url || img.dataUrl)}" alt="Proof ${i + 1}" class="w-full h-full object-cover">
+          <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-extrabold">${i + 1}</span>
+          <button type="button" data-rm-idx="${i}" class="vr-rm-photo absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow" aria-label="Remove photo ${i + 1}">×</button>
+        </div>
+      `).join('');
+      previewEl.querySelectorAll('.vr-rm-photo').forEach(rmBtn => {
+        rmBtn.addEventListener('click', () => {
+          const idx = Number(rmBtn.getAttribute('data-rm-idx'));
+          if (!Number.isNaN(idx)) {
+            selectedImages.splice(idx, 1);
+            renderProofGrid();
+            statusEl.textContent = selectedImages.length >= 2
+              ? `${selectedImages.length} proof photos ready (max 5).`
+              : `Add ${2 - selectedImages.length} more proof photo(s) to continue.`;
+          }
+        });
+      });
+    }
 
     function fileToDataUrl(file) {
       return new Promise((resolve, reject) => {
@@ -1406,31 +1501,36 @@
       });
     }
 
-    filesInput.addEventListener('change', async (e) => {
-      selectedImages = [];
-      previewEl.innerHTML = '';
-      const files = Array.from(e.target.files || []).slice(0, 2);
-      if (!files.length) {
-        statusEl.textContent = 'Uploaded to Cloudinary and embedded directly in the customer reschedule email.';
+    async function processIncomingFiles(rawList) {
+      const remaining = Math.max(0, 5 - selectedImages.length);
+      if (remaining <= 0) {
+        showToast('Maximum 5 proof photos allowed.', 'info');
         return;
       }
+      const files = Array.from(rawList || []).slice(0, remaining);
+      if (!files.length) return;
+      if (rawList.length > remaining) {
+        showToast(`Only first ${remaining} photo(s) added (max 5 total).`, 'info');
+      }
+
       isUploadingPhotos = true;
-      statusEl.textContent = `Uploading ${files.length} photo(s)...`;
+      statusEl.className = 'text-[10.5px] font-bold text-indigo-700';
+      statusEl.textContent = `Uploading ${files.length} proof photo(s)...`;
 
       for (const file of files) {
-        if (file.size > 5 * 1024 * 1024) {
-          showToast(`${file.name} exceeds 5MB limit and was skipped.`, 'error');
+        if (file.size > 6 * 1024 * 1024) {
+          showToast(`${file.name} exceeds 6MB limit and was skipped.`, 'error');
           continue;
         }
         try {
           if (window.FixflyCloudinary && typeof window.FixflyCloudinary.uploadImage === 'function') {
             const uploaded = await window.FixflyCloudinary.uploadImage(file, { folder: 'fixfly/reschedules' });
             selectedImages.push({
-              url: uploaded.url,
+              url: uploaded.optimizedUrl || uploaded.url,
               publicId: uploaded.publicId || '',
-              fileName: file.name || 'reschedule.jpg'
+              fileName: file.name || `proof_${selectedImages.length + 1}.jpg`
             });
-            previewEl.innerHTML += `<img src="${esc(uploaded.url)}" alt="Reschedule photo" class="w-16 h-16 object-cover rounded-xl border border-emerald-300 shadow-sm">`;
+            renderProofGrid();
             continue;
           }
         } catch (cloudErr) {
@@ -1440,23 +1540,49 @@
         try {
           const dataUrl = await fileToDataUrl(file);
           selectedImages.push({
-            fileName: file.name || 'reschedule.png',
+            fileName: file.name || `proof_${selectedImages.length + 1}.png`,
             dataUrl
           });
-          previewEl.innerHTML += `<img src="${esc(dataUrl)}" alt="Reschedule photo" class="w-16 h-16 object-cover rounded-xl border border-slate-300 shadow-sm">`;
+          renderProofGrid();
         } catch (_) {}
       }
 
       isUploadingPhotos = false;
-      statusEl.textContent = selectedImages.length
-        ? `${selectedImages.length} photo(s) attached and ready to send.`
-        : 'No photos attached.';
+      renderProofGrid();
+      if (selectedImages.length >= 2) {
+        statusEl.className = 'text-[10.5px] font-bold text-emerald-700';
+        statusEl.textContent = `✓ ${selectedImages.length} proof photos attached & ready.`;
+      } else {
+        statusEl.className = 'text-[10.5px] font-bold text-rose-700';
+        statusEl.textContent = `Please add ${2 - selectedImages.length} more photo(s) (minimum 2 required).`;
+      }
+    }
+
+    document.getElementById('vr-capture-btn').addEventListener('click', () => camInput.click());
+    document.getElementById('vr-gallery-btn').addEventListener('click', () => filesInput.click());
+    camInput.addEventListener('change', async (e) => {
+      await processIncomingFiles(e.target.files);
+      camInput.value = '';
+    });
+    filesInput.addEventListener('change', async (e) => {
+      await processIncomingFiles(e.target.files);
+      filesInput.value = '';
     });
 
     document.getElementById('vendor-reschedule-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
       if (isUploadingPhotos) {
         showToast('Please wait for photo upload to finish.', 'info');
+        return;
+      }
+      if (selectedImages.length < 2) {
+        statusEl.className = 'text-[10.5px] font-extrabold text-rose-700';
+        statusEl.textContent = `Minimum 2 proof photos required (${selectedImages.length}/5 added).`;
+        showToast('Please capture or upload at least 2 proof photos (2 to 5).', 'error');
+        return;
+      }
+      if (selectedImages.length > 5) {
+        showToast('Maximum 5 proof photos allowed.', 'error');
         return;
       }
       const reason = document.getElementById('vr-reason').value.trim();
@@ -1485,14 +1611,14 @@
           }
         });
         closeModal();
-        showToast('Task rescheduled & customer notified via Email & WhatsApp.', 'success');
+        showToast('Task rescheduled & customer notified with proof photos.', 'success');
         await Promise.all([
           loadDashboardSummary(true),
           openTaskDetail(task.id)
         ]);
       } catch (err) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Confirm Reschedule & Notify';
+        submitBtn.textContent = '📅 Confirm Reschedule & Notify';
         if (err.status === 401) return handleUnauthorized();
         showToast(err.message || 'Could not reschedule task.', 'error');
       }
@@ -1502,35 +1628,47 @@
   // ==================== 100% ADMIN-PARITY CANCEL TASK MODAL ====================
   function openCancelModal(task) {
     if (!task || task.status === 'Completed' || task.status === 'Cancelled') return;
+    const quickReasons = ['Customer cancelled', 'Not reachable at address', 'Duplicate booking', 'Out of service area'];
 
     const html = `
-      <form id="vendor-cancel-form" class="space-y-4">
-        <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3 text-xs">
-          <p class="font-extrabold text-rose-900">${esc(task.bookingCode)} • ${esc(task.customerName)}</p>
-          <p class="text-[11px] text-rose-700 mt-0.5">Customer receives the exact same Cancellation Email &amp; WhatsApp notification as Admin.</p>
+      <form id="vendor-cancel-form" class="space-y-3 text-xs">
+        <div class="rounded-2xl bg-gradient-to-r from-rose-600 via-pink-600 to-orange-500 p-3 text-white shadow-md flex items-center justify-between gap-2.5">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wide">✕ Cancel</span>
+              <span class="text-[11px] font-bold text-rose-50 truncate">${esc(task.bookingCode)}</span>
+            </div>
+            <p class="text-sm font-extrabold truncate mt-0.5">${esc(task.customerName)}</p>
+            <p class="text-[11px] text-rose-100 truncate">Customer receives cancellation Email &amp; WhatsApp update.</p>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-white/20 border border-white/25 inline-flex items-center justify-center text-base shrink-0">⚠</span>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Cancellation Reason *</label>
-          <textarea id="vx-reason" required rows="2" placeholder="Explain clearly why this booking is being cancelled..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-rose-500 focus:outline-none"></textarea>
+        <div class="space-y-1.5">
+          <label class="block text-[11px] font-extrabold text-rose-900">Cancellation Reason *</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${quickReasons.map(r => `<button type="button" class="vx-reason-chip px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10.5px] font-bold cursor-pointer transition" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}
+          </div>
+          <textarea id="vx-reason" required rows="2" placeholder="Explain clearly why this booking is being cancelled..." class="w-full px-3 py-2 rounded-xl border border-rose-200 bg-rose-50/35 text-xs focus:bg-white focus:border-rose-500 focus:outline-none"></textarea>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Note to Customer (Optional)</label>
-          <input id="vx-customer-note" type="text" placeholder="Optional message shown to customer" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10.5px] font-bold text-slate-700 mb-1">Note to Customer (Optional)</label>
+            <input id="vx-customer-note" type="text" placeholder="Shown to customer" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-rose-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="block text-[10.5px] font-bold text-slate-700 mb-1">Internal Note (Admin Only)</label>
+            <input id="vx-internal" type="text" placeholder="Private note for Admin" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:bg-white focus:border-rose-500 focus:outline-none">
+          </div>
         </div>
 
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Internal Note (Optional — Admin Only)</label>
-          <input id="vx-internal" type="text" placeholder="Optional private note for Fixfly Admin" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:border-brandBlue focus:outline-none">
-        </div>
-
-        <div class="flex gap-2.5 pt-1">
-          <button type="submit" id="vx-submit-btn" class="flex-1 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-sm shadow-lg shadow-rose-600/20">
-            Confirm Cancel &amp; Notify
+        <div class="flex gap-2 pt-0.5">
+          <button type="submit" id="vx-submit-btn" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 hover:brightness-105 text-white font-extrabold text-xs sm:text-sm shadow-lg shadow-rose-600/25 active:scale-[0.985] transition">
+            ✕ Confirm Cancel &amp; Notify
           </button>
-          <button type="button" id="vx-cancel-modal-btn" class="px-4 py-3.5 rounded-2xl bg-slate-100 text-slate-700 font-bold text-sm">
-            Keep Task
+          <button type="button" id="vx-cancel-modal-btn" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+            Keep
           </button>
         </div>
       </form>
@@ -1538,6 +1676,12 @@
 
     openModal(`Cancel Task • ${task.bookingCode}`, html);
     document.getElementById('vx-cancel-modal-btn').addEventListener('click', closeModal);
+    document.querySelectorAll('.vx-reason-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById('vx-reason');
+        if (el) { el.value = btn.getAttribute('data-reason') || ''; el.focus(); }
+      });
+    });
 
     document.getElementById('vendor-cancel-form').addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -2760,6 +2904,11 @@
   }
 
   function navigateBack() {
+    const installPopup = document.getElementById('vendor-install-app-modal');
+    if (installPopup) {
+      removeInstallAppPopup();
+      return true;
+    }
     if (state.modalOpen) {
       closeModal();
       return true;
@@ -2781,6 +2930,21 @@
     }
     return false;
   }
+
+  // Browser & installed web app system back button guard (never close app abruptly)
+  window.addEventListener('popstate', () => {
+    if (suppressNextPopClose) {
+      suppressNextPopClose = false;
+      return;
+    }
+    const handled = navigateBack();
+    if (handled) {
+      pushVendorBackGuard('active');
+    } else if (state.view !== 'login') {
+      // Keep user inside Vendor app instead of exiting straight out on single back press
+      pushVendorBackGuard('home');
+    }
+  });
 
   // ==================== ANDROID NATIVE WEBVIEW CALLBACKS ====================
   window.FixflyVendor = {
@@ -2894,6 +3058,7 @@
       </div>
     `;
     document.body.appendChild(wrap);
+    pushVendorBackGuard('install');
 
     const installBtn = document.getElementById('vendor-install-app-btn');
     const stepsEl = document.getElementById('vendor-install-steps');
@@ -2985,13 +3150,20 @@
 
     warmEdgeSessionSilently();
     initVendorPullToRefresh();
+    pushVendorBackGuard('home');
 
     if (!state.token) {
       readSavedStorage();
     }
 
     if (isDirectLink) {
-      showInstallAppPopup();
+      if (typeof window.__afterFixflySplash === 'function') {
+        window.__afterFixflySplash(() => {
+          showInstallAppPopup();
+        });
+      } else {
+        showInstallAppPopup();
+      }
     }
 
     if (state.token) {

@@ -418,10 +418,10 @@ test('8. Warranty Claims enforce server-side expiry, allow valid claims, and req
   assert.equal(patchClaim.data.claim.status, 'Approved');
 });
 
-test('9. Reschedule stores up to 2 private images (rejects 3), preserves history, and blocks cross-customer access (403)', async () => {
+test('9. Reschedule stores up to 5 private images (rejects 6), preserves history, and blocks cross-customer access (403)', async () => {
   bookingRescheduleId = bookingA2Id;
 
-  // Reject 3 images
+  // Reject 6 images
   const tooMany = await reqJson('/api/bookings', {
     method: 'PATCH',
     token: adminToken,
@@ -431,7 +431,7 @@ test('9. Reschedule stores up to 2 private images (rejects 3), preserves history
       reason: 'Customer requested next day',
       newDate: '2026-12-08',
       newTime: '3:00 PM - 6:00 PM',
-      images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL]
+      images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL, TINY_PNG_DATA_URL]
     }
   });
   assert.equal(tooMany.status, 400);
@@ -2610,7 +2610,10 @@ test('32. Superfast Admin tasks_bundle, zero auto-refresh polling, Firestore quo
   const createdBooking = created.data.booking;
   const adminEmailLog = created.data.notifications && created.data.notifications.adminEmail;
   assert.ok(adminEmailLog, 'Creating a new booking must trigger adminEmail notification');
+  assert.ok(String(adminEmailLog.from || '').toLowerCase().includes('info@fixfly.in'), `Admin new task email must be sent from info@fixfly.in, got ${adminEmailLog.from}`);
   assert.ok(String(adminEmailLog.recipient || '').includes('fixfly.in@gmail.com'), 'Admin new task email must be sent to fixfly.in@gmail.com');
+  assert.ok(createdBooking.notificationSummary && String(createdBooking.notificationSummary.adminEmailFrom || '').toLowerCase().includes('info@fixfly.in'), 'notificationSummary must record adminEmailFrom');
+  assert.ok(createdBooking.notificationSummary && String(createdBooking.notificationSummary.adminEmailRecipient || '').includes('fixfly.in@gmail.com'), 'notificationSummary must record adminEmailRecipient');
   assert.ok(String(adminEmailLog.subject || '').includes('New Task Received'), 'Admin email subject must say New Task Received');
   assert.ok(String(adminEmailLog.payload && adminEmailLog.payload.html || '').includes('https://fixfly.in/admin'), 'Admin email HTML must link directly to Fixfly Admin Panel');
 
@@ -4542,6 +4545,52 @@ test('49) Passwordless vendor /v/:code direct link, Install App popup (no PWA wo
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor-manifest.json'), 'utf8'), fs.readFileSync(path.join(ROOT, 'vendor-manifest.json'), 'utf8'));
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor-sw.js'), 'utf8'), vendorSw);
+});
+
+test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proof Photos (Camera + Upload) & Vendor Safe Back Navigation', async () => {
+  const bookingsApi = fs.readFileSync(path.join(ROOT, 'api', 'bookings.js'), 'utf8');
+  const vendorApi = fs.readFileSync(path.join(ROOT, 'api', 'vendor.js'), 'utf8');
+  const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+  const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const vendorKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
+  const adminKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
+  const vendorManifest = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  const adminManifest = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+
+  // 1) Backend max raised to 5 proof images on both bookings and vendor APIs
+  assert.ok(bookingsApi.includes('rawImages.length > 5'), 'api/bookings.js must allow up to 5 reschedule images');
+  assert.ok(vendorApi.includes('rawImages.length > 5'), 'api/vendor.js must allow up to 5 reschedule images');
+
+  // 2) Portal version sync
+  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261219c'"));
+  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261219c'"));
+  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261219c'));
+
+  // 3) Vendor forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader
+  assert.ok(vendorJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Vendor Complete modal must have emerald/teal gradient header');
+  assert.ok(vendorJs.includes('from-amber-500 via-orange-500 to-rose-500'), 'Vendor Reschedule modal must have amber/orange gradient header');
+  assert.ok(vendorJs.includes('from-rose-600 via-pink-600 to-orange-500'), 'Vendor Cancel modal must have rose/pink gradient header');
+  assert.ok(vendorJs.includes('id="vr-camera-input"') && vendorJs.includes('capture="environment"') && vendorJs.includes('Take Photo'), 'Vendor Reschedule must include camera capture button');
+  assert.ok(vendorJs.includes('selectedImages.length < 2') && vendorJs.includes('5 - selectedImages.length'), 'Vendor Reschedule must enforce 2 to 5 proof photos');
+
+  // 4) Admin forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader (both Modal & Quick Direct)
+  assert.ok(adminJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Admin Complete forms must have emerald/teal gradient header');
+  assert.ok(adminJs.includes('from-amber-500 via-orange-500 to-rose-500'), 'Admin Reschedule forms must have amber/orange gradient header');
+  assert.ok(adminJs.includes('from-rose-600 via-pink-600 to-orange-500'), 'Admin Cancel modal must have rose/pink gradient header');
+  assert.ok(adminJs.includes('id="rs-camera-input"') && adminJs.includes('id="qd-rs-camera-input"'), 'Admin modal and Quick Direct reschedule must support camera capture');
+  assert.ok(adminJs.includes('proofImgs.length < 2') && adminJs.includes('5 - STATE.rescheduleImages.length') && adminJs.includes('5 - STATE.quickRescheduleImages.length'), 'Admin reschedule forms must enforce 2 to 5 proof photos');
+  assert.ok(adminJs.includes('removeRescheduleImage') && adminJs.includes('removeQuickRescheduleImage') && adminJs.includes('setRescheduleReasonChip') && adminJs.includes('setCancelReasonChip'), 'Admin helpers must be exported');
+
+  // 5) Vendor back navigation guards (Install popup, modal, taskDetail, tabs, popstate, native double-back)
+  assert.ok(vendorJs.includes("document.getElementById('vendor-install-app-modal')") && vendorJs.includes('removeInstallAppPopup()'), 'navigateBack must close Install App popup first');
+  assert.ok(vendorJs.includes("window.addEventListener('popstate'") && vendorJs.includes("pushVendorBackGuard('taskDetail')") && vendorJs.includes("pushVendorBackGuard('modal')") && vendorJs.includes("pushVendorBackGuard('install')"), 'Vendor JS must guard history popstate across install popup, modals, and task details');
+  assert.ok(vendorKt.includes('Press back again to exit Fixfly Vendor'), 'Vendor native BackHandler must require double-back before exiting');
+
+  // 6) Native Android pickers raised to 5 + zero-permission camera capture via FileProvider
+  assert.ok(vendorKt.includes('PickMultipleVisualMedia(5)') && vendorKt.includes('TakePicture()') && vendorKt.includes('isCaptureEnabled'), 'VendorMainActivity must support 5-photo picker and camera capture');
+  assert.ok(adminKt.includes('PickMultipleVisualMedia(5)') && adminKt.includes('TakePicture()') && adminKt.includes('isCaptureEnabled'), 'AdminMainActivity must support 5-photo picker and camera capture');
+  assert.ok(vendorManifest.includes('androidx.core.content.FileProvider') && adminManifest.includes('androidx.core.content.FileProvider'), 'Both manifests must register FileProvider');
 });
 
 

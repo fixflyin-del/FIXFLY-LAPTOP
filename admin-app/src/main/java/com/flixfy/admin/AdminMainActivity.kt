@@ -77,7 +77,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -352,6 +354,17 @@ fun FixflyAdminWebViewContainer(
   var isRefreshing by remember { mutableStateOf(false) }
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
+  var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+  val cameraCaptureLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.TakePicture()
+  ) { saved: Boolean ->
+    val outUri = pendingCameraUri
+    pendingCameraUri = null
+    pendingFileCallback?.onReceiveValue(if (saved && outUri != null) arrayOf(outUri) else null)
+    pendingFileCallback = null
+  }
+
   val singlePhotoPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia()
   ) { uri: Uri? ->
@@ -360,16 +373,16 @@ fun FixflyAdminWebViewContainer(
   }
 
   val multiPhotoPicker = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickMultipleVisualMedia(2)
+    contract = ActivityResultContracts.PickMultipleVisualMedia(5)
   ) { uris: List<Uri> ->
-    pendingFileCallback?.onReceiveValue(if (uris.isNotEmpty()) uris.take(2).toTypedArray() else null)
+    pendingFileCallback?.onReceiveValue(if (uris.isNotEmpty()) uris.take(5).toTypedArray() else null)
     pendingFileCallback = null
   }
 
   val fallbackDocPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenMultipleDocuments()
   ) { uris: List<Uri> ->
-    pendingFileCallback?.onReceiveValue(if (uris.isNotEmpty()) uris.take(2).toTypedArray() else null)
+    pendingFileCallback?.onReceiveValue(if (uris.isNotEmpty()) uris.take(5).toTypedArray() else null)
     pendingFileCallback = null
   }
 
@@ -522,6 +535,19 @@ fun FixflyAdminWebViewContainer(
               pendingFileCallback?.onReceiveValue(null)
               pendingFileCallback = filePathCallback
               val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+              val wantsCapture = fileChooserParams?.isCaptureEnabled == true
+              if (wantsCapture) {
+                try {
+                  val dir = File(context.cacheDir, "proof_photos").apply { if (!exists()) mkdirs() }
+                  val file = File.createTempFile("proof_${System.currentTimeMillis()}_", ".jpg", dir)
+                  val outUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                  pendingCameraUri = outUri
+                  cameraCaptureLauncher.launch(outUri)
+                  return true
+                } catch (_: Exception) {
+                  pendingCameraUri = null
+                }
+              }
               return try {
                 val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 if (allowMultiple) multiPhotoPicker.launch(request) else singlePhotoPicker.launch(request)

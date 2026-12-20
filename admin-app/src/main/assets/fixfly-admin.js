@@ -3429,66 +3429,123 @@
       </div>`;
   }
 
-  async function handleQuickRescheduleFiles(input) {
+  function renderQuickRescheduleProofGrid() {
     const prev = document.getElementById('qd-rs-preview');
+    const countPill = document.getElementById('qd-rs-photo-count-pill');
+    const imgs = Array.isArray(STATE.quickRescheduleImages) ? STATE.quickRescheduleImages : [];
+    const n = imgs.length;
+    if (countPill) {
+      if (n >= 2) {
+        countPill.className = 'px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold shrink-0';
+        countPill.textContent = `${n}/5 • Ready ✓`;
+      } else {
+        countPill.className = 'px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0';
+        countPill.textContent = `${n}/5 • Min 2`;
+      }
+    }
+    if (prev) {
+      prev.innerHTML = imgs.map((img, i) => `
+        <div class="relative aspect-square rounded-xl overflow-hidden border-2 ${img.url ? 'border-emerald-400' : 'border-sky-300'} bg-white shadow-2xs">
+          <img src="${esc(img.url || img.dataUrl)}" alt="Proof ${i + 1}" class="w-full h-full object-cover">
+          <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-extrabold">${i + 1}</span>
+          <button type="button" onclick="FixflyAdmin.removeQuickRescheduleImage(${i})" class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow cursor-pointer" aria-label="Remove proof photo ${i + 1}">×</button>
+        </div>
+      `).join('');
+    }
+  }
+
+  function removeQuickRescheduleImage(idx) {
+    if (!Array.isArray(STATE.quickRescheduleImages)) return;
+    STATE.quickRescheduleImages.splice(idx, 1);
+    renderQuickRescheduleProofGrid();
+    const statusEl = document.getElementById('qd-rs-upload-status');
+    const n = STATE.quickRescheduleImages.length;
+    if (statusEl) {
+      statusEl.classList.remove('hidden');
+      statusEl.className = n >= 2
+        ? 'text-[10.5px] font-bold text-emerald-700'
+        : 'text-[10.5px] font-semibold text-rose-700';
+      statusEl.textContent = n >= 2
+        ? `✓ ${n} proof photos ready (max 5).`
+        : `Add ${2 - n} more proof photo(s) to continue (2 to 5 required).`;
+    }
+  }
+
+  function setQuickRescheduleReasonChip(text) {
+    const el = document.getElementById('qd-rs-reason');
+    if (el) { el.value = String(text || ''); el.focus(); }
+  }
+
+  async function handleQuickRescheduleFiles(input) {
     const err = document.getElementById('qd-error');
     const statusEl = document.getElementById('qd-rs-upload-status');
     const submitBtn = document.getElementById('qd-submit-btn');
     if (err) err.classList.add('hidden');
-    STATE.quickRescheduleImages = [];
-    if (prev) prev.innerHTML = '';
-    if (statusEl) { statusEl.classList.add('hidden'); statusEl.textContent = ''; }
+    if (!Array.isArray(STATE.quickRescheduleImages)) STATE.quickRescheduleImages = [];
 
-    const files = Array.from(input.files || []);
-    if (!files.length) return;
-    if (files.length > 2) {
-      if (err) { err.textContent = 'Maximum 2 optional photos allowed.'; err.classList.remove('hidden'); }
-      input.value = '';
+    const rawFiles = Array.from((input && input.files) || []);
+    if (!rawFiles.length) return;
+    const remaining = Math.max(0, 5 - STATE.quickRescheduleImages.length);
+    if (remaining <= 0) {
+      if (err) { err.textContent = 'Maximum 5 proof photos allowed.'; err.classList.remove('hidden'); }
+      if (input) input.value = '';
       return;
+    }
+    const files = rawFiles.slice(0, remaining);
+    if (rawFiles.length > remaining && statusEl) {
+      showToast(`Only first ${remaining} photo(s) added (max 5 total).`);
     }
 
     if (submitBtn) submitBtn.disabled = true;
     if (statusEl) {
-      statusEl.className = 'text-[11px] font-bold text-brandBlue mt-1.5';
-      statusEl.textContent = 'Uploading photo(s) to cloud...';
+      statusEl.className = 'text-[10.5px] font-bold text-indigo-700';
+      statusEl.textContent = `Uploading ${files.length} proof photo(s)...`;
     }
     try {
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
+        if (f.size > 6 * 1024 * 1024) {
+          showToast(`${f.name} exceeds 6MB limit and was skipped.`, true);
+          continue;
+        }
         let uploaded = null;
         if (window.FixflyCloudinary && typeof window.FixflyCloudinary.uploadImage === 'function') {
           try {
-            uploaded = await window.FixflyCloudinary.uploadImage(f, { folder: 'fixfly/reschedules' });
+            const res = await window.FixflyCloudinary.uploadImage(f, { folder: 'fixfly/reschedules' });
+            if (res && (res.optimizedUrl || res.url)) {
+              uploaded = {
+                url: res.optimizedUrl || res.url,
+                publicId: res.publicId || '',
+                fileName: res.fileName || f.name || `proof_${STATE.quickRescheduleImages.length + 1}.jpg`
+              };
+            }
           } catch (_) {
             uploaded = null;
           }
         }
         if (uploaded && uploaded.url) {
-          STATE.quickRescheduleImages.push({
-            url: uploaded.url,
-            publicId: uploaded.publicId || '',
-            fileName: uploaded.fileName || f.name
-          });
-          if (prev) {
-            prev.innerHTML += `<img src="${esc(uploaded.url)}" alt="Photo" class="w-16 h-16 object-cover rounded-xl border border-emerald-300">`;
-          }
+          STATE.quickRescheduleImages.push(uploaded);
         } else {
           const parsed = await fileToDataUrl(f);
           STATE.quickRescheduleImages.push(parsed);
-          if (prev) {
-            prev.innerHTML += `<img src="${esc(parsed.dataUrl)}" alt="Photo" class="w-16 h-16 object-cover rounded-xl border border-slate-200">`;
-          }
         }
+        renderQuickRescheduleProofGrid();
       }
+      renderQuickRescheduleProofGrid();
+      const n = STATE.quickRescheduleImages.length;
       if (statusEl) {
-        statusEl.className = 'text-[11px] font-bold text-emerald-700 mt-1.5';
-        statusEl.textContent = `✓ ${STATE.quickRescheduleImages.length} photo(s) ready`;
+        if (n >= 2) {
+          statusEl.className = 'text-[10.5px] font-bold text-emerald-700';
+          statusEl.textContent = `✓ ${n} proof photos attached & ready.`;
+        } else {
+          statusEl.className = 'text-[10.5px] font-bold text-rose-700';
+          statusEl.textContent = `Please add ${2 - n} more photo(s) (minimum 2 required).`;
+        }
       }
     } catch (e) {
       if (err) { err.textContent = e.message || 'Image upload failed.'; err.classList.remove('hidden'); }
-      STATE.quickRescheduleImages = [];
-      input.value = '';
     } finally {
+      if (input) input.value = '';
       if (submitBtn) submitBtn.disabled = false;
     }
   }
@@ -3580,86 +3637,120 @@
 
           ${isComplete ? `
             <!-- Direct Complete & Billing Card -->
-            <div class="bg-white rounded-3xl p-4 sm:p-5 border border-emerald-200/90 shadow-2xs space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <div class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">2. Spare Parts, Price &amp; Billing</div>
-                <button type="button" onclick="FixflyAdmin.addQuickSpareRow()" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-extrabold text-[11px] cursor-pointer">+ Add Spare</button>
+            <div class="bg-white rounded-3xl overflow-hidden border border-emerald-200/90 shadow-sm">
+              <div class="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 px-4 py-3 text-white flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-50">2. Direct Complete &amp; Paid Invoice</div>
+                  <div class="text-[10.5px] text-emerald-100">Add spare parts, charges &amp; resolution summary</div>
+                </div>
+                <button type="button" onclick="FixflyAdmin.addQuickSpareRow()" class="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white border border-white/30 font-extrabold text-[11px] cursor-pointer transition">+ Add Spare</button>
               </div>
+              <div class="p-4 space-y-3">
+                <div id="qd-spares-list" class="space-y-2"></div>
 
-              <div id="qd-spares-list" class="space-y-2"></div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Service Charge (₹)</label>
+                    <input type="number" id="qd-service-charge" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-white border border-emerald-200 rounded-xl px-3 py-2 font-extrabold text-emerald-900 focus:border-emerald-500 focus:outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Service Warranty</label>
+                    <select id="qd-service-warranty" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-semibold text-brandNavy">
+                      ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${o.code === '30_days' ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Discount (₹)</label>
+                    <input type="number" id="qd-discount" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 font-extrabold text-amber-800 focus:border-amber-500 focus:outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Payment Mode</label>
+                    <select id="qd-payment-method" class="w-full bg-white border border-slate-300 rounded-xl px-2.5 py-2 font-semibold text-brandNavy">
+                      <option value="UPI">UPI (Paid)</option>
+                      <option value="Cash">Cash (Paid)</option>
+                      <option value="Bank Transfer">Bank Transfer (Paid)</option>
+                      <option value="Card">Card (Paid)</option>
+                    </select>
+                  </div>
+                </div>
 
-              <div class="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label class="block font-bold text-slate-700 mb-1">Service Charge (₹)</label>
-                  <input type="number" id="qd-service-charge" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-extrabold text-brandNavy">
+                  <label class="block text-[10.5px] font-extrabold text-emerald-900 mb-1">Billing Resolution Note (Work Performed) *</label>
+                  <textarea id="qd-resolution" rows="2" required placeholder="e.g. Installed 512GB NVMe SSD, thermal paste applied &amp; tested OK." class="w-full bg-emerald-50/35 border border-emerald-200 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-emerald-500 focus:outline-none"></textarea>
                 </div>
-                <div>
-                  <label class="block font-bold text-slate-700 mb-1">Service Warranty</label>
-                  <select id="qd-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2.5 font-semibold text-brandNavy">
-                    ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${o.code === '30_days' ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
-                  </select>
-                </div>
-                <div>
-                  <label class="block font-bold text-slate-700 mb-1">Discount (₹)</label>
-                  <input type="number" id="qd-discount" min="0" step="1" value="0" oninput="FixflyAdmin.updateQuickLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
-                </div>
-                <div>
-                  <label class="block font-bold text-slate-700 mb-1">Payment Mode</label>
-                  <select id="qd-payment-method" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2.5 font-semibold text-brandNavy">
-                    <option value="UPI">UPI (Paid)</option>
-                    <option value="Cash">Cash (Paid)</option>
-                    <option value="Bank Transfer">Bank Transfer (Paid)</option>
-                    <option value="Card">Card (Paid)</option>
-                  </select>
-                </div>
+
+                <div id="qd-live-summary" class="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200"></div>
               </div>
-
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Billing Resolution Note (Work Performed) *</label>
-                <textarea id="qd-resolution" rows="2" required placeholder="e.g. Installed 512GB NVMe SSD, thermal paste applied & tested OK." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-emerald-500 focus:outline-none"></textarea>
-              </div>
-
-              <div id="qd-live-summary" class="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200"></div>
             </div>
           ` : `
             <!-- Direct Reschedule Card -->
-            <div class="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200/90 shadow-2xs space-y-3">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-amber-700">2. Reschedule Schedule &amp; Reason</div>
-
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Reschedule Reason *</label>
-                <textarea id="qd-rs-reason" rows="2" required placeholder="e.g. Spare part ordered / Customer requested next slot..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-amber-500 focus:outline-none"></textarea>
+            <div class="bg-white rounded-3xl overflow-hidden border border-amber-200/90 shadow-sm">
+              <div class="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-3 text-white flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-50">2. Reschedule Schedule &amp; Proof Photos</div>
+                  <div class="text-[10.5px] text-amber-100">Customer receives updated Email &amp; WhatsApp with proof photos</div>
+                </div>
+                <span class="w-8 h-8 rounded-xl bg-white/20 border border-white/25 inline-flex items-center justify-center text-sm shrink-0">🕒</span>
               </div>
 
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="block font-bold text-slate-700 mb-1">New Visit Date *</label>
-                  <input type="date" id="qd-rs-date" min="${esc(getTodayYmd())}" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
+              <div class="p-4 space-y-3">
+                <div class="space-y-1.5">
+                  <label class="block text-[11px] font-extrabold text-amber-900">Reschedule Reason *</label>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${['Spare part ordered', 'Customer requested next slot', 'Device inspection needed'].map(r => `<button type="button" onclick="FixflyAdmin.setQuickRescheduleReasonChip('${esc(r)}')" class="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold cursor-pointer transition">${esc(r)}</button>`).join('')}
+                  </div>
+                  <textarea id="qd-rs-reason" rows="2" required placeholder="e.g. Spare part ordered / Customer requested next slot..." class="w-full bg-amber-50/35 border border-amber-200 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-amber-500 focus:outline-none"></textarea>
                 </div>
-                <div>
-                  <label class="block font-bold text-slate-700 mb-1">Time Slot *</label>
-                  <input type="text" id="qd-rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 font-semibold text-brandNavy">
-                </div>
-              </div>
 
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Optional Photos (Max 2 — Cloud Hosted)</label>
-                <input type="file" id="qd-rs-images" accept="image/jpeg,image/png,image/webp" multiple onchange="FixflyAdmin.handleQuickRescheduleFiles(this)" class="w-full text-xs">
-                <div id="qd-rs-upload-status" class="hidden text-[11px] font-bold mt-1.5"></div>
-                <div id="qd-rs-preview" class="flex gap-2 mt-2"></div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">New Visit Date *</label>
+                    <input type="date" id="qd-rs-date" min="${esc(getTodayYmd())}" value="${esc(getTodayYmd())}" required class="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 font-bold text-brandNavy focus:border-amber-500 focus:outline-none">
+                  </div>
+                  <div>
+                    <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Time Slot *</label>
+                    <input type="text" id="qd-rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 font-bold text-brandNavy focus:border-amber-500 focus:outline-none">
+                  </div>
+                </div>
+
+                <div class="rounded-2xl border-2 border-dashed border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-sky-50/60 to-amber-50/50 p-3 space-y-2.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <div>
+                      <p class="text-[11px] font-extrabold text-brandNavy">📸 Proof Photos (2 to 5 Required)</p>
+                      <p class="text-[10px] text-slate-500">Capture live photo or upload from gallery</p>
+                    </div>
+                    <span id="qd-rs-photo-count-pill" class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0">0/5 • Min 2</span>
+                  </div>
+
+                  <input type="file" id="qd-rs-camera-input" accept="image/*" capture="environment" onchange="FixflyAdmin.handleQuickRescheduleFiles(this)" class="hidden">
+                  <input type="file" id="qd-rs-images" accept="image/jpeg,image/png,image/webp,image/*" multiple onchange="FixflyAdmin.handleQuickRescheduleFiles(this)" class="hidden">
+
+                  <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="document.getElementById('qd-rs-camera-input').click()" class="py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-extrabold text-[11px] shadow-sm inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
+                      <span>📷</span><span>Take Photo</span>
+                    </button>
+                    <button type="button" onclick="document.getElementById('qd-rs-images').click()" class="py-2.5 px-3 rounded-xl bg-white hover:bg-sky-50 text-brandBlue border border-sky-300 font-extrabold text-[11px] shadow-2xs inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
+                      <span>🖼️</span><span>Upload Photos</span>
+                    </button>
+                  </div>
+
+                  <div id="qd-rs-preview" class="grid grid-cols-5 gap-1.5"></div>
+                  <div id="qd-rs-upload-status" class="text-[10.5px] font-semibold text-slate-600">Add 2 to 5 clear proof images to continue.</div>
+                </div>
               </div>
             </div>
           `}
 
           <div id="qd-error" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 font-bold text-xs"></div>
 
-          <button type="submit" id="qd-submit-btn" class="w-full py-3.5 rounded-2xl font-extrabold text-sm text-white shadow-lg transition active:scale-[0.98] cursor-pointer ${isComplete ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/25' : 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/25'}">
+          <button type="submit" id="qd-submit-btn" class="w-full py-3.5 rounded-2xl font-extrabold text-sm text-white shadow-lg transition active:scale-[0.98] cursor-pointer ${isComplete ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 shadow-emerald-600/25' : 'bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-105 shadow-amber-500/25'}">
             ${isComplete ? '✓ Complete Task & Generate Paid Invoice' : '🗓 Save Direct Reschedule & Notify Customer'}
           </button>
         </form>
       </div>`;
 
     if (isComplete) renderQuickSparesList();
+    else renderQuickRescheduleProofGrid();
   }
 
   async function submitQuickDirectAction(event) {
@@ -3726,8 +3817,18 @@
       const reason = ((document.getElementById('qd-rs-reason') || {}).value || '').trim();
       const newDate = ((document.getElementById('qd-rs-date') || {}).value || '').trim();
       const newTime = ((document.getElementById('qd-rs-time') || {}).value || '').trim();
+      const proofImgs = Array.isArray(STATE.quickRescheduleImages) ? STATE.quickRescheduleImages : [];
       if (!reason || !newDate || !newTime) {
         if (errEl) { errEl.textContent = 'Reschedule reason, new date, and time slot are required.'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      if (proofImgs.length < 2) {
+        if (errEl) { errEl.textContent = `Minimum 2 proof photos required (${proofImgs.length}/5 added).`; errEl.classList.remove('hidden'); }
+        showToast('Please capture or upload 2 to 5 proof photos.', true);
+        return;
+      }
+      if (proofImgs.length > 5) {
+        if (errEl) { errEl.textContent = 'Maximum 5 proof photos allowed.'; errEl.classList.remove('hidden'); }
         return;
       }
       payload = Object.assign({}, baseFields, {
@@ -3735,7 +3836,7 @@
         reason,
         newDate,
         newTime,
-        images: STATE.quickRescheduleImages
+        images: proofImgs
       });
     }
 
@@ -4356,7 +4457,14 @@
                   </div>
                   <input type="email" id="int-smtp-user" value="${esc(ic.smtpUser || '')}" placeholder="SMTP Email / Username" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
                   <input type="password" id="int-smtp-pass" placeholder="${ic.hasSmtpPass ? 'SMTP Password saved (enter to update)' : 'SMTP App Password'}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
-                  <input type="text" id="int-email-from" value="${esc(ic.emailFrom || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="From Email" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-0.5">From Email (Sender — info@fixfly.in)</label>
+                    <input type="text" id="int-email-from" value="${esc(ic.emailFrom || 'Fixfly Innovations <info@fixfly.in>')}" placeholder="Fixfly Innovations <info@fixfly.in>" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-0.5">Admin New Booking Alert Email</label>
+                    <input type="text" id="int-admin-alert-emails" value="${esc(ic.adminAlertEmails || 'fixfly.in@gmail.com')}" placeholder="fixfly.in@gmail.com" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2">
+                  </div>
                 </div>
 
                 <div class="p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-2">
@@ -4565,6 +4673,7 @@
             smtpUser: ((document.getElementById('int-smtp-user') || {}).value || '').trim(),
             smtpPass: ((document.getElementById('int-smtp-pass') || {}).value || '').trim(),
             emailFrom: ((document.getElementById('int-email-from') || {}).value || '').trim(),
+            adminAlertEmails: ((document.getElementById('int-admin-alert-emails') || {}).value || '').trim(),
             fast2smsApiKey: ((document.getElementById('int-fast2sms-key') || {}).value || '').trim(),
             fast2smsSenderNumber: ((document.getElementById('int-fast2sms-sender') || {}).value || '').trim(),
             fast2smsPhoneNumberId: ((document.getElementById('int-fast2sms-phone-id') || {}).value || '').trim(),
@@ -4886,29 +4995,29 @@
     const container = document.getElementById('ct-spares-container');
     if (!container) return;
     container.innerHTML = STATE.completeSpares.map((row, idx) => `
-      <div class="grid grid-cols-12 gap-2 items-end bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+      <div class="grid grid-cols-12 gap-1.5 items-end bg-white p-2 rounded-xl border border-sky-200 shadow-2xs">
         <div class="col-span-12 sm:col-span-4">
-          <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Part Name</label>
-          <input type="text" value="${esc(row.partName)}" oninput="FixflyAdmin.updateSpare(${idx}, 'partName', this.value)" placeholder="e.g. 512GB NVMe SSD" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Part Name</label>
+          <input type="text" value="${esc(row.partName)}" oninput="FixflyAdmin.updateSpare(${idx}, 'partName', this.value)" placeholder="e.g. 512GB NVMe SSD" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs focus:bg-white focus:border-brandBlue focus:outline-none">
+        </div>
+        <div class="col-span-3 sm:col-span-2">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Qty</label>
+          <input type="number" min="1" value="${esc(row.quantity)}" oninput="FixflyAdmin.updateSpare(${idx}, 'quantity', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold">
         </div>
         <div class="col-span-4 sm:col-span-2">
-          <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Qty</label>
-          <input type="number" min="1" value="${esc(row.quantity)}" oninput="FixflyAdmin.updateSpare(${idx}, 'quantity', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
-        </div>
-        <div class="col-span-4 sm:col-span-2">
-          <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Unit (₹)</label>
-          <input type="number" min="0" step="0.01" value="${esc(row.unitPrice)}" oninput="FixflyAdmin.updateSpare(${idx}, 'unitPrice', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Unit (₹)</label>
+          <input type="number" min="0" step="0.01" value="${esc(row.unitPrice)}" oninput="FixflyAdmin.updateSpare(${idx}, 'unitPrice', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold">
         </div>
         <div class="col-span-4 sm:col-span-3">
-          <label class="block text-[10px] font-bold text-slate-600 mb-0.5">Warranty</label>
-          <select onchange="FixflyAdmin.updateSpare(${idx}, 'warrantyCode', this.value)" class="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Warranty</label>
+          <select onchange="FixflyAdmin.updateSpare(${idx}, 'warrantyCode', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-1.5 text-xs">
             ${WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}" ${row.warrantyCode === w.code ? 'selected' : ''}>${w.label}</option>`).join('')}
           </select>
         </div>
-        <div class="col-span-12 sm:col-span-1 text-right">
-          <button type="button" onclick="FixflyAdmin.removeSpare(${idx})" class="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-bold text-xs">✕</button>
+        <div class="col-span-1 text-right">
+          <button type="button" onclick="FixflyAdmin.removeSpare(${idx})" class="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs inline-flex items-center justify-center cursor-pointer" aria-label="Remove spare">✕</button>
         </div>
-      </div>`).join('') || '<div class="text-[11px] text-slate-400">No spare parts added. Tap "+ Add Spare" if parts were replaced.</div>';
+      </div>`).join('') || '<div class="text-[10.5px] text-slate-500">No spare parts added yet. Tap "+ Add Spare" if any part was replaced.</div>';
   }
 
   function computeCompleteLiveTotals() {
@@ -4933,14 +5042,14 @@
     const box = document.getElementById('ct-live-summary');
     if (box) {
       box.innerHTML = `
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 text-white">
           <div>
-            <div class="text-[11px] font-bold text-emerald-800">Total Bill (Paid in Full)</div>
-            <div class="text-[10px] text-emerald-700/80">Subtotal ${esc(formatInr(t.subtotal))}${t.discount > 0 ? ' • Discount -' + esc(formatInr(t.discount)) : ''} • Pending Balance: ₹0</div>
+            <div class="text-[10.5px] text-sky-100">Spares <strong class="text-white">${esc(formatInr(t.sparesTotal))}</strong> • Service <strong class="text-white">${esc(formatInr(t.serviceCharge))}</strong>${t.discount > 0 ? ' • <span class="text-amber-300 font-bold">Disc -' + esc(formatInr(t.discount)) + '</span>' : ''}</div>
+            <div class="text-xs font-extrabold mt-0.5">Grand Total (Paid in Full)</div>
           </div>
-          <div class="text-right">
-            <div class="text-base font-extrabold text-emerald-700">${esc(formatInr(t.grandTotal))}</div>
-            <span class="inline-block text-[10px] font-extrabold bg-emerald-600 text-white px-2 py-0.5 rounded-full">✓ Paid</span>
+          <div class="text-right shrink-0">
+            <div class="text-lg font-extrabold text-white leading-tight">${esc(formatInr(t.grandTotal))}</div>
+            <span class="inline-block text-[9.5px] font-extrabold bg-emerald-400/20 text-emerald-200 border border-emerald-300/30 px-2 py-0.5 rounded-full">✓ Pending Balance: ₹0</span>
           </div>
         </div>`;
     }
@@ -4976,56 +5085,66 @@
 
     const wOpts = WARRANTY_SELECT_OPTIONS.map(w => `<option value="${w.code}">${w.label}</option>`).join('');
     openModalShell(`
-      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-3.5 max-h-[92vh] overflow-y-auto">
-        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Complete Task &amp; Generate Bill</h3>
-            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)} (${esc(formatDeviceDisplay(b))})</p>
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 px-4 py-3.5 text-white flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold tracking-wide uppercase">✓ Complete</span>
+              <span class="text-[11px] font-bold text-emerald-50 truncate">${esc(b.bookingCode)}</span>
+            </div>
+            <h3 class="text-base font-extrabold font-heading truncate mt-0.5">${esc(b.customerName)}</h3>
+            <p class="text-[11px] text-emerald-100 truncate">${esc(formatDeviceDisplay(b))} • Auto Paid Invoice</p>
           </div>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 text-white font-bold inline-flex items-center justify-center shrink-0 cursor-pointer" aria-label="Close complete modal">✕</button>
         </div>
 
-        <form onsubmit="FixflyAdmin.submitCompleteTask(event)" class="space-y-3 text-xs">
-          <div>
-            <label class="block font-bold mb-1">Work Performed / Resolution Note *</label>
-            <textarea id="ct-resolution" rows="2" required placeholder="e.g. Keyboard & battery replaced, system tested OK" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea>
-          </div>
-
-          <div>
-            <label class="block font-bold mb-1">Engineer Name *</label>
-            <input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || 'Fixfly Engineer')}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-          </div>
-
-          <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="font-extrabold text-brandNavy">Spare Parts Used</span>
-              <button type="button" onclick="FixflyAdmin.addSpareRow()" class="px-3 py-1.5 rounded-lg bg-blue-50 text-brandBlue border border-blue-200 font-bold">+ Add Spare</button>
+        <form onsubmit="FixflyAdmin.submitCompleteTask(event)" class="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">Work Performed / Resolution *</label>
+              <textarea id="ct-resolution" rows="2" required placeholder="e.g. Keyboard &amp; battery replaced, system tested OK" class="w-full bg-emerald-50/35 border border-emerald-200 rounded-xl px-3 py-2 focus:bg-white focus:border-emerald-500 focus:outline-none"></textarea>
             </div>
-            <div id="ct-spares-container" class="space-y-2"></div>
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-extrabold text-slate-700 mb-1">Engineer Name *</label>
+              <input type="text" id="ct-eng-name" value="${esc(b.assignedEngineerName || 'Fixfly Engineer')}" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold focus:bg-white focus:border-emerald-500 focus:outline-none">
+            </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-2.5">
+          <div class="border border-sky-200 rounded-2xl p-2.5 space-y-2 bg-gradient-to-br from-sky-50/70 to-indigo-50/50">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-extrabold text-brandNavy flex items-center gap-1.5">
+                <span class="w-5 h-5 rounded-lg bg-sky-100 text-brandBlue inline-flex items-center justify-center text-[11px]">⚙</span>
+                <span>Spare Parts Used</span>
+              </span>
+              <button type="button" onclick="FixflyAdmin.addSpareRow()" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-brandBlue to-indigo-600 text-white text-[11px] font-extrabold shadow-xs active:scale-95 transition cursor-pointer">+ Add Spare</button>
+            </div>
+            <div id="ct-spares-container" class="space-y-1.5"></div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
             <div>
-              <label class="block font-bold mb-1">Service Charge (₹)</label>
-              <input type="number" id="ct-service-charge" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">
+              <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Service (₹)</label>
+              <input type="number" id="ct-service-charge" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-white border border-emerald-200 rounded-xl px-2.5 py-2 font-extrabold text-emerald-900 focus:border-emerald-500 focus:outline-none">
             </div>
             <div>
-              <label class="block font-bold mb-1">Service Warranty</label>
-              <select id="ct-service-warranty" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">${wOpts}</select>
+              <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Warranty</label>
+              <select id="ct-service-warranty" class="w-full bg-white border border-slate-200 rounded-xl px-2 py-2 font-semibold">${wOpts}</select>
             </div>
             <div>
-              <label class="block font-bold mb-1">Discount (₹)</label>
-              <input type="number" id="ct-discount" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2">
+              <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Discount (₹)</label>
+              <input type="number" id="ct-discount" min="0" step="0.01" value="0" oninput="FixflyAdmin.updateCompleteLiveSummary()" class="w-full bg-white border border-amber-200 rounded-xl px-2.5 py-2 font-extrabold text-amber-800 focus:border-amber-500 focus:outline-none">
             </div>
           </div>
 
-          <div id="ct-live-summary" class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200"></div>
-          <div id="ct-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
+          <div id="ct-live-summary" class="p-3 rounded-2xl bg-gradient-to-br from-[#0B1F3A] via-[#102E54] to-[#0F4C5C] shadow-md"></div>
+          <div id="ct-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold"></div>
 
-          <button type="submit" id="ct-submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 px-4 rounded-2xl shadow transition active:scale-[0.99]">
-            ✓ Complete &amp; Generate Paid Invoice
-          </button>
+          <div class="flex gap-2 pt-0.5">
+            <button type="submit" id="ct-submit" class="flex-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 text-white font-extrabold py-3 px-4 rounded-2xl shadow-lg shadow-emerald-600/25 transition active:scale-[0.985] cursor-pointer">
+              ✓ Complete &amp; Generate Paid Invoice
+            </button>
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Back</button>
+          </div>
         </form>
       </div>`);
     renderSpareRowsHtml();
@@ -5089,6 +5208,52 @@
   }
 
   // ==================== MODAL 3: RESCHEDULE TASK ====================
+  function setRescheduleReasonChip(text) {
+    const el = document.getElementById('rs-reason');
+    if (el) { el.value = String(text || ''); el.focus(); }
+  }
+
+  function renderRescheduleProofGrid() {
+    const prev = document.getElementById('rs-preview');
+    const countPill = document.getElementById('rs-photo-count-pill');
+    const imgs = Array.isArray(STATE.rescheduleImages) ? STATE.rescheduleImages : [];
+    const n = imgs.length;
+    if (countPill) {
+      if (n >= 2) {
+        countPill.className = 'px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold shrink-0';
+        countPill.textContent = `${n}/5 • Ready ✓`;
+      } else {
+        countPill.className = 'px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0';
+        countPill.textContent = `${n}/5 • Min 2`;
+      }
+    }
+    if (prev) {
+      prev.innerHTML = imgs.map((img, i) => `
+        <div class="relative aspect-square rounded-xl overflow-hidden border-2 ${img.url ? 'border-emerald-400' : 'border-sky-300'} bg-white shadow-2xs">
+          <img src="${esc(img.url || img.dataUrl)}" alt="Proof ${i + 1}" class="w-full h-full object-cover">
+          <span class="absolute bottom-0.5 left-0.5 px-1 rounded bg-slate-900/75 text-white text-[9px] font-extrabold">${i + 1}</span>
+          <button type="button" onclick="FixflyAdmin.removeRescheduleImage(${i})" class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center shadow cursor-pointer" aria-label="Remove proof photo ${i + 1}">×</button>
+        </div>
+      `).join('');
+    }
+  }
+
+  function removeRescheduleImage(idx) {
+    if (!Array.isArray(STATE.rescheduleImages)) return;
+    STATE.rescheduleImages.splice(idx, 1);
+    renderRescheduleProofGrid();
+    const statusEl = document.getElementById('rs-upload-status');
+    const n = STATE.rescheduleImages.length;
+    if (statusEl) {
+      statusEl.className = n >= 2
+        ? 'text-[10.5px] font-bold text-emerald-700'
+        : 'text-[10.5px] font-semibold text-rose-700';
+      statusEl.textContent = n >= 2
+        ? `✓ ${n} proof photos ready (max 5).`
+        : `Add ${2 - n} more proof photo(s) to continue (2 to 5 required).`;
+    }
+  }
+
   function openRescheduleModal(bookingId) {
     const b = STATE.hydratedBookingsById[bookingId]
       || STATE.bookings.find(x => x.id === bookingId)
@@ -5096,63 +5261,117 @@
     if (!b) return;
     STATE.modalBooking = b;
     STATE.rescheduleImages = [];
+    const minDate = getTodayYmd();
+    const quickReasons = ['Spare part ordered', 'Customer requested next slot', 'Device inspection needed'];
     openModalShell(`
-      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
-        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-lg font-extrabold text-brandNavy font-heading">Reschedule Task</h3>
-            <p class="text-xs text-slate-500">${esc(b.bookingCode)} • ${esc(b.customerName)}</p>
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-4 py-3.5 text-white flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wide">📅 Reschedule</span>
+              <span class="text-[11px] font-bold text-amber-50 truncate">${esc(b.bookingCode)}</span>
+            </div>
+            <h3 class="text-base font-extrabold font-heading truncate mt-0.5">${esc(b.customerName)}</h3>
+            <p class="text-[11px] text-amber-100 truncate">Customer gets Email &amp; WhatsApp with proof photos</p>
           </div>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 text-white font-bold inline-flex items-center justify-center shrink-0 cursor-pointer" aria-label="Close reschedule modal">✕</button>
         </div>
-        <form onsubmit="FixflyAdmin.submitReschedule(event)" class="space-y-3 text-xs">
-          <div><label class="block font-bold mb-1">Reason *</label><textarea id="rs-reason" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-          <div class="grid grid-cols-2 gap-3">
-            <div><label class="block font-bold mb-1">New Date *</label><input type="date" id="rs-date" min="${esc(getTodayYmd())}" value="${esc(getTodayYmd())}" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-            <div><label class="block font-bold mb-1">Time Slot *</label><input type="text" id="rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
+
+        <form onsubmit="FixflyAdmin.submitReschedule(event)" class="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-extrabold text-amber-900">Reschedule Reason *</label>
+            <div class="flex flex-wrap gap-1.5">
+              ${quickReasons.map(r => `<button type="button" onclick="FixflyAdmin.setRescheduleReasonChip('${esc(r)}')" class="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold cursor-pointer transition">${esc(r)}</button>`).join('')}
+            </div>
+            <textarea id="rs-reason" rows="2" required placeholder="Explain why the visit is being rescheduled..." class="w-full bg-amber-50/35 border border-amber-200 rounded-xl px-3 py-2 focus:bg-white focus:border-amber-500 focus:outline-none"></textarea>
           </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">New Date *</label>
+              <input type="date" id="rs-date" min="${esc(minDate)}" value="${esc(minDate)}" required class="w-full bg-white border border-amber-200 rounded-xl px-2.5 py-2 font-bold focus:border-amber-500 focus:outline-none">
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-extrabold text-slate-700 mb-1">Time Slot *</label>
+              <input type="text" id="rs-time" value="12:00 PM - 3:00 PM" required class="w-full bg-white border border-amber-200 rounded-xl px-2.5 py-2 font-bold focus:border-amber-500 focus:outline-none">
+            </div>
+          </div>
+
+          <div class="rounded-2xl border-2 border-dashed border-indigo-200 bg-gradient-to-br from-indigo-50/70 via-sky-50/60 to-amber-50/50 p-3 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <p class="text-[11px] font-extrabold text-brandNavy">📸 Proof Photos (2 to 5 Required)</p>
+                <p class="text-[10px] text-slate-500">Capture live photo or pick from gallery</p>
+              </div>
+              <span id="rs-photo-count-pill" class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-extrabold shrink-0">0/5 • Min 2</span>
+            </div>
+
+            <input type="file" id="rs-camera-input" accept="image/*" capture="environment" onchange="FixflyAdmin.handleRescheduleFiles(this)" class="hidden">
+            <input type="file" id="rs-images" accept="image/jpeg,image/png,image/webp,image/*" multiple onchange="FixflyAdmin.handleRescheduleFiles(this)" class="hidden">
+
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="document.getElementById('rs-camera-input').click()" class="py-2.5 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 text-white font-extrabold text-[11px] shadow-sm inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
+                <span>📷</span><span>Take Photo</span>
+              </button>
+              <button type="button" onclick="document.getElementById('rs-images').click()" class="py-2.5 px-3 rounded-xl bg-white hover:bg-sky-50 text-brandBlue border border-sky-300 font-extrabold text-[11px] shadow-2xs inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition">
+                <span>🖼️</span><span>Upload Photos</span>
+              </button>
+            </div>
+
+            <div id="rs-preview" class="grid grid-cols-5 gap-1.5"></div>
+            <div id="rs-upload-status" class="text-[10.5px] font-semibold text-slate-600">Add 2 to 5 clear proof images to continue.</div>
+          </div>
+
           <div>
-            <label class="block font-bold mb-1">Optional Photos (Max 2 — Cloud Hosted)</label>
-            <input type="file" id="rs-images" accept="image/jpeg,image/png,image/webp" multiple onchange="FixflyAdmin.handleRescheduleFiles(this)" class="w-full text-xs">
-            <div id="rs-upload-status" class="hidden text-[11px] font-bold mt-1.5"></div>
-            <div id="rs-preview" class="flex gap-2 mt-2"></div>
+            <label class="block text-[10.5px] font-bold text-slate-600 mb-1">Internal Note (Optional)</label>
+            <input type="text" id="rs-internal" placeholder="Private admin note" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus:bg-white focus:border-amber-500 focus:outline-none">
           </div>
-          <div><label class="block font-bold mb-1">Internal Note</label><input type="text" id="rs-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div id="rs-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="rs-submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-extrabold py-3 rounded-2xl shadow">Confirm Reschedule</button>
+
+          <div id="rs-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold"></div>
+
+          <div class="flex gap-2 pt-0.5">
+            <button type="submit" id="rs-submit" class="flex-1 bg-gradient-to-r from-amber-500 to-orange-600 hover:brightness-105 text-white font-extrabold py-3 rounded-2xl shadow-lg shadow-amber-500/25 active:scale-[0.985] transition cursor-pointer">📅 Confirm Reschedule</button>
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Back</button>
+          </div>
         </form>
       </div>`);
+    renderRescheduleProofGrid();
   }
 
   async function handleRescheduleFiles(input) {
     const errEl = document.getElementById('rs-error');
-    const prev = document.getElementById('rs-preview');
     const statusEl = document.getElementById('rs-upload-status');
     const submitBtn = document.getElementById('rs-submit');
     if (errEl) errEl.classList.add('hidden');
-    STATE.rescheduleImages = [];
-    if (prev) prev.innerHTML = '';
-    if (statusEl) { statusEl.classList.add('hidden'); statusEl.textContent = ''; }
+    if (!Array.isArray(STATE.rescheduleImages)) STATE.rescheduleImages = [];
 
-    const files = Array.from(input.files || []);
-    if (!files.length) return;
-    if (files.length > 2) {
-      if (errEl) { errEl.textContent = 'Maximum 2 optional images allowed.'; errEl.classList.remove('hidden'); }
-      input.value = '';
+    const rawFiles = Array.from((input && input.files) || []);
+    if (!rawFiles.length) return;
+    const remaining = Math.max(0, 5 - STATE.rescheduleImages.length);
+    if (remaining <= 0) {
+      if (errEl) { errEl.textContent = 'Maximum 5 proof photos allowed.'; errEl.classList.remove('hidden'); }
+      if (input) input.value = '';
       return;
+    }
+    const files = rawFiles.slice(0, remaining);
+    if (rawFiles.length > remaining) {
+      showToast(`Only first ${remaining} photo(s) added (max 5 total).`);
     }
 
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Uploading Photos...'; }
     if (statusEl) {
-      statusEl.className = 'text-[11px] font-bold text-brandBlue mt-1.5';
-      statusEl.textContent = 'Uploading ' + files.length + ' photo(s) to Cloudinary...';
+      statusEl.className = 'text-[10.5px] font-bold text-indigo-700';
+      statusEl.textContent = 'Uploading ' + files.length + ' proof photo(s)...';
     }
 
     try {
       let cloudCount = 0;
       for (let idx = 0; idx < files.length; idx++) {
         const f = files[idx];
+        if (f.size > 6 * 1024 * 1024) {
+          showToast(`${f.name} exceeds 6MB limit and was skipped.`, true);
+          continue;
+        }
         let uploaded = null;
         if (window.FixflyCloudinary && typeof window.FixflyCloudinary.uploadImage === 'function') {
           try {
@@ -5160,7 +5379,7 @@
               folder: 'fixfly/reschedules',
               onProgress: (pct) => {
                 if (statusEl) {
-                  statusEl.textContent = 'Uploading photo ' + (idx + 1) + '/' + files.length + ' to Cloudinary (' + pct + '%)...';
+                  statusEl.textContent = 'Uploading photo ' + (idx + 1) + '/' + files.length + ' (' + pct + '%)...';
                 }
               }
             });
@@ -5168,7 +5387,7 @@
               uploaded = {
                 url: res.optimizedUrl || res.url,
                 publicId: res.publicId || '',
-                fileName: f.name || ('reschedule_' + (idx + 1) + '.jpg')
+                fileName: f.name || ('proof_' + (STATE.rescheduleImages.length + 1) + '.jpg')
               };
               cloudCount++;
             }
@@ -5179,40 +5398,51 @@
 
         if (uploaded) {
           STATE.rescheduleImages.push(uploaded);
-          if (prev) {
-            prev.innerHTML += `<div class="relative rounded-xl overflow-hidden border border-emerald-300 bg-slate-50 shadow-2xs">
-              <img src="${esc(uploaded.url)}" alt="Uploaded Preview" class="w-20 h-16 object-cover">
-              <span class="absolute bottom-0.5 right-0.5 bg-emerald-600 text-white text-[9px] font-extrabold px-1 rounded">✓</span>
-            </div>`;
-          }
         } else {
           const parsed = await fileToDataUrl(f);
           STATE.rescheduleImages.push(parsed);
-          if (prev) {
-            prev.innerHTML += `<img src="${esc(parsed.dataUrl)}" alt="Preview" class="w-20 h-16 object-cover rounded-xl border border-slate-300">`;
-          }
         }
+        renderRescheduleProofGrid();
       }
+      renderRescheduleProofGrid();
+      const total = STATE.rescheduleImages.length;
       if (statusEl) {
-        statusEl.className = 'text-[11px] font-bold text-emerald-700 mt-1.5';
-        statusEl.textContent = cloudCount > 0
-          ? ('✓ ' + cloudCount + ' photo(s) uploaded to Cloudinary & ready for customer!')
-          : ('✓ ' + files.length + ' photo(s) attached.');
+        if (total >= 2) {
+          statusEl.className = 'text-[10.5px] font-bold text-emerald-700';
+          statusEl.textContent = cloudCount > 0
+            ? ('✓ ' + total + ' proof photo(s) uploaded & ready!')
+            : ('✓ ' + total + ' proof photo(s) attached & ready.');
+        } else {
+          statusEl.className = 'text-[10.5px] font-bold text-rose-700';
+          statusEl.textContent = 'Please add ' + (2 - total) + ' more photo(s) (minimum 2 required).';
+        }
       }
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
-      if (statusEl) statusEl.classList.add('hidden');
-      STATE.rescheduleImages = [];
-      input.value = '';
     } finally {
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Confirm Reschedule'; }
+      if (input) input.value = '';
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '📅 Confirm Reschedule'; }
     }
   }
 
   async function submitReschedule(event) {
     event.preventDefault();
     const errEl = document.getElementById('rs-error');
+    const statusEl = document.getElementById('rs-upload-status');
     const btn = document.getElementById('rs-submit');
+    if (errEl) errEl.classList.add('hidden');
+    const proofImgs = Array.isArray(STATE.rescheduleImages) ? STATE.rescheduleImages : [];
+    if (proofImgs.length < 2) {
+      const msg = `Minimum 2 proof photos required (${proofImgs.length}/5 added).`;
+      if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+      if (statusEl) { statusEl.className = 'text-[10.5px] font-extrabold text-rose-700'; statusEl.textContent = msg; }
+      showToast('Please capture or upload 2 to 5 proof photos.', true);
+      return;
+    }
+    if (proofImgs.length > 5) {
+      if (errEl) { errEl.textContent = 'Maximum 5 proof photos allowed.'; errEl.classList.remove('hidden'); }
+      return;
+    }
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
     try {
       const res = await apiFetch('/api/bookings', {
@@ -5223,7 +5453,7 @@
           reason: document.getElementById('rs-reason').value.trim(),
           newDate: document.getElementById('rs-date').value,
           newTime: document.getElementById('rs-time').value.trim(),
-          images: STATE.rescheduleImages,
+          images: proofImgs,
           internalNotes: document.getElementById('rs-internal').value.trim()
         })
       });
@@ -5231,13 +5461,18 @@
       STATE.taskFilter = 'pending';
       if (res && res.booking) applyLocalBookingMutation({ upsertBooking: res.booking });
       closeModal();
-      showToast('Task rescheduled.');
+      showToast('Task rescheduled with proof photos.');
       await switchOpsTab('tasks', { fresh: true });
     } catch (e) {
       if (errEl) { errEl.textContent = e.message; errEl.classList.remove('hidden'); }
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Confirm Reschedule'; }
+      if (btn) { btn.disabled = false; btn.textContent = '📅 Confirm Reschedule'; }
     }
+  }
+
+  function setCancelReasonChip(text) {
+    const el = document.getElementById('cn-reason');
+    if (el) { el.value = String(text || ''); el.focus(); }
   }
 
   // ==================== MODAL 4: CANCEL TASK ====================
@@ -5247,19 +5482,37 @@
       || STATE.allBookings.find(x => x.id === bookingId);
     if (!b) return;
     STATE.modalBooking = b;
+    const quickReasons = ['Customer cancelled', 'Not reachable at address', 'Duplicate booking', 'Out of service area'];
     openModalShell(`
-      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
-        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
-        <div class="flex items-center justify-between">
-          <h3 class="text-lg font-extrabold text-rose-700 font-heading">Cancel Task ${esc(b.bookingCode)}</h3>
-          <button type="button" onclick="FixflyAdmin.closeModal()" class="p-2 text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="bg-gradient-to-r from-rose-600 via-pink-600 to-orange-500 px-4 py-3.5 text-white flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold uppercase tracking-wide">✕ Cancel</span>
+              <span class="text-[11px] font-bold text-rose-50 truncate">${esc(b.bookingCode)}</span>
+            </div>
+            <h3 class="text-base font-extrabold font-heading truncate mt-0.5">${esc(b.customerName)}</h3>
+            <p class="text-[11px] text-rose-100 truncate">Customer gets cancellation Email &amp; WhatsApp</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="w-9 h-9 rounded-xl bg-white/20 hover:bg-white/30 text-white font-bold inline-flex items-center justify-center shrink-0 cursor-pointer" aria-label="Close cancel modal">✕</button>
         </div>
-        <form onsubmit="FixflyAdmin.submitCancel(event)" class="space-y-3 text-xs">
-          <div><label class="block font-bold mb-1">Cancellation Reason *</label><textarea id="cn-reason" rows="2" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></textarea></div>
-          <div><label class="block font-bold mb-1">Note to Customer (Optional)</label><input type="text" id="cn-cust-note" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div><label class="block font-bold mb-1">Internal Note (Optional)</label><input type="text" id="cn-internal" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-          <div id="cn-error" class="hidden p-2.5 rounded-xl bg-rose-50 text-rose-700 font-semibold"></div>
-          <button type="submit" id="cn-submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-extrabold py-3 rounded-2xl shadow">Confirm Cancellation</button>
+        <form onsubmit="FixflyAdmin.submitCancel(event)" class="p-4 space-y-3 text-xs overflow-y-auto flex-1">
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-extrabold text-rose-900">Cancellation Reason *</label>
+            <div class="flex flex-wrap gap-1.5">
+              ${quickReasons.map(r => `<button type="button" onclick="FixflyAdmin.setCancelReasonChip('${esc(r)}')" class="px-2.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10.5px] font-bold cursor-pointer transition">${esc(r)}</button>`).join('')}
+            </div>
+            <textarea id="cn-reason" rows="2" required placeholder="Explain clearly why this booking is being cancelled..." class="w-full bg-rose-50/35 border border-rose-200 rounded-xl px-3 py-2 focus:bg-white focus:border-rose-500 focus:outline-none"></textarea>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div><label class="block text-[10.5px] font-bold text-slate-700 mb-1">Note to Customer (Optional)</label><input type="text" id="cn-cust-note" placeholder="Shown to customer" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus:bg-white focus:border-rose-500 focus:outline-none"></div>
+            <div><label class="block text-[10.5px] font-bold text-slate-700 mb-1">Internal Note (Optional)</label><input type="text" id="cn-internal" placeholder="Admin only" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus:bg-white focus:border-rose-500 focus:outline-none"></div>
+          </div>
+          <div id="cn-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold"></div>
+          <div class="flex gap-2 pt-0.5">
+            <button type="submit" id="cn-submit" class="flex-1 bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-105 text-white font-extrabold py-3 rounded-2xl shadow-lg shadow-rose-600/25 active:scale-[0.985] transition cursor-pointer">✕ Confirm Cancellation</button>
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="px-4 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Back</button>
+          </div>
         </form>
       </div>`);
   }
@@ -5493,6 +5746,8 @@
     removeQuickSpare,
     updateQuickLiveSummary,
     handleQuickRescheduleFiles,
+    removeQuickRescheduleImage,
+    setQuickRescheduleReasonChip,
     submitQuickDirectAction,
     openCmsTab,
     selectTaskFilter,
@@ -5512,9 +5767,12 @@
     previewCompleteTotals,
     submitCompleteTask,
     openRescheduleModal,
+    setRescheduleReasonChip,
+    removeRescheduleImage,
     handleRescheduleFiles,
     submitReschedule,
     openCancelModal,
+    setCancelReasonChip,
     submitCancel,
     openReopenModal,
     submitReopenTask,

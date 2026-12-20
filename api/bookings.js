@@ -640,6 +640,10 @@ module.exports = async function handler(req, res) {
           whatsappFallbackUrl: (notifications.whatsapp && notifications.whatsapp.fallbackUrl) || null,
           emailStatus: (notifications.email && notifications.email.status) || 'skipped',
           emailError: (notifications.email && (notifications.email.error || notifications.email.reason)) || '',
+          adminEmailStatus: (notifications.adminEmail && notifications.adminEmail.status) || 'skipped',
+          adminEmailError: (notifications.adminEmail && (notifications.adminEmail.error || notifications.adminEmail.reason)) || '',
+          adminEmailFrom: (notifications.adminEmail && notifications.adminEmail.from) || 'Fixfly Innovations <info@fixfly.in>',
+          adminEmailRecipient: (notifications.adminEmail && notifications.adminEmail.recipient) || 'fixfly.in@gmail.com',
           trackingUrl: accessLink.url,
           updatedAt: now
         };
@@ -1287,8 +1291,8 @@ module.exports = async function handler(req, res) {
         const rawImages = Array.isArray(body.images)
           ? body.images
           : (Array.isArray(body.rescheduleImages) ? body.rescheduleImages : []);
-        if (rawImages.length > 2) {
-          return sendError(res, 400, 'Maximum 2 optional images can be attached to a reschedule event.');
+        if (rawImages.length > 5) {
+          return sendError(res, 400, 'Maximum 5 proof images can be attached to a reschedule event.');
         }
 
         const upserted = await upsertCustomer({
@@ -1518,8 +1522,8 @@ module.exports = async function handler(req, res) {
         }
 
         const rawImages = Array.isArray(body.images) ? body.images : [];
-        if (rawImages.length > 2) {
-          return sendError(res, 400, 'Maximum 2 optional images can be attached to a reschedule event.');
+        if (rawImages.length > 5) {
+          return sendError(res, 400, 'Maximum 5 proof images can be attached to a reschedule event.');
         }
 
         const storedImages = [];

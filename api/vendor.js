@@ -36,7 +36,7 @@ const {
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
-const VENDOR_PORTAL_VERSION = '20261219a';
+const VENDOR_PORTAL_VERSION = '20261219c';
 const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
 const VENDOR_OTP_MAX_ATTEMPTS = 5;
@@ -999,8 +999,8 @@ module.exports = async function vendorHandler(req, res) {
         }
 
         const rawImages = Array.isArray(body.images) ? body.images : [];
-        if (rawImages.length > 2) {
-          return sendError(res, 400, 'Maximum 2 optional images can be attached to a reschedule event.');
+        if (rawImages.length > 5) {
+          return sendError(res, 400, 'Maximum 5 proof images can be attached to a reschedule event.');
         }
 
         // Exact same Cloudinary + private buffer image handling as Admin (api/bookings.js)
