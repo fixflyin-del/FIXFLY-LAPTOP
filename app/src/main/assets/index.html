@@ -653,16 +653,20 @@
         </div>
       </nav>
 
-      <!-- RIGHT HEADER ACTIONS: Book Now, WhatsApp & Direct Call -->
+      <!-- RIGHT HEADER ACTIONS: Book Now, Student 10% Extra Discount Offer & Direct Call -->
       <div class="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
         <button type="button" id="header-book-now-btn" onclick="openCustomBookingModal('Doorstep Laptop & Computer Repair', '₹199', 'laptop-repair', 'Laptop')" class="hidden md:inline-flex items-center justify-center gap-1.5 bg-brandNavy hover:bg-[#132E52] text-white px-4 py-2.5 sm:py-3 rounded-xl font-extrabold text-xs sm:text-sm shadow-md hover:shadow-lg transition whitespace-nowrap cursor-pointer">
           <span>⚡ Book Now</span>
         </button>
 
-        <a href="https://wa.me/919931354354?text=Hi%20Fixfly,%20I%20want%20to%20book%20a%20doorstep%20service%20or%20software%20setup%20support." target="_blank" rel="noopener" aria-label="Chat on WhatsApp" class="bg-[#25D366] hover:bg-[#20bd5a] text-white px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-xl font-extrabold text-xs sm:text-sm shadow-md hover:shadow-lg transition flex items-center justify-center gap-2 whitespace-nowrap">
-          <svg class="w-5 h-5 sm:w-6 sm:h-6 fill-current flex-shrink-0" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
-          <span>WhatsApp</span>
-        </a>
+        <button type="button" id="header-student-offer-btn" onclick="openCustomBookingModal('Student Special — 10% Extra Discount', '10% Extra OFF', 'laptop-repair', 'Laptop')" aria-label="10% Extra Discounts for Students - Book Now" class="relative overflow-hidden bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:brightness-105 text-white px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl shadow-md hover:shadow-lg ring-2 ring-amber-300/60 transition active:scale-95 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer">
+          <span class="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full animate-[fixflyCtaShimmer_2.6s_infinite]"></span>
+          <span class="relative z-10 text-sm sm:text-lg leading-none flex-shrink-0">🎓</span>
+          <span class="relative z-10 flex flex-col items-start leading-tight text-left">
+            <span class="text-[10px] sm:text-xs font-extrabold tracking-tight">10% Extra Discount<span class="hidden sm:inline">s</span></span>
+            <span class="text-[9px] sm:text-[10px] font-bold text-amber-100 uppercase tracking-wider">For Students</span>
+          </span>
+        </button>
 
         <a href="tel:9931354354" class="bg-brandBlue hover:bg-[#0665af] text-white px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl font-bold text-xs sm:text-sm shadow-sm hover:shadow-md transition flex items-center gap-1.5 whitespace-nowrap">
           <svg class="w-4 h-4 fill-current flex-shrink-0" viewBox="0 0 24 24"><path d="M6.62 10.79a15.053 15.053 0 006.59 6.59l2.2-2.2a1 1 0 011.06-.24c1.12.37 2.33.57 3.53.57a1 1 0 011 1V20a1 1 0 01-1 1A17 17 0 013 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.2.2 2.41.57 3.53a1 1 0 01-.24 1.06l-2.21 2.2z"/></svg>
@@ -1417,13 +1421,13 @@
         <div class="absolute -right-10 -bottom-10 w-96 h-96 bg-brandSky/10 rounded-full blur-3xl pointer-events-none"></div>
         <div class="relative z-10 max-w-3xl space-y-4">
           <div class="inline-flex items-center gap-2 bg-white/10 backdrop-blur px-3.5 py-1.5 rounded-full text-xs font-bold text-brandSky">
-            <span>🛡️ Independent Software Installation &amp; Troubleshooting Support</span>
+            <span>🛡️ Software Installation &amp; Troubleshooting Support</span>
           </div>
           <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold font-heading leading-tight">
             OS &amp; Software Setup Support
           </h1>
           <p class="text-slate-300 text-xs sm:text-sm leading-relaxed max-w-2xl">
-            Remote and doorstep technician assistance for clean Windows installation, driver updates, Office setup, PDF utilities, and antivirus configuration. <strong>Customer-owned valid official software license is required.</strong> Fixfly is an independent service provider and does not sell discounted third-party product keys.
+            Remote and doorstep technician assistance for clean Windows installation, driver updates, Office setup, PDF utilities, and antivirus configuration. <strong>Customer-owned valid official software license is required.</strong> Fixfly does not sell discounted third-party product keys.
           </p>
           <div class="flex flex-wrap items-center gap-3 pt-2 text-xs font-semibold text-slate-200">
             <span class="bg-white/10 px-3 py-1.5 rounded-xl">🔑 Customer-Owned License Required</span>
@@ -1544,9 +1548,9 @@
           </div>
 
           <div class="bg-brandNavy text-white p-6 rounded-3xl shadow-md space-y-2">
-            <h2 class="text-base font-bold font-heading text-brandSky">Independent Multi-City Doorstep Support</h2>
+            <h2 class="text-base font-bold font-heading text-brandSky">Multi-City Doorstep Support</h2>
             <p class="text-xs text-slate-300 leading-relaxed">
-              Fixfly Innovations Pvt. Ltd. is an independent computer repair service operating mobile technician squads across Mumbai, Thane, Navi Mumbai, Pune, Bangalore, and New Delhi NCR. All repair quotes, invoices, and schedule updates are shared directly via WhatsApp, SMS, or Email before any repair work proceeds.
+              Fixfly Innovations Pvt. Ltd. operates mobile technician squads across Mumbai, Thane, Navi Mumbai, Pune, Bangalore, and New Delhi NCR. All repair quotes, invoices, and schedule updates are shared directly via WhatsApp, SMS, or Email before any repair work proceeds.
             </p>
           </div>
         </div>
@@ -1625,7 +1629,7 @@
         </button>
         <div class="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          Independent Service Customer Desk
+          Fixfly Service Customer Desk
         </div>
         <h1 class="text-3xl sm:text-4xl font-extrabold text-brandNavy font-heading mt-3">Fixfly Customer Support</h1>
         <p class="text-slate-600 text-sm mt-2">
@@ -1874,13 +1878,6 @@
           </div>
         </div>
 
-        <div class="p-5 bg-amber-50/70 rounded-2xl border border-amber-200 text-xs sm:text-sm text-amber-950 space-y-2">
-          <div class="font-extrabold text-brandNavy">Independent Multi-Brand Service Provider Disclosure</div>
-          <p class="leading-relaxed">
-            Fixfly Innovations Pvt. Ltd. is an <strong>independent third-party laptop, MacBook, and computer repair service provider</strong>. We are not affiliated with, sponsored by, or an authorized manufacturer service center for HP, Dell, Apple, Lenovo, Asus, Acer, Epson, Microsoft, or any OEM brand. All manufacturer trademarks are used strictly for device compatibility identification.
-          </p>
-        </div>
-
         <div class="p-5 bg-blue-50/60 rounded-2xl border border-blue-100 text-xs text-slate-700 space-y-1.5">
           <div><strong>Corporate Entity:</strong> Fixfly Innovations Pvt. Ltd.</div>
           <div><strong>Incorporation Year:</strong> 2019</div>
@@ -2048,9 +2045,9 @@
       <div class="bg-white rounded-3xl p-8 sm:p-10 shadow-sm border border-slate-200 space-y-8 text-slate-700 text-sm sm:text-base leading-relaxed">
         
         <div>
-          <h2 class="text-xl font-extrabold text-brandNavy font-heading">1. Independent Service Provider Scope &amp; Acceptance</h2>
+          <h2 class="text-xl font-extrabold text-brandNavy font-heading">1. Service Scope &amp; Acceptance</h2>
           <p class="mt-2 text-slate-600">
-            By booking a doorstep service, requesting a consultation, or placing an order with <strong>Fixfly Innovations Pvt. Ltd.</strong>, you agree to these Terms &amp; Conditions. Fixfly operates strictly as an <strong>independent, third-party computer and laptop repair service provider</strong>—not an OEM-authorized manufacturer service center for HP, Dell, Apple, Lenovo, Asus, Acer, or Microsoft. Our technicians provide out-of-warranty hardware diagnostics, thermal cleaning, upgrades, software installation support, and component replacements across Mumbai, Thane, Navi Mumbai, Pune, Bangalore, and New Delhi NCR.
+            By booking a doorstep service, requesting a consultation, or placing an order with <strong>Fixfly Innovations Pvt. Ltd.</strong>, you agree to these Terms &amp; Conditions. Our technicians provide out-of-warranty hardware diagnostics, thermal cleaning, upgrades, software installation support, and component replacements across Mumbai, Thane, Navi Mumbai, Pune, Bangalore, and New Delhi NCR.
           </p>
         </div>
 
@@ -2814,11 +2811,6 @@
 
       </div>
 
-      <!-- Independent Provider Disclosure -->
-      <div class="mt-6 p-4 rounded-2xl bg-slate-900/70 border border-slate-800 text-[11px] text-slate-400 leading-relaxed">
-        <strong class="text-slate-200">Independent Service Provider Disclosure:</strong> Fixfly Innovations Pvt. Ltd. is an independent multi-brand computer and laptop repair service provider (not an OEM-authorized manufacturer service center). Manufacturer names and trademarks (such as HP, Dell, Apple, Lenovo, Asus, Acer, Epson, Microsoft) are referenced strictly to describe out-of-warranty compatibility and support scope.
-      </div>
-
       <!-- Copyright Notice & Policy Links Bar -->
       <div class="pt-6 flex flex-col md:flex-row items-center justify-between text-xs text-slate-400 gap-4">
         <div>
@@ -3341,7 +3333,7 @@
             'Up to 6 Months Limited Parts Warranty (T&C Apply)'
           ],
           symptoms: 'Flashing question mark folder, kernel panic loops, Service Recommended battery alert, sticky keys.',
-          techDetails: 'Convenient doorstep inspection compared to multi-day drop-off turnaround. As an independent service provider, we test power rails, flex cables, and logic boards on-site.'
+          techDetails: 'Convenient doorstep inspection compared to multi-day drop-off turnaround. Our engineers test power rails, flex cables, and logic boards on-site.'
         },
         'desktop-repair': {
           image: 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?auto=format&fit=crop&w=700&q=80',
@@ -3976,7 +3968,7 @@
       },
       terms: {
         title: "Terms & Conditions, Pricing & Cancellation Policy | Fixfly Innovations",
-        description: "Review Fixfly's service terms, upfront diagnostic pricing disclosures, booking cancellation terms, data backup responsibility, and independent service scope.",
+        description: "Review Fixfly's service terms, upfront diagnostic pricing disclosures, booking cancellation terms, data backup responsibility, and service scope.",
         path: "/terms"
       },
       privacy: {
@@ -4933,9 +4925,6 @@
         </div>
         <div class="prose max-w-none text-slate-700 text-sm sm:text-base leading-relaxed space-y-4 pt-4 border-t border-slate-100 article-body">
           ${article.content}
-        </div>
-        <div class="mt-6 p-4 bg-amber-50/80 rounded-2xl border border-amber-200 text-xs text-amber-950 leading-relaxed">
-          <strong>Independent Service Provider Notice:</strong> Fixfly Innovations Pvt. Ltd. is an independent multi-brand third-party computer and laptop repair service provider. We are not an OEM-authorized manufacturer service center for HP, Dell, Apple, Lenovo, Epson, or Microsoft. All brand names are mentioned solely to identify compatible repair services.
         </div>
         <div class="mt-6 p-6 bg-gradient-to-r from-blue-50 to-sky-50 rounded-2xl border border-blue-200 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div>
@@ -6181,9 +6170,6 @@
                   <span>•</span>
                   <span>✓ Remote &amp; Doorstep Support</span>
                 </div>
-              </div>
-              <div class="p-3 bg-amber-50/70 rounded-xl border border-amber-200 text-[11px] text-amber-950 leading-relaxed">
-                <strong>Independent Support Notice:</strong> Fixfly Innovations Pvt. Ltd. is an independent IT repair and software setup service provider—not affiliated with or an authorized partner of Microsoft, Adobe, Corel, or Quick Heal. All software remains governed by its publisher EULA.
               </div>
             </div>
 
