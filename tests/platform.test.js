@@ -4563,9 +4563,9 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorApi.includes('rawImages.length > 5'), 'api/vendor.js must allow up to 5 reschedule images');
 
   // 2) Portal version sync
-  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220b'"));
-  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220b'"));
-  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220b'));
+  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220c'"));
+  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220c'"));
+  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220c'));
 
   // 3) Vendor forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader
   assert.ok(vendorJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Vendor Complete modal must have emerald/teal gradient header');
@@ -4621,12 +4621,18 @@ test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Pla
   assert.ok(adminJs.includes("renderSimpleAdminNoteInputHtml('td-assign-note'") && adminJs.includes("renderSimpleAdminNoteInputHtml('reopen-assign-note'"), 'Both task assign and reopen forms must use the simple red note input');
   assert.ok(adminJs.includes('15s Ring Alert Sent'), 'Admin UI must reflect 15s alert instead of continuous ringing');
 
-  // 3) Vendor compact single booking card, Call/WhatsApp buttons, plain red overflow-safe Admin Note
+  // 3) Vendor compact single booking card, Call/WhatsApp buttons, Map Location & Directions on every task, plain red Admin Note
   assert.ok(vendorJs.includes('function renderPlainAdminNoteText(') && !vendorJs.includes('renderRichAdminNoteHtml'), 'Vendor JS must use plain admin note renderer');
+  assert.ok(vendorJs.includes('function buildCustomerMapUrls(') && vendorJs.includes('travelmode=driving'), 'Vendor JS must build Google Maps pin and driving directions URLs');
+  assert.ok(vendorJs.includes('data-map-location-btn="1"') && vendorJs.includes('data-map-directions-btn="1"') && vendorJs.includes('id="vt-map-location-btn"') && vendorJs.includes('id="vt-map-directions-btn"'), 'Vendor task cards and detail view must both show Map Location and Directions buttons');
   assert.ok(vendorJs.includes('id="vt-direct-call-btn"') && vendorJs.includes('id="vt-direct-wa-btn"') && vendorJs.includes('Call Customer') && vendorJs.includes('WhatsApp'), 'Vendor task detail must include direct Call and WhatsApp buttons');
-  assert.ok(vendorJs.includes('🗺 Maps') && vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render compact hero header and Maps action pill');
+  assert.ok(vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render compact hero header');
   assert.ok(vendorJs.includes('bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600') && vendorJs.includes('text-rose-600 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]'), 'Vendor admin note must be red and wrap cleanly inside its border');
   assert.ok(earningsJs.includes('contactCallUrl') && earningsJs.includes('contactWhatsappUrl'), 'projectVendorTask must expose direct Call and WhatsApp URLs without leaking raw phone/email');
+
+  // 3b) Admin Map Location & Directions buttons on every task card, task detail modal, assigned popup & confirmation card
+  assert.ok(adminJs.includes('function buildCustomerMapUrls(') && adminJs.includes('travelmode=driving'), 'Admin JS must build Google Maps pin and driving directions URLs');
+  assert.ok(adminJs.includes('data-admin-map-btn="1"') && adminJs.includes('data-admin-directions-btn="1"') && adminJs.includes('id="ad-map-location-btn"') && adminJs.includes('id="ad-map-directions-btn"'), 'Admin task cards and detail modal must show Map Location and Directions buttons');
 
   // 4) Full Engineer Edit Modal & API fields in Admin
   for (const field of ['whatsappNumber', 'designation', 'experience', 'serviceArea', 'address', 'joinedDate', 'notes']) {

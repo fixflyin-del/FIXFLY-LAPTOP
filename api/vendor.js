@@ -36,7 +36,7 @@ const {
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
-const VENDOR_PORTAL_VERSION = '20261220b';
+const VENDOR_PORTAL_VERSION = '20261220c';
 const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
 const VENDOR_OTP_MAX_ATTEMPTS = 5;

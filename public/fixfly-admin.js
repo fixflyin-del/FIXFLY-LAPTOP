@@ -123,6 +123,42 @@
       </div>`;
   }
 
+  function buildCustomerMapUrls(booking) {
+    const b = booking || {};
+    const rawAddr = String(b.serviceAddress || b.customerAddress || '').replace(/[\r\n]+/g, ' ').trim();
+    const rawMapLink = String(b.customerMapUrl || b.locationUrl || b.mapUrl || '').trim();
+    const lat = Number(b.latitude != null ? b.latitude : b.lat);
+    const lng = Number(b.longitude != null ? b.longitude : b.lng);
+    const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const isHttpsUrl = (u) => /^https:\/\/[^\s]+$/i.test(u);
+    const addrLooksLikeMapsUrl = isHttpsUrl(rawAddr) && /(google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(rawAddr);
+
+    if (!rawAddr && !hasCoords && !isHttpsUrl(rawMapLink)) {
+      return { query: '', viewUrl: '', directionsUrl: '' };
+    }
+
+    const coordQuery = hasCoords ? `${lat},${lng}` : '';
+    const destination = coordQuery || rawAddr;
+    let viewUrl = '';
+    if (isHttpsUrl(rawMapLink)) {
+      viewUrl = rawMapLink;
+    } else if (addrLooksLikeMapsUrl) {
+      viewUrl = rawAddr;
+    } else if (destination) {
+      viewUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(destination)}`;
+    }
+
+    const directionsUrl = destination
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&travelmode=driving`
+      : viewUrl;
+
+    return {
+      query: rawAddr || coordQuery,
+      viewUrl,
+      directionsUrl
+    };
+  }
+
   function formatInr(amount) {
     const n = Number(amount || 0);
     const safe = Number.isFinite(n) ? n : 0;
@@ -2195,6 +2231,7 @@
       const waMeta = ns ? notifStatusMeta(ns.whatsappStatus) : null;
       const emMeta = ns ? notifStatusMeta(ns.emailStatus) : null;
       const waDigits = String(b.customerPhoneE164 || b.customerPhone || '').replace(/\D+/g, '');
+      const mapUrls = buildCustomerMapUrls(b);
 
       return `
         <div onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="admin-task-card bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-brandBlue/40 cursor-pointer space-y-3">
@@ -2225,6 +2262,12 @@
             </div>
 
             ${b.serviceAddress ? `<div class="text-[11px] text-slate-600 line-clamp-1 flex items-center gap-1.5"><span class="flex-shrink-0">📍</span><span class="truncate">${esc(b.serviceAddress)}</span></div>` : ''}
+            ${mapUrls.viewUrl ? `
+              <div class="flex flex-wrap items-center gap-1.5 pt-0.5" onclick="event.stopPropagation()">
+                <a href="${esc(mapUrls.viewUrl)}" target="_blank" rel="noopener" data-admin-map-btn="1" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">📍 Map Location</a>
+                <a href="${esc(mapUrls.directionsUrl)}" target="_blank" rel="noopener" data-admin-directions-btn="1" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[10px] font-extrabold transition">🧭 Directions</a>
+              </div>
+            ` : ''}
 
             <p class="text-xs text-slate-600 line-clamp-2 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
               <span class="font-bold text-slate-700">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}
@@ -2411,7 +2454,18 @@
           ${b.customerEmail ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Email</span><strong class="text-brandNavy truncate">${esc(b.customerEmail)}</strong></div>` : ''}
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
           ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Date</span><strong>${esc(formatDate(b.preferredDate))}</strong></div>` : ''}
-          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+          ${(() => {
+            const detailMapUrls = buildCustomerMapUrls(b);
+            if (!b.serviceAddress && !detailMapUrls.viewUrl) return '';
+            return `<div class="pt-1.5 border-t border-slate-200/70 space-y-2">
+              ${b.serviceAddress ? `<div class="break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> <strong class="text-slate-800">📍 ${esc(b.serviceAddress)}</strong></div>` : ''}
+              ${detailMapUrls.viewUrl ? `
+                <div class="grid grid-cols-2 gap-1.5">
+                  <a href="${esc(detailMapUrls.viewUrl)}" target="_blank" rel="noopener" id="ad-map-location-btn" class="py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold flex items-center justify-center gap-1 transition">📍 View Map</a>
+                  <a href="${esc(detailMapUrls.directionsUrl)}" target="_blank" rel="noopener" id="ad-map-directions-btn" class="py-2 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[11px] font-extrabold flex items-center justify-center gap-1 transition">🧭 Directions</a>
+                </div>` : ''}
+            </div>`;
+          })()}
           <div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
         </div>
 
@@ -2583,7 +2637,18 @@
           <div class="flex justify-between gap-2"><span class="text-slate-500">Customer</span><strong class="text-brandNavy">${esc(b.customerName || 'Customer')}</strong></div>
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
           ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Schedule</span><strong>${esc(formatDate(b.preferredDate))}${b.preferredTime ? ' • ' + esc(b.preferredTime) : ''}</strong></div>` : ''}
-          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+          ${(() => {
+            const assignMapUrls = buildCustomerMapUrls(b);
+            if (!b.serviceAddress && !assignMapUrls.viewUrl) return '';
+            return `<div class="pt-1.5 border-t border-slate-200/70 space-y-1.5">
+              ${b.serviceAddress ? `<div class="break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+              ${assignMapUrls.viewUrl ? `
+                <div class="grid grid-cols-2 gap-1.5">
+                  <a href="${esc(assignMapUrls.viewUrl)}" target="_blank" rel="noopener" class="py-1.5 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold flex items-center justify-center gap-1">📍 Map Location</a>
+                  <a href="${esc(assignMapUrls.directionsUrl)}" target="_blank" rel="noopener" class="py-1.5 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[11px] font-extrabold flex items-center justify-center gap-1">🧭 Directions</a>
+                </div>` : ''}
+            </div>`;
+          })()}
           <div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service')}</div>
         </div>
 
@@ -5299,7 +5364,15 @@
               <div class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Booking ID</div>
               <div class="text-xl font-mono font-extrabold text-brandNavy">${esc(b.bookingCode)}</div>
               <div class="text-[11px] text-slate-600 mt-0.5">${esc(b.customerName)} • ${esc(formatDeviceDisplay(b))}</div>
-              ${b.serviceAddress ? `<div class="text-[11px] text-slate-500 mt-1">📍 ${esc(b.serviceAddress)}</div>` : ''}
+              ${b.serviceAddress ? `<div class="text-[11px] text-slate-500 mt-1 break-words [overflow-wrap:anywhere]">📍 ${esc(b.serviceAddress)}</div>` : ''}
+              ${(() => {
+                const createdMapUrls = buildCustomerMapUrls(b);
+                if (!createdMapUrls.viewUrl) return '';
+                return `<div class="grid grid-cols-2 gap-1.5 mt-2.5">
+                  <a href="${esc(createdMapUrls.viewUrl)}" target="_blank" rel="noopener" class="py-1.5 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold flex items-center justify-center gap-1">📍 Map Location</a>
+                  <a href="${esc(createdMapUrls.directionsUrl)}" target="_blank" rel="noopener" class="py-1.5 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[11px] font-extrabold flex items-center justify-center gap-1">🧭 Directions</a>
+                </div>`;
+              })()}
             </div>
 
             ${engNotif ? `
