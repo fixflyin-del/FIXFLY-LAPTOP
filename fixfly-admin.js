@@ -153,7 +153,27 @@
     return '';
   }
 
-  function buildCustomerDirectionUrl(booking) {
+  function simplifyAddressForMapsSearch(rawAddr) {
+    const cleaned = cleanAddressForMaps(rawAddr);
+    if (!cleaned) return '';
+    // Strip leading indoor apartment/flat/room/wing codes (e.g. "1404, B-3 Anandam, cloud city Kharghar" -> "Anandam, cloud city Kharghar")
+    // so Google Maps lands on the exact building/society pin instead of failing on flat numbers.
+    let refined = cleaned
+      .replace(/^(?:(?:flat|room|house|home|office|shop|unit|apt|apartment|suite|cabin|floor|flr|gala|chawl)(?:\s+no\.?|\s*#)?\s*[A-Za-z0-9\/-]+(?:\s*,\s*|\s+))+/i, '')
+      .replace(/^(?:\d{1,4}[A-Za-z]?(?:\/\d{1,4}[A-Za-z]?)?\s*,\s*)+/i, '')
+      .replace(/^(?:(?:wing|block|tower)\s+[A-Za-z0-9-]+|[A-Za-z]-\d{1,3}[A-Za-z]?|\d{1,3}-[A-Za-z])\s*,?\s+/i, '')
+      .replace(/\s*,\s*,+/g, ', ')
+      .replace(/^[\s,;-]+|[\s,;-]+$/g, '')
+      .trim();
+
+    const words = refined.split(/\s+/).filter(Boolean);
+    if (refined.length >= 10 && words.length >= 2) {
+      return refined;
+    }
+    return cleaned;
+  }
+
+  function buildCustomerLocationUrl(booking) {
     const b = booking || {};
     const isHttpsUrl = (u) => /^https:\/\/[^\s]+$/i.test(u);
     const isGoogleMapsShortUrl = (u) => isHttpsUrl(u) && /(maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(u);
@@ -163,37 +183,37 @@
     const lat = Number(b.latitude != null ? b.latitude : b.lat);
     const lng = Number(b.longitude != null ? b.longitude : b.lng);
     if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${lat},${lng}`)}&travelmode=driving`;
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
     }
 
     const linkCoords = extractCoordsFromMapsUrl(rawMapLink) || extractCoordsFromMapsUrl(rawAddr);
     if (linkCoords) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(linkCoords)}&travelmode=driving`;
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(linkCoords)}`;
     }
 
     if (isGoogleMapsShortUrl(rawMapLink)) return rawMapLink;
     if (isGoogleMapsShortUrl(rawAddr)) return rawAddr;
 
-    let cleanAddr = cleanAddressForMaps(rawAddr);
-    if (!cleanAddr) return '';
-    const lowerAddr = cleanAddr.toLowerCase();
+    let searchAddr = simplifyAddressForMapsSearch(rawAddr);
+    if (!searchAddr) return '';
+    const lowerAddr = searchAddr.toLowerCase();
     const extras = [b.area, b.landmark, b.city || b.customerCity, b.pincode]
       .map(cleanAddressForMaps)
       .filter(part => part && !lowerAddr.includes(part.toLowerCase()));
     if (extras.length) {
-      cleanAddr = `${cleanAddr}, ${extras.join(', ')}`;
+      searchAddr = `${searchAddr}, ${extras.join(', ')}`;
     }
-    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddr)}&travelmode=driving`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(searchAddr)}`;
   }
 
-  function installAdminDirectionClickGuard() {
-    if (window.__fixflyAdminDirGuardInstalled) return;
-    window.__fixflyAdminDirGuardInstalled = true;
+  function installAdminLocationClickGuard() {
+    if (window.__fixflyAdminLocGuardInstalled) return;
+    window.__fixflyAdminLocGuardInstalled = true;
     document.addEventListener('click', (ev) => {
-      const link = ev.target && ev.target.closest ? ev.target.closest('a[data-direction-url]') : null;
+      const link = ev.target && ev.target.closest ? ev.target.closest('a[data-location-url]') : null;
       if (!link) return;
       ev.stopPropagation();
-      const url = String(link.getAttribute('data-direction-url') || '').trim();
+      const url = String(link.getAttribute('data-location-url') || '').trim();
       if (!url) return;
       try {
         if (window.FixflyAdminNative && typeof window.FixflyAdminNative.openExternalUrl === 'function') {
@@ -205,7 +225,7 @@
       } catch (_) {}
     }, true);
   }
-  installAdminDirectionClickGuard();
+  installAdminLocationClickGuard();
 
   function formatInr(amount) {
     const n = Number(amount || 0);
@@ -2279,7 +2299,7 @@
       const waMeta = ns ? notifStatusMeta(ns.whatsappStatus) : null;
       const emMeta = ns ? notifStatusMeta(ns.emailStatus) : null;
       const waDigits = String(b.customerPhoneE164 || b.customerPhone || '').replace(/\D+/g, '');
-      const directionUrl = buildCustomerDirectionUrl(b);
+      const locationUrl = buildCustomerLocationUrl(b);
 
       return `
         <div onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="admin-task-card bg-white rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md hover:border-brandBlue/40 cursor-pointer space-y-3">
@@ -2310,9 +2330,9 @@
             </div>
 
             ${b.serviceAddress ? `<div class="text-[11px] text-slate-600 line-clamp-1 flex items-center gap-1.5"><span class="flex-shrink-0">📍</span><span class="truncate">${esc(b.serviceAddress)}</span></div>` : ''}
-            ${directionUrl ? `
+            ${locationUrl ? `
               <div class="pt-0.5" onclick="event.stopPropagation()">
-                <a href="${esc(directionUrl)}" data-direction-url="${esc(directionUrl)}" data-admin-directions-btn="1" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-[11px] font-extrabold shadow-2xs transition">🧭 Directions</a>
+                <a href="${esc(locationUrl)}" data-location-url="${esc(locationUrl)}" data-admin-location-btn="1" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-[11px] font-extrabold shadow-2xs transition">📍 Location</a>
               </div>
             ` : ''}
 
@@ -2502,12 +2522,12 @@
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
           ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Date</span><strong>${esc(formatDate(b.preferredDate))}</strong></div>` : ''}
           ${(() => {
-            const detailDirUrl = buildCustomerDirectionUrl(b);
-            if (!b.serviceAddress && !detailDirUrl) return '';
+            const detailLocUrl = buildCustomerLocationUrl(b);
+            if (!b.serviceAddress && !detailLocUrl) return '';
             return `<div class="pt-1.5 border-t border-slate-200/70 space-y-2">
               ${b.serviceAddress ? `<div class="break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> <strong class="text-slate-800">📍 ${esc(b.serviceAddress)}</strong></div>` : ''}
-              ${detailDirUrl ? `
-                <a href="${esc(detailDirUrl)}" data-direction-url="${esc(detailDirUrl)}" id="ad-directions-btn" target="_blank" rel="noopener" class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">🧭 Directions</a>` : ''}
+              ${detailLocUrl ? `
+                <a href="${esc(detailLocUrl)}" data-location-url="${esc(detailLocUrl)}" id="ad-location-btn" target="_blank" rel="noopener" class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">📍 Location</a>` : ''}
             </div>`;
           })()}
           <div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
@@ -2682,12 +2702,12 @@
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
           ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Schedule</span><strong>${esc(formatDate(b.preferredDate))}${b.preferredTime ? ' • ' + esc(b.preferredTime) : ''}</strong></div>` : ''}
           ${(() => {
-            const assignDirUrl = buildCustomerDirectionUrl(b);
-            if (!b.serviceAddress && !assignDirUrl) return '';
+            const assignLocUrl = buildCustomerLocationUrl(b);
+            if (!b.serviceAddress && !assignLocUrl) return '';
             return `<div class="pt-1.5 border-t border-slate-200/70 space-y-2">
               ${b.serviceAddress ? `<div class="break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
-              ${assignDirUrl ? `
-                <a href="${esc(assignDirUrl)}" data-direction-url="${esc(assignDirUrl)}" target="_blank" rel="noopener" class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">🧭 Directions</a>` : ''}
+              ${assignLocUrl ? `
+                <a href="${esc(assignLocUrl)}" data-location-url="${esc(assignLocUrl)}" target="_blank" rel="noopener" class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">📍 Location</a>` : ''}
             </div>`;
           })()}
           <div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service')}</div>
@@ -5407,10 +5427,10 @@
               <div class="text-[11px] text-slate-600 mt-0.5">${esc(b.customerName)} • ${esc(formatDeviceDisplay(b))}</div>
               ${b.serviceAddress ? `<div class="text-[11px] text-slate-500 mt-1 break-words [overflow-wrap:anywhere]">📍 ${esc(b.serviceAddress)}</div>` : ''}
               ${(() => {
-                const createdDirUrl = buildCustomerDirectionUrl(b);
-                if (!createdDirUrl) return '';
+                const createdLocUrl = buildCustomerLocationUrl(b);
+                if (!createdLocUrl) return '';
                 return `<div class="mt-2.5">
-                  <a href="${esc(createdDirUrl)}" data-direction-url="${esc(createdDirUrl)}" target="_blank" rel="noopener" class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">🧭 Directions</a>
+                  <a href="${esc(createdLocUrl)}" data-location-url="${esc(createdLocUrl)}" target="_blank" rel="noopener" class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">📍 Location</a>
                 </div>`;
               })()}
             </div>

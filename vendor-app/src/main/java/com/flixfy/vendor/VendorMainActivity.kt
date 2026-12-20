@@ -299,10 +299,9 @@ private fun openMapsOrExternalUrl(context: Context, uri: Uri): Boolean {
     ((host == "google.com" || host == "www.google.com") && path.startsWith("/maps"))
 
   if (isMapsUrl) {
-    val destination = uri.getQueryParameter("destination")?.trim().orEmpty()
+    val query = uri.getQueryParameter("query")?.trim().orEmpty()
       .ifEmpty { uri.getQueryParameter("q")?.trim().orEmpty() }
-      .ifEmpty { uri.getQueryParameter("query")?.trim().orEmpty() }
-    val isDirUrl = scheme == "google.navigation" || path.startsWith("/maps/dir")
+      .ifEmpty { uri.getQueryParameter("destination")?.trim().orEmpty() }
 
     try {
       context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
@@ -313,10 +312,10 @@ private fun openMapsOrExternalUrl(context: Context, uri: Uri): Boolean {
     } catch (_: Exception) {
     }
 
-    if (isDirUrl && destination.isNotBlank()) {
+    if (query.isNotBlank()) {
       try {
         context.startActivity(
-          Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(destination)}&mode=d")).apply {
+          Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}")).apply {
             setPackage("com.google.android.apps.maps")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
           }

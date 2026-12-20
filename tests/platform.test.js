@@ -4563,9 +4563,9 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorApi.includes('rawImages.length > 5'), 'api/vendor.js must allow up to 5 reschedule images');
 
   // 2) Portal version sync
-  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220d'"));
-  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220d'"));
-  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220d'));
+  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220e'"));
+  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220e'"));
+  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220e'));
 
   // 3) Vendor forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader
   assert.ok(vendorJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Vendor Complete modal must have emerald/teal gradient header');
@@ -4621,27 +4621,27 @@ test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Pla
   assert.ok(adminJs.includes("renderSimpleAdminNoteInputHtml('td-assign-note'") && adminJs.includes("renderSimpleAdminNoteInputHtml('reopen-assign-note'"), 'Both task assign and reopen forms must use the simple red note input');
   assert.ok(adminJs.includes('15s Ring Alert Sent'), 'Admin UI must reflect 15s alert instead of continuous ringing');
 
-  // 3) Vendor compact single booking card, Call/WhatsApp buttons, single exact Directions button, plain red Admin Note
+  // 3) Vendor compact single booking card, Call/WhatsApp buttons, single exact Location button, plain red Admin Note
   assert.ok(vendorJs.includes('function renderPlainAdminNoteText(') && !vendorJs.includes('renderRichAdminNoteHtml'), 'Vendor JS must use plain admin note renderer');
-  assert.ok(vendorJs.includes('function buildCustomerDirectionUrl(') && vendorJs.includes('function extractCoordsFromMapsUrl(') && vendorJs.includes('travelmode=driving'), 'Vendor JS must build exact Google Maps driving directions URL with coordinate extraction');
-  assert.ok(vendorJs.includes('data-direction-url=') && vendorJs.includes('data-map-directions-btn="1"') && vendorJs.includes('id="vt-directions-btn"'), 'Vendor task cards and detail view must show the single Directions button');
-  assert.ok(!vendorJs.includes('data-map-location-btn') && !vendorJs.includes('id="vt-map-location-btn"') && !vendorJs.includes('>Map Location<') && !vendorJs.includes('>View Map<'), 'Vendor UI must have ONLY one Directions button (no duplicate Map Location button)');
+  assert.ok(vendorJs.includes('function buildCustomerLocationUrl(') && vendorJs.includes('function simplifyAddressForMapsSearch(') && vendorJs.includes('https://www.google.com/maps/search/?api=1&query='), 'Vendor JS must build exact Google Maps Location search URL with flat/wing stripping');
+  assert.ok(vendorJs.includes('data-location-url=') && vendorJs.includes('data-map-location-btn="1"') && vendorJs.includes('id="vt-location-btn"'), 'Vendor task cards and detail view must show the single Location button');
+  assert.ok(!vendorJs.includes('/maps/dir/') && !vendorJs.includes('data-map-directions-btn') && !vendorJs.includes('id="vt-directions-btn"') && !vendorJs.includes('>Directions<'), 'Vendor UI must have ONLY the Location button (no Directions button)');
   assert.ok(vendorJs.includes('FixflyVendorNative.openExternalUrl'), 'Vendor JS must invoke native openExternalUrl bridge for exact Android Maps launch');
   assert.ok(vendorJs.includes('id="vt-direct-call-btn"') && vendorJs.includes('id="vt-direct-wa-btn"') && vendorJs.includes('Call Customer') && vendorJs.includes('WhatsApp'), 'Vendor task detail must include direct Call and WhatsApp buttons');
   assert.ok(vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render compact hero header');
   assert.ok(vendorJs.includes('bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600') && vendorJs.includes('text-rose-600 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]'), 'Vendor admin note must be red and wrap cleanly inside its border');
   assert.ok(earningsJs.includes('contactCallUrl') && earningsJs.includes('contactWhatsappUrl'), 'projectVendorTask must expose direct Call and WhatsApp URLs without leaking raw phone/email');
 
-  // 3b) Admin single exact Directions button across task cards, modal, assigned popup & confirmation card + native Maps launcher
+  // 3b) Admin single exact Location button across task cards, modal, assigned popup & confirmation card + native Maps launcher
   const adminMainKt = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'java', 'com', 'flixfy', 'admin', 'AdminMainActivity.kt'), 'utf8');
   const vendorManifestXml = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
   const adminManifestXml = fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
-  assert.ok(adminJs.includes('function buildCustomerDirectionUrl(') && adminJs.includes('function extractCoordsFromMapsUrl(') && adminJs.includes('travelmode=driving'), 'Admin JS must build exact Google Maps driving directions URL');
-  assert.ok(adminJs.includes('data-direction-url=') && adminJs.includes('data-admin-directions-btn="1"') && adminJs.includes('id="ad-directions-btn"'), 'Admin task cards and detail modal must show the single Directions button');
-  assert.ok(!adminJs.includes('data-admin-map-btn') && !adminJs.includes('id="ad-map-location-btn"') && !adminJs.includes('Map Location') && !adminJs.includes('View Map'), 'Admin UI must have ONLY one Directions button (no duplicate Map Location button)');
+  assert.ok(adminJs.includes('function buildCustomerLocationUrl(') && adminJs.includes('function simplifyAddressForMapsSearch(') && adminJs.includes('https://www.google.com/maps/search/?api=1&query='), 'Admin JS must build exact Google Maps Location search URL with flat/wing stripping');
+  assert.ok(adminJs.includes('data-location-url=') && adminJs.includes('data-admin-location-btn="1"') && adminJs.includes('id="ad-location-btn"'), 'Admin task cards and detail modal must show the single Location button');
+  assert.ok(!adminJs.includes('/maps/dir/') && !adminJs.includes('data-admin-directions-btn') && !adminJs.includes('id="ad-directions-btn"') && !adminJs.includes('🧭 Directions'), 'Admin UI must have ONLY the Location button (no Directions button)');
   assert.ok(adminJs.includes('FixflyAdminNative.openExternalUrl'), 'Admin JS must invoke native openExternalUrl bridge for exact Android Maps launch');
-  assert.ok(mainKt.includes('openMapsOrExternalUrl') && mainKt.includes('com.google.android.apps.maps') && mainKt.includes('fun openExternalUrl('), 'VendorMainActivity must launch Google Maps directly with fallback');
-  assert.ok(adminMainKt.includes('openMapsOrExternalUrl') && adminMainKt.includes('com.google.android.apps.maps') && adminMainKt.includes('fun openExternalUrl('), 'AdminMainActivity must launch Google Maps directly with fallback');
+  assert.ok(mainKt.includes('openMapsOrExternalUrl') && mainKt.includes('com.google.android.apps.maps') && mainKt.includes('geo:0,0?q=') && !mainKt.includes('google.navigation:q='), 'VendorMainActivity must launch Google Maps Location pin with geo fallback');
+  assert.ok(adminMainKt.includes('openMapsOrExternalUrl') && adminMainKt.includes('com.google.android.apps.maps') && adminMainKt.includes('geo:0,0?q=') && !adminMainKt.includes('google.navigation:q='), 'AdminMainActivity must launch Google Maps Location pin with geo fallback');
   assert.ok(vendorManifestXml.includes('com.google.android.apps.maps') && adminManifestXml.includes('com.google.android.apps.maps'), 'Both Android manifests must declare Google Maps package query visibility');
 
   // 4) Full Engineer Edit Modal & API fields in Admin

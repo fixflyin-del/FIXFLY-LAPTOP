@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261220d';
+  const VENDOR_PORTAL_VERSION = '20261220e';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -456,7 +456,27 @@
     return '';
   }
 
-  function buildCustomerDirectionUrl(task) {
+  function simplifyAddressForMapsSearch(rawAddr) {
+    const cleaned = cleanAddressForMaps(rawAddr);
+    if (!cleaned) return '';
+    // Strip leading indoor apartment/flat/room/wing codes (e.g. "1404, B-3 Anandam, cloud city Kharghar" -> "Anandam, cloud city Kharghar")
+    // so Google Maps lands on the exact building/society pin instead of failing on flat numbers.
+    let refined = cleaned
+      .replace(/^(?:(?:flat|room|house|home|office|shop|unit|apt|apartment|suite|cabin|floor|flr|gala|chawl)(?:\s+no\.?|\s*#)?\s*[A-Za-z0-9\/-]+(?:\s*,\s*|\s+))+/i, '')
+      .replace(/^(?:\d{1,4}[A-Za-z]?(?:\/\d{1,4}[A-Za-z]?)?\s*,\s*)+/i, '')
+      .replace(/^(?:(?:wing|block|tower)\s+[A-Za-z0-9-]+|[A-Za-z]-\d{1,3}[A-Za-z]?|\d{1,3}-[A-Za-z])\s*,?\s+/i, '')
+      .replace(/\s*,\s*,+/g, ', ')
+      .replace(/^[\s,;-]+|[\s,;-]+$/g, '')
+      .trim();
+
+    const words = refined.split(/\s+/).filter(Boolean);
+    if (refined.length >= 10 && words.length >= 2) {
+      return refined;
+    }
+    return cleaned;
+  }
+
+  function buildCustomerLocationUrl(task) {
     const t = task || {};
     const isHttpsUrl = (u) => /^https:\/\/[^\s]+$/i.test(u);
     const isGoogleMapsShortUrl = (u) => isHttpsUrl(u) && /(maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(u);
@@ -466,37 +486,37 @@
     const lat = Number(t.latitude != null ? t.latitude : t.lat);
     const lng = Number(t.longitude != null ? t.longitude : t.lng);
     if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${lat},${lng}`)}&travelmode=driving`;
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
     }
 
     const linkCoords = extractCoordsFromMapsUrl(rawMapLink) || extractCoordsFromMapsUrl(rawAddr);
     if (linkCoords) {
-      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(linkCoords)}&travelmode=driving`;
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(linkCoords)}`;
     }
 
     if (isGoogleMapsShortUrl(rawMapLink)) return rawMapLink;
     if (isGoogleMapsShortUrl(rawAddr)) return rawAddr;
 
-    let cleanAddr = cleanAddressForMaps(rawAddr);
-    if (!cleanAddr) return '';
-    const lowerAddr = cleanAddr.toLowerCase();
+    let searchAddr = simplifyAddressForMapsSearch(rawAddr);
+    if (!searchAddr) return '';
+    const lowerAddr = searchAddr.toLowerCase();
     const extras = [t.area, t.landmark, t.city || t.customerCity, t.pincode]
       .map(cleanAddressForMaps)
       .filter(part => part && !lowerAddr.includes(part.toLowerCase()));
     if (extras.length) {
-      cleanAddr = `${cleanAddr}, ${extras.join(', ')}`;
+      searchAddr = `${searchAddr}, ${extras.join(', ')}`;
     }
-    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddr)}&travelmode=driving`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(searchAddr)}`;
   }
 
-  function installVendorDirectionClickGuard() {
-    if (window.__fixflyVendorDirGuardInstalled) return;
-    window.__fixflyVendorDirGuardInstalled = true;
+  function installVendorLocationClickGuard() {
+    if (window.__fixflyVendorLocGuardInstalled) return;
+    window.__fixflyVendorLocGuardInstalled = true;
     document.addEventListener('click', (ev) => {
-      const link = ev.target && ev.target.closest ? ev.target.closest('a[data-direction-url]') : null;
+      const link = ev.target && ev.target.closest ? ev.target.closest('a[data-location-url]') : null;
       if (!link) return;
       ev.stopPropagation();
-      const url = String(link.getAttribute('data-direction-url') || '').trim();
+      const url = String(link.getAttribute('data-location-url') || '').trim();
       if (!url) return;
       try {
         if (window.FixflyVendorNative && typeof window.FixflyVendorNative.openExternalUrl === 'function') {
@@ -508,7 +528,7 @@
       } catch (_) {}
     }, true);
   }
-  installVendorDirectionClickGuard();
+  installVendorLocationClickGuard();
 
   function inr(num) {
     const n = Number(num || 0);
@@ -2021,7 +2041,7 @@
           : 'border-l-brandBlue';
     const needsAccept = Boolean(t.needsAcceptance) || (!t.vendorAcceptedAt && t.status !== 'Completed' && t.status !== 'Cancelled');
     const isAccepting = state.acceptingTaskId === t.id;
-    const directionUrl = buildCustomerDirectionUrl(t);
+    const locationUrl = buildCustomerLocationUrl(t);
 
     return `
       <div class="vendor-card-tap bg-white rounded-3xl border ${needsAccept ? 'border-amber-300 ring-2 ring-amber-400/20' : 'border-slate-200/90'} border-l-4 ${stripClass} shadow-[0_6px_20px_rgba(11,31,58,0.05)] hover:shadow-md hover:border-brandBlue/50 overflow-hidden">
@@ -2067,10 +2087,10 @@
               : `<span class="px-3 py-1 rounded-full bg-brandBlue text-white font-extrabold shrink-0 shadow-sm">Open Task →</span>`}
           </div>
         </button>
-        ${directionUrl ? `
+        ${locationUrl ? `
           <div class="px-4 pb-3">
-            <a href="${esc(directionUrl)}" data-direction-url="${esc(directionUrl)}" data-map-directions-btn="1" target="_blank" rel="noopener" class="vt-map-btn w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]">
-              <span>🧭</span><span>Directions</span>
+            <a href="${esc(locationUrl)}" data-location-url="${esc(locationUrl)}" data-map-location-btn="1" target="_blank" rel="noopener" class="vt-map-btn w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]">
+              <span>📍</span><span>Location</span>
             </a>
           </div>
         ` : ''}
@@ -2500,7 +2520,7 @@
 
     const canAct = t.status !== 'Completed' && t.status !== 'Cancelled';
     const items = Array.isArray(t.items) ? t.items : [];
-    const directionUrl = buildCustomerDirectionUrl(t);
+    const locationUrl = buildCustomerLocationUrl(t);
     const adminNoteText = renderPlainAdminNoteText(t.adminAssignmentNote);
     const callUrl = String(t.contactCallUrl || '').trim();
     const waUrl = String(t.contactWhatsappUrl || '').trim();
@@ -2551,9 +2571,9 @@
                 <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Address</span>
                 <p class="font-semibold text-slate-800 mt-0.5 leading-snug break-words [overflow-wrap:anywhere]">📍 ${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
               </div>
-              ${directionUrl ? `
-                <a href="${esc(directionUrl)}" data-direction-url="${esc(directionUrl)}" id="vt-directions-btn" target="_blank" rel="noopener" class="vendor-card-tap px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
-                  <span>🧭</span><span>Directions</span>
+              ${locationUrl ? `
+                <a href="${esc(locationUrl)}" data-location-url="${esc(locationUrl)}" id="vt-location-btn" target="_blank" rel="noopener" class="vendor-card-tap px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-95 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
+                  <span>📍</span><span>Location</span>
                 </a>
               ` : ''}
             </div>
