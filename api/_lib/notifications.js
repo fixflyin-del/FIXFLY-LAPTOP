@@ -1567,29 +1567,10 @@ async function updateNotificationDeliveryStatus({ providerMessageId, deliverySta
   return db.setDoc('notificationLogs', target.id, patch, true);
 }
 
-function renderRichAdminNoteEmailHtml(rawNote) {
+function renderPlainAdminNoteEmailHtml(rawNote) {
   const clean = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   if (!clean) return '';
-  const formatInline = (txt) => escapeHtml(txt).replace(/\*\*(.+?)\*\*/g, '<strong style="color:#1E1B4B;font-weight:800;">$1</strong>');
-  const lines = clean.split('\n');
-  const parts = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) {
-      parts.push('<div style="height:6px;line-height:6px;font-size:0;">&nbsp;</div>');
-      continue;
-    }
-    if (/^#{1,3}\s+/.test(line)) {
-      const headingText = line.replace(/^#{1,3}\s+/, '').trim();
-      parts.push(`<div style="margin:${parts.length ? '8px' : '2px'} 0 3px;font-size:12px;font-weight:900;color:#3730A3;text-transform:uppercase;letter-spacing:0.45px;border-bottom:1px solid #C7D2FE;padding-bottom:2px;word-break:break-word;overflow-wrap:anywhere;">${formatInline(headingText)}</div>`);
-    } else if (/^[-•*]\s+/.test(line)) {
-      const itemText = line.replace(/^[-•*]\s+/, '').trim();
-      parts.push(`<div style="padding-left:12px;margin:2px 0;font-size:13px;font-weight:600;color:#1E1B4B;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;"><span style="color:#6366F1;font-weight:900;margin-right:6px;">•</span>${formatInline(itemText)}</div>`);
-    } else {
-      parts.push(`<div style="margin:2px 0;font-size:13px;font-weight:600;color:#1E1B4B;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;">${formatInline(line)}</div>`);
-    }
-  }
-  return parts.join('');
+  return `<div style="margin:0;font-size:13px;font-weight:700;color:#DC2626;line-height:1.55;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;">${escapeHtml(clean)}</div>`;
 }
 
 function buildEngineerAssignmentEmailHtml({
@@ -1604,7 +1585,7 @@ function buildEngineerAssignmentEmailHtml({
   viewTaskUrl = 'https://fixfly.in/vendor'
 }) {
   const safeUrl = viewTaskUrl || 'https://fixfly.in/vendor';
-  const renderedAdminNote = renderRichAdminNoteEmailHtml(adminNote);
+  const renderedAdminNote = renderPlainAdminNoteEmailHtml(adminNote);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1737,15 +1718,11 @@ function buildEngineerAssignmentEmailHtml({
               </table>
 
               ${renderedAdminNote ? `
-              <!-- Admin Structured Instruction Card -->
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;border:1px solid #C7D2FE;border-radius:14px;overflow:hidden;">
+              <!-- Admin Note Card (Red Highlight, Overflow-Safe) -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;border:1px solid #FECDD3;border-left:4px solid #DC2626;border-radius:14px;overflow:hidden;table-layout:fixed;">
                 <tr>
-                  <td style="background:linear-gradient(90deg,#4F46E5,#7C3AED);padding:8px 14px;font-size:10.5px;font-weight:900;color:#FFFFFF;text-transform:uppercase;letter-spacing:0.9px;">
-                    📌 &nbsp;Admin Instruction for Engineer
-                  </td>
-                </tr>
-                <tr>
-                  <td style="background:#F5F3FF;padding:12px 15px;word-break:break-word;overflow-wrap:anywhere;">
+                  <td style="background:#FFF1F2;padding:12px 15px;word-break:break-word;overflow-wrap:anywhere;">
+                    <div style="font-size:10px;font-weight:900;color:#BE123C;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:4px;">📌 Admin Note</div>
                     ${renderedAdminNote}
                   </td>
                 </tr>

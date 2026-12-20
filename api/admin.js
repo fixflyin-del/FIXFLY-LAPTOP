@@ -611,6 +611,14 @@ module.exports = async function handler(req, res) {
           return sendError(res, 400, 'Vendor login PIN must be exactly 4 numeric digits (0-9).');
         }
 
+        const rawWhatsapp = body.whatsappNumber !== undefined
+          ? String(body.whatsappNumber || '').trim()
+          : String((existing && existing.whatsappNumber) || '').trim();
+        const whatsappDigits = rawWhatsapp ? normalizeEngineerLoginId(rawWhatsapp) : '';
+        if (rawWhatsapp && whatsappDigits.length < 10) {
+          return sendError(res, 400, 'Alternate WhatsApp number must be a valid 10-digit mobile number (or leave blank).');
+        }
+
         // Enforce unique phone/Login ID across engineers
         const allEngineers = await db.listCollection('engineers');
         const duplicate = loginId
@@ -622,24 +630,62 @@ module.exports = async function handler(req, res) {
           return sendError(res, 409, `Another engineer (${duplicate.name}) already uses this mobile number as Login ID.`);
         }
 
+        const resolvedEmail = body.email !== undefined
+          ? email
+          : String((existing && existing.email) || '').trim().toLowerCase();
+        const resolvedCity = body.city !== undefined
+          ? String(body.city || '').trim()
+          : String((existing && existing.city) || 'Mumbai').trim();
+        const resolvedSpec = body.specialty !== undefined
+          ? String(body.specialty || '').trim()
+          : String((existing && existing.specialty) || 'Laptop & Desktop Repair').trim();
+        const resolvedDesignation = body.designation !== undefined
+          ? String(body.designation || '').trim().slice(0, 80)
+          : String((existing && existing.designation) || '').trim();
+        const resolvedExperience = body.experience !== undefined
+          ? String(body.experience || '').trim().slice(0, 40)
+          : String((existing && existing.experience) || '').trim();
+        const resolvedServiceArea = body.serviceArea !== undefined
+          ? String(body.serviceArea || '').trim().slice(0, 200)
+          : String((existing && existing.serviceArea) || '').trim();
+        const resolvedAddress = body.address !== undefined
+          ? String(body.address || '').trim().slice(0, 300)
+          : String((existing && existing.address) || '').trim();
+        const resolvedJoinedDate = body.joinedDate !== undefined
+          ? String(body.joinedDate || '').trim().slice(0, 20)
+          : String((existing && existing.joinedDate) || '').trim();
+        const resolvedNotes = body.notes !== undefined
+          ? String(body.notes || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().slice(0, 1000)
+          : String((existing && existing.notes) || '').trim();
+
         const patch = {
-          name,
-          phone,
+          name: name.slice(0, 100),
+          phone: loginId,
           loginId,
-          email: email !== '' ? email : (body.email !== undefined ? '' : String((existing && existing.email) || '').trim().toLowerCase()),
-          city: String(body.city || 'Mumbai').trim(),
-          specialty: String(body.specialty || 'Laptop & Desktop Repair').trim(),
+          whatsappNumber: whatsappDigits,
+          email: resolvedEmail,
+          city: resolvedCity || 'Mumbai',
+          specialty: resolvedSpec || 'Laptop & Desktop Repair',
+          designation: resolvedDesignation,
+          experience: resolvedExperience,
+          serviceArea: resolvedServiceArea,
+          address: resolvedAddress,
+          joinedDate: resolvedJoinedDate,
+          notes: resolvedNotes,
           active: body.active !== false,
           hasCredentials: Boolean(rawPin || (existing && (existing.passwordHash || existing.hasCredentials))),
           pinLength: 4,
           updatedAt: now
         };
+        if (!existing) {
+          patch.createdAt = now;
+        }
         if (rawPin) {
           patch.passwordHash = auth.hashPassword(rawPin);
           patch.passwordUpdatedAt = now;
         }
         const saved = await db.setDoc('engineers', id, patch, true);
-        return sendJson(res, 200, { ok: true, engineer: sanitizeEngineerForAdmin(saved) });
+        return sendJson(res, 200, { ok: true, updated: Boolean(existing), engineer: sanitizeEngineerForAdmin(saved) });
       }
 
       if (action === 'delete_engineer') {

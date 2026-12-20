@@ -80,6 +80,9 @@ function sanitizeEngineerForVendor(eng) {
     loginId: String(eng.loginId || normalizeEngineerLoginId(eng.phone || '')),
     city: String(eng.city || '').trim(),
     specialty: String(eng.specialty || 'Laptop & Desktop Repair').trim(),
+    designation: String(eng.designation || '').trim(),
+    experience: String(eng.experience || '').trim(),
+    serviceArea: String(eng.serviceArea || '').trim(),
     active: eng.active !== false
   };
 }
@@ -367,6 +370,16 @@ function projectVendorTask(booking, options = {}) {
     vendorAcceptedAt: String(b.vendorAcceptedAt || ''),
     needsAcceptance: Boolean(b.assignedEngineerId && !b.vendorAcceptedAt && !['Completed', 'Cancelled'].includes(b.status))
   };
+
+  // Direct Call & WhatsApp quick action links for the assigned engineer on active bookings only
+  // (never exposed on Completed/Cancelled tasks; keeps raw customerPhone / customerEmail out of payload)
+  const isClosedTask = isCompleted || b.status === 'Cancelled';
+  const rawDial = normalizeEngineerLoginId(b.customerPhone || b.customerPhoneE164 || b.customerWhatsapp || '');
+  if (!isClosedTask && rawDial.length === 10 && options.includeContactActions !== false) {
+    const waText = `Hello ${projected.customerName}, I am the Fixfly service engineer assigned to your booking ${projected.bookingCode} (${projected.deviceSummary}).`;
+    projected.contactCallUrl = `tel:+91${rawDial}`;
+    projected.contactWhatsappUrl = `https://wa.me/91${rawDial}?text=${encodeURIComponent(waText)}`;
+  }
 
   // Financial breakdown is only returned when explicitly requested for Completed task / Earning Details
   if (isCompleted && options.includeCompletedFinancials !== false) {

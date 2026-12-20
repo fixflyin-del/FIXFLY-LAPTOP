@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261220a';
+  const VENDOR_PORTAL_VERSION = '20261220b';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -422,66 +422,8 @@
       .replace(/'/g, '&#39;');
   }
 
-  function formatInlineRichNote(text) {
-    return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-extrabold text-indigo-950">$1</strong>');
-  }
-
-  function renderRichAdminNoteHtml(rawNote) {
-    const normalized = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-    if (!normalized) return '';
-    const lines = normalized.split('\n');
-    const blocks = [];
-    let listItems = [];
-
-    const flushList = () => {
-      if (!listItems.length) return;
-      blocks.push(`<ul class="space-y-1.5 pl-0.5">${listItems.map(item => (
-        `<li class="flex items-start gap-2 text-xs text-slate-800 leading-relaxed min-w-0">` +
-        `<span class="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0"></span>` +
-        `<span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(item)}</span>` +
-        `</li>`
-      )).join('')}</ul>`);
-      listItems = [];
-    };
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) {
-        flushList();
-        blocks.push('<div class="h-1.5"></div>');
-        continue;
-      }
-      const hMatch = line.match(/^#{1,3}\s+(.+)$/);
-      if (hMatch) {
-        flushList();
-        blocks.push(
-          `<div class="flex items-center gap-2 pt-1.5 first:pt-0">` +
-          `<span class="w-1 h-4 rounded-full bg-indigo-600 shrink-0"></span>` +
-          `<h4 class="text-xs font-extrabold uppercase tracking-wide text-indigo-900 min-w-0 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(hMatch[1])}</h4>` +
-          `</div>`
-        );
-        continue;
-      }
-      const bMatch = line.match(/^[-*•]\s+(.+)$/);
-      if (bMatch) {
-        listItems.push(bMatch[1]);
-        continue;
-      }
-      flushList();
-      blocks.push(`<p class="text-xs font-semibold text-slate-800 leading-relaxed break-words [overflow-wrap:anywhere]">${formatInlineRichNote(line)}</p>`);
-    }
-    flushList();
-    return `<div class="space-y-1.5 min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">${blocks.join('')}</div>`;
-  }
-
-  function stripRichNoteMarkdown(rawNote) {
-    return String(rawNote || '')
-      .replace(/\r\n/g, '\n')
-      .replace(/^#{1,3}\s+/gm, '')
-      .replace(/^[-*•]\s+/gm, '• ')
-      .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-      .replace(/\n+/g, ' ')
-      .trim();
+  function renderPlainAdminNoteText(rawNote) {
+    return String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   }
 
   function inr(num) {
@@ -2022,8 +1964,8 @@
           </div>
 
           ${t.adminAssignmentNote && t.status !== 'Completed' && t.status !== 'Cancelled' ? `
-            <div class="bg-gradient-to-r from-indigo-50 via-blue-50 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 rounded-xl px-3 py-2 text-[11px] text-indigo-950 font-semibold line-clamp-2 overflow-hidden break-words [overflow-wrap:anywhere]">
-              📌 Admin Note: ${esc(stripRichNoteMarkdown(t.adminAssignmentNote))}
+            <div class="bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600 rounded-xl px-3 py-2 text-[11px] text-rose-600 font-bold line-clamp-2 overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              📌 Admin Note: ${esc(renderPlainAdminNoteText(t.adminAssignmentNote))}
             </div>
           ` : ''}
 
@@ -2468,112 +2410,90 @@
     const items = Array.isArray(t.items) ? t.items : [];
     const mapsQuery = String(t.customerAddress || '').trim();
     const mapsHref = mapsQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}` : '';
-    const richAdminNoteHtml = t.adminAssignmentNote ? renderRichAdminNoteHtml(t.adminAssignmentNote) : '';
+    const adminNoteText = renderPlainAdminNoteText(t.adminAssignmentNote);
+    const callUrl = String(t.contactCallUrl || '').trim();
+    const waUrl = String(t.contactWhatsappUrl || '').trim();
+    const hasContactButtons = Boolean(callUrl || waUrl);
 
     return `
       ${renderHeader(t.bookingCode || 'Task Details', t.status, true)}
-      <main class="max-w-2xl w-full mx-auto px-4 py-4 space-y-4 safe-bottom flex-1 overflow-x-hidden">
-        <!-- Hero Customer & Device Gradient Banner (Strictly Zero Phone/Email/WhatsApp) -->
-        <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1F3A] via-[#123A6F] to-[#087CD6] text-white p-5 shadow-xl shadow-brandNavy/15 space-y-3">
-          <div class="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full bg-brandSky/25 blur-2xl"></div>
-          <div class="pointer-events-none absolute -bottom-10 -left-10 w-32 h-32 rounded-full bg-indigo-400/20 blur-2xl"></div>
-          <div class="relative flex flex-wrap items-center justify-between gap-2">
-            <span class="text-[11px] font-mono font-extrabold tracking-wide bg-white/15 border border-white/25 backdrop-blur-xs text-white px-3 py-1 rounded-xl">${esc(t.bookingCode)}</span>
-            <div class="bg-white/95 rounded-full p-0.5 shadow-sm">${statusBadgeHtml(t.status)}</div>
+      <main class="max-w-2xl w-full mx-auto px-3.5 py-3.5 space-y-3 safe-bottom flex-1 overflow-x-hidden">
+        <!-- Compact Single Booking Details Card -->
+        <section class="bg-white rounded-3xl border border-slate-200/90 shadow-md overflow-hidden">
+          <!-- Compact Navy-to-Blue Header -->
+          <div class="bg-gradient-to-r from-[#0B1F3A] via-[#123A6F] to-[#087CD6] text-white px-4 py-3.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-[11px] font-mono font-extrabold bg-white/15 border border-white/25 px-2.5 py-0.5 rounded-lg">${esc(t.bookingCode)}</span>
+              <div class="bg-white/95 rounded-full p-0.5 shadow-xs">${statusBadgeHtml(t.status)}</div>
+            </div>
+            <div class="min-w-0">
+              <h2 class="text-lg font-extrabold font-heading leading-tight break-words [overflow-wrap:anywhere]">${esc(t.customerName)}</h2>
+              <p class="text-[11px] font-semibold text-sky-100 mt-0.5 break-words [overflow-wrap:anywhere]">💻 ${esc(t.deviceSummary || t.deviceCategory || 'Device')}${t.serviceType ? ' • ' + esc(t.serviceType) : ''}</p>
+            </div>
           </div>
-          <div class="relative min-w-0 space-y-1.5">
-            <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-sky-200">Customer Name</p>
-            <h2 class="text-2xl font-extrabold font-heading leading-tight break-words [overflow-wrap:anywhere]">${esc(t.customerName)}</h2>
-            <div class="flex flex-wrap gap-1.5 pt-1">
-              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-[11px] font-bold text-white break-words [overflow-wrap:anywhere]">
-                <span>💻</span><span>${esc(t.deviceSummary || t.deviceCategory || 'Device')}</span>
-              </span>
-              ${t.serviceType ? `
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-400/20 border border-sky-300/30 text-[11px] font-bold text-sky-100 break-words [overflow-wrap:anywhere]">
-                  <span>🛠</span><span>${esc(t.serviceType)}</span>
-                </span>
+
+          <!-- Direct Call & WhatsApp Buttons -->
+          ${hasContactButtons ? `
+            <div class="px-4 py-2.5 bg-slate-50/90 border-b border-slate-100 grid grid-cols-${callUrl && waUrl ? '2' : '1'} gap-2">
+              ${callUrl ? `
+                <a href="${esc(callUrl)}" id="vt-direct-call-btn" class="vendor-card-tap py-2.5 px-3 rounded-xl bg-brandBlue hover:bg-blue-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm">
+                  <span>📞</span><span>Call Customer</span>
+                </a>
+              ` : ''}
+              ${waUrl ? `
+                <a href="${esc(waUrl)}" target="_blank" rel="noopener" id="vt-direct-wa-btn" class="vendor-card-tap py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm">
+                  <span>💬</span><span>WhatsApp</span>
+                </a>
               ` : ''}
             </div>
-          </div>
-        </section>
+          ` : ''}
 
-        <!-- Colorful Structured Detail Cards -->
-        <section class="space-y-2.5">
-          <!-- Issue Description (Amber Accent) -->
-          <div class="bg-white rounded-2xl border border-amber-200/80 border-l-4 border-l-amber-500 p-4 shadow-sm overflow-hidden">
-            <div class="flex items-start gap-3 min-w-0">
-              <div class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center text-base shrink-0">🛠️</div>
+          <!-- Compact Unified Booking Info Rows -->
+          <div class="px-4 py-3 divide-y divide-slate-100 text-xs">
+            <div class="py-2 first:pt-0 min-w-0">
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Issue</span>
+              <p class="font-bold text-slate-900 mt-0.5 leading-snug break-words [overflow-wrap:anywhere]">${esc(t.issueDescription || 'General service / inspection')}</p>
+            </div>
+
+            <div class="py-2 min-w-0 flex items-start justify-between gap-2.5">
               <div class="min-w-0 flex-1">
-                <p class="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">Issue Description</p>
-                <p class="text-sm font-bold text-slate-900 mt-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.issueDescription || 'General service / inspection')}</p>
+                <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Address</span>
+                <p class="font-semibold text-slate-800 mt-0.5 leading-snug break-words [overflow-wrap:anywhere]">📍 ${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
               </div>
+              ${mapsHref ? `
+                <a href="${esc(mapsHref)}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold shrink-0 whitespace-nowrap self-center">🗺 Maps</a>
+              ` : ''}
+            </div>
+
+            <div class="py-2 last:pb-0 min-w-0">
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Schedule</span>
+              <p class="font-bold text-indigo-900 mt-0.5 break-words [overflow-wrap:anywhere]">🗓 ${esc(t.visitDateLabel || 'Flexible / Earliest')}${t.visitTime ? ' • ' + esc(t.visitTime) : ''}</p>
             </div>
           </div>
 
-          <!-- Visit Address (Emerald Accent + Maps Action) -->
-          <div class="bg-white rounded-2xl border border-emerald-200/80 border-l-4 border-l-emerald-500 p-4 shadow-sm overflow-hidden">
-            <div class="flex items-start gap-3 min-w-0">
-              <div class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center text-base shrink-0">📍</div>
-              <div class="min-w-0 flex-1 space-y-2">
-                <div>
-                  <p class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Visit Address</p>
-                  <p class="text-sm font-bold text-slate-900 mt-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
-                </div>
-                ${mapsHref ? `
-                  <a href="${esc(mapsHref)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm transition active:scale-95">
-                    <span>🗺 Open in Google Maps</span>
-                    <span>→</span>
-                  </a>
-                ` : ''}
-              </div>
+          <!-- Red Admin Note (Plain text with line breaks, strictly inside border) -->
+          ${adminNoteText ? `
+            <div class="mx-4 mb-3.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600 px-3 py-2.5 overflow-hidden min-w-0">
+              <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700 mb-0.5">📌 Admin Note</p>
+              <p class="text-xs font-bold text-rose-600 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">${esc(adminNoteText)}</p>
             </div>
-          </div>
+          ` : ''}
 
-          <!-- Scheduled Visit (Indigo Accent) -->
-          <div class="bg-white rounded-2xl border border-indigo-200/80 border-l-4 border-l-indigo-500 p-4 shadow-sm overflow-hidden">
-            <div class="flex items-start gap-3 min-w-0">
-              <div class="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center text-base shrink-0">🗓️</div>
-              <div class="min-w-0 flex-1">
-                <p class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">Scheduled Visit</p>
-                <div class="flex flex-wrap items-center gap-2 mt-1">
-                  <span class="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-900">${esc(t.visitDateLabel || 'Flexible / Earliest')}</span>
-                  ${t.visitTime ? `<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-xs font-extrabold text-brandBlue">⏰ ${esc(t.visitTime)}</span>` : ''}
-                </div>
-              </div>
+          ${t.rescheduleNote && t.status === 'Rescheduled' ? `
+            <div class="mx-4 mb-3.5 rounded-xl bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 px-3 py-2 overflow-hidden min-w-0 text-xs">
+              <p class="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">🕒 Reschedule Reason</p>
+              <p class="font-bold text-amber-950 mt-0.5 break-words [overflow-wrap:anywhere]">${esc(t.rescheduleNote)}</p>
             </div>
-          </div>
+          ` : ''}
+
+          ${t.status === 'Cancelled' && t.cancellationReason ? `
+            <div class="mx-4 mb-3.5 rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-rose-500 px-3 py-2 overflow-hidden min-w-0 text-xs space-y-0.5">
+              <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">✕ Cancellation Reason</p>
+              <p class="font-bold text-rose-950 break-words [overflow-wrap:anywhere]">${esc(t.cancellationReason)}</p>
+              ${t.cancellationCustomerNote ? `<p class="text-[11px] text-rose-700 break-words [overflow-wrap:anywhere]">Customer Note: ${esc(t.cancellationCustomerNote)}</p>` : ''}
+            </div>
+          ` : ''}
         </section>
-
-        <!-- Rich Admin Instruction Card (Headings + Bullets + Bold + Line Breaks + Overflow-Safe) -->
-        ${richAdminNoteHtml ? `
-          <section class="rounded-3xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 p-4 shadow-sm overflow-hidden space-y-2.5">
-            <div class="flex items-center justify-between gap-2 pb-2 border-b border-indigo-200/70">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-7 h-7 rounded-xl bg-gradient-to-br from-indigo-600 to-brandBlue text-white flex items-center justify-center text-xs font-extrabold shrink-0 shadow-xs">📌</span>
-                <p class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-900 truncate">Admin Instruction</p>
-              </div>
-              <span class="px-2 py-0.5 rounded-full bg-white/90 border border-indigo-200 text-[9px] font-extrabold uppercase tracking-wider text-indigo-700 shrink-0">Important</span>
-            </div>
-            <div class="min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">
-              ${richAdminNoteHtml}
-            </div>
-          </section>
-        ` : ''}
-
-        ${t.rescheduleNote && t.status === 'Rescheduled' ? `
-          <section class="bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 rounded-2xl p-4 text-xs overflow-hidden space-y-1">
-            <p class="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">🕒 Reschedule Reason</p>
-            <p class="font-bold text-amber-950 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.rescheduleNote)}</p>
-          </section>
-        ` : ''}
-
-        ${t.status === 'Cancelled' && t.cancellationReason ? `
-          <section class="bg-rose-50 border border-rose-200 border-l-4 border-l-rose-500 rounded-2xl p-4 text-xs overflow-hidden space-y-1">
-            <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">✕ Cancellation Reason</p>
-            <p class="font-bold text-rose-950 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.cancellationReason)}</p>
-            ${t.cancellationCustomerNote ? `<p class="text-[11px] text-rose-700 break-words [overflow-wrap:anywhere]">Customer Note: ${esc(t.cancellationCustomerNote)}</p>` : ''}
-          </section>
-        ` : ''}
 
         <!-- Action Buttons (Accept Task + Complete / Reschedule / Cancel) -->
         ${canAct ? `

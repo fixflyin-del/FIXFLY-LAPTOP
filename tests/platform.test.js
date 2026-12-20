@@ -4563,9 +4563,9 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorApi.includes('rawImages.length > 5'), 'api/vendor.js must allow up to 5 reschedule images');
 
   // 2) Portal version sync
-  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220a'"));
-  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220a'"));
-  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220a'));
+  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220b'"));
+  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220b'"));
+  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220b'));
 
   // 3) Vendor forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader
   assert.ok(vendorJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Vendor Complete modal must have emerald/teal gradient header');
@@ -4593,9 +4593,11 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorManifest.includes('androidx.core.content.FileProvider') && adminManifest.includes('androidx.core.content.FileProvider'), 'Both manifests must register FileProvider');
 });
 
-test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Rich Admin Note Editor & Redesigned Vendor Task Detail', async () => {
+test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Plain Red Admin Note, Compact Vendor Task View & Full Engineer Edit Modal', async () => {
   const notifJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'notifications.js'), 'utf8');
   const bookingsApi = fs.readFileSync(path.join(ROOT, 'api', 'bookings.js'), 'utf8');
+  const adminApi = fs.readFileSync(path.join(ROOT, 'api', 'admin.js'), 'utf8');
+  const earningsJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'vendorEarnings.js'), 'utf8');
   const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
   const vendorApi = fs.readFileSync(path.join(ROOT, 'api', 'vendor.js'), 'utf8');
   const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
@@ -4606,37 +4608,48 @@ test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Ric
   const receiverKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorPollReceiver.kt'), 'utf8');
   const mainKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
 
-  // 1) Attractive assignment email with View Task button & rich note formatting
-  assert.ok(notifJs.includes('function renderRichAdminNoteEmailHtml('), 'notifications.js must format rich admin notes for email');
+  // 1) Attractive assignment email with View Task button & plain red overflow-safe note
+  assert.ok(notifJs.includes('function renderPlainAdminNoteEmailHtml('), 'notifications.js must render plain admin notes for email');
+  assert.ok(!notifJs.includes('function renderRichAdminNoteEmailHtml('), 'notifications.js must remove markdown rich note renderer');
+  assert.ok(notifJs.includes('color:#DC2626;line-height:1.55;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;'), 'Email admin note must be red with strict overflow wrapping');
   assert.ok(notifJs.includes('View Task &amp; Open App') || notifJs.includes('View Task & Open App'), 'Assignment email must feature prominent View Task CTA');
-  assert.ok(notifJs.includes('overflow-wrap:anywhere'), 'Assignment email must prevent long unbroken note overflow');
-  assert.ok(bookingsApi.includes('slice(0, 1500)'), 'bookings.js must allow up to 1500 chars for multi-line rich admin notes');
+  assert.ok(bookingsApi.includes('slice(0, 1500)'), 'bookings.js must allow up to 1500 chars for multi-line admin notes');
 
-  // 2) Admin rich note editor with heading/bullet/bold/newline toolbar & live preview
-  assert.ok(adminJs.includes('function renderRichAdminNoteHtml(') && adminJs.includes('function renderAdminNoteEditorHtml('), 'Admin JS must provide rich note editor and renderer');
-  assert.ok(adminJs.includes('function insertAdminNoteSnippet(') && adminJs.includes('function updateAdminNotePreview('), 'Admin JS must support toolbar insertion and live preview');
-  assert.ok(adminJs.includes("renderAdminNoteEditorHtml('td-assign-note'") && adminJs.includes("renderAdminNoteEditorHtml('reopen-assign-note'"), 'Both task assign and reopen forms must use the rich note editor');
+  // 2) Admin simple red note editor (no heading/bullet/bold toolbar or live preview)
+  assert.ok(adminJs.includes('function renderAdminNoteBoxHtml(') && adminJs.includes('function renderSimpleAdminNoteInputHtml('), 'Admin JS must provide plain red note box and input');
+  assert.ok(!adminJs.includes('insertAdminNoteSnippet') && !adminJs.includes('updateAdminNotePreview') && !adminJs.includes('renderRichAdminNoteHtml'), 'Admin JS must remove heading/bullet/preview note toolbar helpers');
+  assert.ok(adminJs.includes("renderSimpleAdminNoteInputHtml('td-assign-note'") && adminJs.includes("renderSimpleAdminNoteInputHtml('reopen-assign-note'"), 'Both task assign and reopen forms must use the simple red note input');
   assert.ok(adminJs.includes('15s Ring Alert Sent'), 'Admin UI must reflect 15s alert instead of continuous ringing');
 
-  // 3) Vendor redesigned task detail view & strict overflow protection
-  assert.ok(vendorJs.includes('function renderRichAdminNoteHtml(') && vendorJs.includes('[overflow-wrap:anywhere]'), 'Vendor JS must wrap long unbroken words safely');
-  assert.ok(vendorJs.includes('Open in Google Maps') && vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render hero gradient card and Google Maps action');
-  assert.ok(vendorJs.includes('border-l-amber-500') && vendorJs.includes('border-l-emerald-500') && vendorJs.includes('border-l-indigo-500'), 'Vendor task detail must use colorful left-accent cards for Issue, Address, and Schedule');
+  // 3) Vendor compact single booking card, Call/WhatsApp buttons, plain red overflow-safe Admin Note
+  assert.ok(vendorJs.includes('function renderPlainAdminNoteText(') && !vendorJs.includes('renderRichAdminNoteHtml'), 'Vendor JS must use plain admin note renderer');
+  assert.ok(vendorJs.includes('id="vt-direct-call-btn"') && vendorJs.includes('id="vt-direct-wa-btn"') && vendorJs.includes('Call Customer') && vendorJs.includes('WhatsApp'), 'Vendor task detail must include direct Call and WhatsApp buttons');
+  assert.ok(vendorJs.includes('🗺 Maps') && vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render compact hero header and Maps action pill');
+  assert.ok(vendorJs.includes('bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600') && vendorJs.includes('text-rose-600 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]'), 'Vendor admin note must be red and wrap cleanly inside its border');
+  assert.ok(earningsJs.includes('contactCallUrl') && earningsJs.includes('contactWhatsappUrl'), 'projectVendorTask must expose direct Call and WhatsApp URLs without leaking raw phone/email');
 
-  // 4) Strict 15-second non-repeating ringtone on Web & Android
+  // 4) Full Engineer Edit Modal & API fields in Admin
+  for (const field of ['whatsappNumber', 'designation', 'experience', 'serviceArea', 'address', 'joinedDate', 'notes']) {
+    assert.ok(adminApi.includes(field), `api/admin.js save_engineer must handle ${field}`);
+  }
+  for (const idToken of ['openEngineerModal', 'eng-designation', 'eng-whatsapp', 'eng-experience', 'eng-service-area', 'eng-address', 'eng-joined-date', 'eng-notes', 'generateRandomEngineerPin', 'openDeleteEngineerModal', 'filterEngineersList']) {
+    assert.ok(adminJs.includes(idToken), `fixfly-admin.js must include ${idToken} for full engineer editing`);
+  }
+
+  // 5) Strict 15-second non-repeating ringtone on Web & Android
   assert.ok(vendorJs.includes('TASK_RING_DURATION_MS = 15000') && vendorJs.includes('lastRungWebSignalVersion'), 'Vendor web ringtone must stop after 15s and avoid re-ringing the same signal');
   assert.ok(ringKt.includes('MAX_RING_DURATION_MS = 15_000L') && ringKt.includes('persistentUntilAccepted: Boolean = false'), 'VendorRingManager must default to non-persistent 15s ringtone');
   assert.ok(!serviceKt.includes('persistentUntilAccepted = true') && !serviceKt.includes('!VendorRingManager.isRinging.value'), 'VendorAlertMonitorService must never loop continuously or re-ring after 15s stop');
   assert.ok(!receiverKt.includes('|| !VendorRingManager.isRinging.value'), 'VendorPollReceiver must only ring once per fresh signalVersion');
   assert.ok(mainKt.includes('durationMs = 15_000L'), 'VendorMainActivity testRing must use 15s duration');
 
-  // 5) Free-tier quota optimizations (100+ users/vendors safe)
+  // 6) Free-tier quota optimizations (100+ users/vendors safe)
   assert.ok(dbJs.includes('STATIC_CACHE_TTL_MS = 1800000') && dbJs.includes('OPERATIONAL_CACHE_TTL_MS = 300000') && dbJs.includes('SIGNAL_CACHE_TTL_MS = 180000'), 'db.js cache TTLs must be tuned for Spark free quota');
   assert.ok(vendorApi.includes("cacheControl: 'private, max-age=120'"), 'Ping API must cache client-side for 120s');
   assert.ok(receiverKt.includes('POLL_INTERVAL_MS = 300_000L') && receiverKt.includes('NIGHT_POLL_INTERVAL_MS = 900_000L'), 'VendorPollReceiver must use 5m day / 15m night polling');
   assert.ok(vendorJs.includes('WEB_PING_INTERVAL_MS = 180000') && vendorJs.includes('MIN_PING_GAP_MS = 120000'), 'Vendor web ping must use 3m interval / 2m gap');
 
-  // 6) Byte-for-byte asset sync & zero PWA wording in Vendor files
+  // 7) Byte-for-byte asset sync & zero PWA wording in Vendor files
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), vendorHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);

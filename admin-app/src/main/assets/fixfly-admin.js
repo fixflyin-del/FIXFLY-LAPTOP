@@ -104,137 +104,23 @@
       .replace(/'/g, '&#39;');
   }
 
-  function formatInlineRichNote(text) {
-    return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-extrabold text-indigo-950">$1</strong>');
-  }
-
-  function renderRichAdminNoteHtml(rawNote) {
-    const normalized = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-    if (!normalized) return '';
-    const lines = normalized.split('\n');
-    const blocks = [];
-    let listItems = [];
-
-    const flushList = () => {
-      if (!listItems.length) return;
-      blocks.push(`<ul class="space-y-1 pl-1">${listItems.map(item => (
-        `<li class="flex items-start gap-2 text-xs text-slate-800 leading-relaxed min-w-0">` +
-        `<span class="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0"></span>` +
-        `<span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(item)}</span>` +
-        `</li>`
-      )).join('')}</ul>`);
-      listItems = [];
-    };
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) {
-        flushList();
-        blocks.push('<div class="h-1.5"></div>');
-        continue;
-      }
-      const hMatch = line.match(/^#{1,3}\s+(.+)$/);
-      if (hMatch) {
-        flushList();
-        blocks.push(
-          `<div class="flex items-center gap-1.5 pt-1 first:pt-0">` +
-          `<span class="w-1 h-3.5 rounded-full bg-indigo-600 shrink-0"></span>` +
-          `<h4 class="text-xs font-extrabold uppercase tracking-wide text-indigo-900 break-words [overflow-wrap:anywhere] min-w-0">${formatInlineRichNote(hMatch[1])}</h4>` +
-          `</div>`
-        );
-        continue;
-      }
-      const bMatch = line.match(/^[-*•]\s+(.+)$/);
-      if (bMatch) {
-        listItems.push(bMatch[1]);
-        continue;
-      }
-      flushList();
-      blocks.push(`<p class="text-xs font-medium text-slate-800 leading-relaxed break-words [overflow-wrap:anywhere]">${formatInlineRichNote(line)}</p>`);
-    }
-    flushList();
-    return `<div class="space-y-1.5 min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">${blocks.join('')}</div>`;
-  }
-
-  function renderAdminNoteEditorHtml(inputId, previewId, initialValue, placeholder) {
-    const val = String(initialValue || '');
-    const previewHtml = renderRichAdminNoteHtml(val);
-    const hasVal = val.trim().length > 0;
+  function renderAdminNoteBoxHtml(rawNote, label = 'Admin Note') {
+    const clean = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!clean) return '';
     return `
-      <div class="rounded-2xl border border-indigo-200 bg-indigo-50/40 overflow-hidden space-y-0">
-        <div class="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 bg-gradient-to-r from-indigo-600 to-brandBlue text-white">
-          <span class="text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1">
-            <span>📌</span><span>Engineer Note Editor</span>
-          </span>
-          <div class="flex flex-wrap items-center gap-1">
-            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','heading')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert heading">+ Heading</button>
-            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','bullet')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert bullet point">+ Bullet</button>
-            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','bold')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert bold text">B</button>
-            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','newline')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert line break">↵ Line</button>
-          </div>
-        </div>
-        <div class="p-2.5 space-y-2 bg-white">
-          <textarea id="${esc(inputId)}" rows="3" maxlength="1500" oninput="FixflyAdmin.updateAdminNotePreview('${esc(inputId)}','${esc(previewId)}')" placeholder="${esc(placeholder || '# Parts to Carry\n- Thermal paste\n- **Original charger tester**')}" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-xl px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none resize-y break-words [overflow-wrap:anywhere] transition">${esc(val)}</textarea>
-          <p class="text-[10px] text-slate-500 leading-snug">Tip: Use <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700"># Heading</code>, <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700">- Bullet</code>, <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700">**Bold**</code>, and Enter for new line.</p>
-          <div id="${esc(previewId)}" class="${hasVal ? '' : 'hidden '}rounded-xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200/80 border-l-4 border-l-indigo-600 p-2.5 overflow-hidden">
-            <div class="text-[9px] font-extrabold uppercase tracking-wider text-indigo-700 mb-1.5 flex items-center gap-1">
-              <span>👁 Live Vendor Preview</span>
-            </div>
-            <div class="note-preview-body min-w-0">${previewHtml}</div>
-          </div>
-        </div>
+      <div class="rounded-xl bg-rose-50 border border-rose-200 border-l-4 border-l-rose-600 px-3 py-2.5 overflow-hidden min-w-0">
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700 mb-1">📌 ${esc(label)}</div>
+        <p class="text-xs font-bold text-rose-600 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">${esc(clean)}</p>
       </div>`;
   }
 
-  function updateAdminNotePreview(inputId, previewId) {
-    const input = document.getElementById(inputId);
-    const preview = document.getElementById(previewId);
-    if (!input || !preview) return;
-    const html = renderRichAdminNoteHtml(input.value);
-    const body = preview.querySelector('.note-preview-body');
-    if (html && body) {
-      body.innerHTML = html;
-      preview.classList.remove('hidden');
-    } else {
-      preview.classList.add('hidden');
-      if (body) body.innerHTML = '';
-    }
-  }
-
-  function insertAdminNoteSnippet(inputId, previewId, type) {
-    const input = document.getElementById(inputId);
-    if (!input) return;
-    const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
-    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
-    const before = input.value.slice(0, start);
-    const selected = input.value.slice(start, end);
-    const after = input.value.slice(end);
-    const needsLeadNewline = before.length > 0 && !before.endsWith('\n');
-
-    let insertText = '';
-    let cursorOffset = 0;
-    if (type === 'heading') {
-      insertText = (needsLeadNewline ? '\n' : '') + '# ' + (selected || 'Heading Title') + '\n';
-      cursorOffset = insertText.length;
-    } else if (type === 'bullet') {
-      insertText = (needsLeadNewline ? '\n' : '') + '- ' + (selected || 'Instruction point');
-      cursorOffset = insertText.length;
-    } else if (type === 'bold') {
-      const inner = selected || 'Important';
-      insertText = '**' + inner + '**';
-      cursorOffset = insertText.length;
-    } else {
-      insertText = '\n';
-      cursorOffset = 1;
-    }
-
-    input.value = (before + insertText + after).slice(0, 1500);
-    input.focus();
-    try {
-      const pos = Math.min(start + cursorOffset, input.value.length);
-      input.setSelectionRange(pos, pos);
-    } catch (_) {}
-    updateAdminNotePreview(inputId, previewId);
+  function renderSimpleAdminNoteInputHtml(inputId, initialValue, placeholder) {
+    const val = String(initialValue || '');
+    return `
+      <div class="space-y-1">
+        <label for="${esc(inputId)}" class="block text-[11px] font-extrabold text-rose-700">📌 Admin Note for Engineer <span class="text-slate-400 font-normal">(Shown in Red)</span></label>
+        <textarea id="${esc(inputId)}" rows="3" maxlength="1500" placeholder="${esc(placeholder || 'Write instructions for engineer...')}" class="w-full bg-rose-50/40 focus:bg-white border border-rose-200 focus:border-rose-500 rounded-xl px-3 py-2 text-xs font-semibold leading-relaxed text-rose-700 placeholder:text-rose-300 outline-none resize-y break-words [overflow-wrap:anywhere] transition">${esc(val)}</textarea>
+      </div>`;
   }
 
   function formatInr(amount) {
@@ -2529,13 +2415,7 @@
           <div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
         </div>
 
-        ${b.adminAssignmentNote ? `
-          <div class="rounded-2xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 p-3 overflow-hidden space-y-1.5">
-            <div class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1">
-              <span>📌</span><span>Current Engineer Instruction</span>
-            </div>
-            ${renderRichAdminNoteHtml(b.adminAssignmentNote)}
-          </div>` : ''}
+        ${b.adminAssignmentNote ? renderAdminNoteBoxHtml(b.adminAssignmentNote, 'Current Engineer Note') : ''}
 
         ${(ns.whatsappFallbackUrl || ns.trackingUrl) ? `
           <div class="flex gap-2">
@@ -2554,11 +2434,14 @@
             <div class="space-y-2 pt-1.5 border-t border-slate-100">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-[11px] font-bold text-slate-600">Assign Engineer (Auto-Email + 15s Ring)</span>
-                ${b.assignedEngineerId ? (
-                  b.vendorAcceptedAt
-                    ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Accepted by Engineer</span>`
-                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">🔔 15s Ring Alert Sent • Pending Accept</span>`
-                ) : ''}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  ${b.assignedEngineerId ? (
+                    b.vendorAcceptedAt
+                      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Accepted by Engineer</span>`
+                      : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">🔔 15s Ring Alert Sent • Pending Accept</span>`
+                  ) : ''}
+                  ${b.assignedEngineerId ? `<button type="button" onclick="FixflyAdmin.openEngineerModal('${esc(b.assignedEngineerId)}')" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer">✏️ Edit Engineer</button>` : ''}
+                </div>
               </div>
               <div class="flex gap-1.5">
                 <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs min-w-0">
@@ -2567,7 +2450,7 @@
                 </select>
                 <button type="button" id="td-assign-save-btn" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs cursor-pointer shrink-0">Assign &amp; Notify</button>
               </div>
-              ${renderAdminNoteEditorHtml('td-assign-note', 'td-assign-note-preview', b.adminAssignmentNote || '', '# Parts / Instructions\n- Carry spare SSD & thermal paste\n- **Verify warranty before billing**')}
+              ${renderSimpleAdminNoteInputHtml('td-assign-note', b.adminAssignmentNote || '', 'Write instructions for engineer (optional)...')}
             </div>
           </div>` : ''}
 
@@ -2678,10 +2561,15 @@
           <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 font-bold">✕</button>
         </div>
 
-        <div id="eng-assign-email-status" class="rounded-2xl border p-3.5 space-y-1 text-xs ${emailBannerCls}">
-          <div class="flex items-center gap-2 font-extrabold text-sm">
-            <span>${isSent ? '📧' : '⚠️'}</span>
-            <span>${esc(emailHeading)}</span>
+        <div id="eng-assign-email-status" class="rounded-2xl border p-3.5 space-y-1.5 text-xs ${emailBannerCls}">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 font-extrabold text-sm">
+              <span>${isSent ? '📧' : '⚠️'}</span>
+              <span>${esc(emailHeading)}</span>
+            </div>
+            ${(!isSent && n.emailStatus === 'skipped' && b.assignedEngineerId)
+              ? `<button type="button" onclick="FixflyAdmin.openEngineerModal('${esc(b.assignedEngineerId)}')" class="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 text-[10px] font-extrabold cursor-pointer shrink-0">✏️ Add Email</button>`
+              : ''}
           </div>
           <div class="text-[11px] leading-relaxed opacity-90">${esc(emailSubtext)}</div>
         </div>
@@ -2774,8 +2662,7 @@
             </select>
           </div>
           <div>
-            <label class="block font-bold text-slate-700 mb-1">Admin Assignment Note (Visible to Engineer)</label>
-            ${renderAdminNoteEditorHtml('reopen-assign-note', 'reopen-assign-note-preview', b.adminAssignmentNote || '', '# Revisit Instructions\n- Check previous repair\n- **Bring replacement part if needed**')}
+            ${renderSimpleAdminNoteInputHtml('reopen-assign-note', b.adminAssignmentNote || '', 'Instructions for engineer (optional)...')}
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Reopen Reason</label>
@@ -4169,119 +4056,455 @@
     } catch (e) { showToast(e.message, true); }
   }
 
-  function renderEngineersTab() {
-    const el = document.getElementById('ops-admin-content');
-    el.innerHTML = `
-      <div class="space-y-4">
-        ${backToMoreBar('Engineers & Staff')}
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div class="bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <h2 class="text-base font-extrabold text-brandNavy font-heading">Add / Edit Engineer</h2>
-            <p class="text-[11px] text-slate-500">Engineer logs into <strong>Fixfly Vendor App</strong> using their <strong>10-digit Mobile Number</strong> &amp; <strong>4-digit Numeric PIN</strong>. Task assignments are sent to their Email automatically.</p>
-            <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="space-y-3 text-xs">
-              <input type="hidden" id="eng-id">
-              <div><label class="block font-bold text-slate-700 mb-1">Full Name *</label><input type="text" id="eng-name" required class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Mobile Number (Vendor Login ID) *</label><input type="tel" id="eng-phone" inputmode="numeric" maxlength="10" required placeholder="e.g. 9876543210" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono"></div>
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Engineer Email <span class="text-slate-400 font-normal">(For task alert emails)</span></label>
-                <input type="email" id="eng-email" placeholder="engineer@example.com" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2">
-              </div>
-              <div>
-                <label class="block font-bold text-slate-700 mb-1">Vendor Login 4-Digit Numeric PIN <span id="eng-pwd-hint" class="text-slate-400 font-normal">(Required • 4 digits only)</span></label>
-                <input type="tel" id="eng-password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" oninput="this.value=this.value.replace(/\\D+/g,'').slice(0,4)" placeholder="e.g. 4589 (4 digits only)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-mono tracking-[0.35em] font-extrabold text-brandNavy">
-              </div>
-              <div><label class="block font-bold text-slate-700 mb-1">City</label><input type="text" id="eng-city" placeholder="Mumbai" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <div><label class="block font-bold text-slate-700 mb-1">Specialty</label><input type="text" id="eng-spec" placeholder="Laptop, MacBook & Gaming PC" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2"></div>
-              <label class="flex items-center gap-2 font-semibold"><input type="checkbox" id="eng-active" checked> Active technician (can login to Fixfly Vendor)</label>
-              <div class="flex gap-2">
-                <button type="submit" class="flex-1 bg-brandBlue text-white font-bold py-2.5 rounded-xl cursor-pointer">Save Engineer</button>
-                <button type="button" onclick="document.getElementById('ops-eng-form').reset(); document.getElementById('eng-id').value=''; const h=document.getElementById('eng-pwd-hint'); if(h) h.textContent='(Required • 4 digits only)';" class="px-3 bg-slate-100 text-slate-700 font-bold rounded-xl cursor-pointer">Reset</button>
-              </div>
-            </form>
-          </div>
+  function sanitizeEngPhone10(raw) {
+    let digits = String(raw || '').replace(/\D+/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+    else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+    return digits.slice(0, 10);
+  }
 
-          <div class="lg:col-span-2 bg-white rounded-3xl p-5 border border-slate-200 space-y-3">
-            <h2 class="text-base font-extrabold text-brandNavy font-heading">Engineers (${STATE.engineers.length})</h2>
-            ${STATE.engineers.length === 0
-              ? '<div class="text-xs text-slate-500 py-4">No engineers added yet.</div>'
-              : `<div class="space-y-2.5">${STATE.engineers.map(e => `
-                  <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div class="space-y-0.5">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="font-bold text-brandNavy">${esc(e.name)}</span>
-                        <span class="text-slate-500 font-normal">(${esc(e.city || 'Mumbai')})</span>
-                        ${e.active !== false
-                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Active</span>'
-                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">Inactive</span>'}
-                        ${e.hasCredentials
-                          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-brandBlue border border-blue-200">🔑 4-Digit PIN Ready</span>'
-                          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Set 4-Digit PIN</span>'}
-                      </div>
-                      <div class="text-slate-600">${esc(e.specialty || 'Laptop Repair')} • Login ID: <strong class="font-mono text-brandNavy">${esc(e.loginId || e.phone || 'Not set')}</strong></div>
-                      ${e.email ? `<div class="text-[11px] text-slate-500">📧 ${esc(e.email)}</div>` : `<div class="text-[11px] text-amber-700">⚠️ Email not set — add email for auto assignment alerts</div>`}
-                    </div>
-                    <div class="flex gap-1.5">
-                      <button type="button" onclick="FixflyAdmin.editEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold cursor-pointer">Edit / PIN</button>
-                      <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer">Delete</button>
-                    </div>
-                  </div>`).join('')}</div>`}
+  function engInitials(name) {
+    const parts = String(name || 'FE').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'FE';
+    return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : (parts[0][1] || ''))).toUpperCase();
+  }
+
+  function renderEngineerCardHtml(e) {
+    const loginDigits = sanitizeEngPhone10(e.loginId || e.phone || '');
+    const waDigits = sanitizeEngPhone10(e.whatsappNumber || loginDigits);
+    const hasEmail = Boolean(String(e.email || '').trim());
+    const isActive = e.active !== false;
+    return `
+      <div data-eng-card="${esc(e.id)}" data-eng-search="${esc([e.name, e.phone, e.loginId, e.whatsappNumber, e.email, e.city, e.specialty, e.designation, e.serviceArea].filter(Boolean).join(' ').toLowerCase())}" class="bg-white rounded-3xl p-4 border ${isActive ? 'border-slate-200/90' : 'border-slate-200 opacity-85'} border-l-4 ${isActive ? (hasEmail ? 'border-l-brandBlue' : 'border-l-amber-500') : 'border-l-slate-400'} shadow-[0_6px_18px_rgba(11,31,58,0.05)] hover:shadow-md transition space-y-3 overflow-hidden">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-2xl ${isActive ? 'bg-gradient-to-br from-[#0B1F3A] via-[#123A6F] to-[#087CD6]' : 'bg-slate-400'} text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-xs font-heading">${esc(engInitials(e.name))}</div>
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <h3 class="text-sm font-extrabold text-brandNavy font-heading break-words [overflow-wrap:anywhere]">${esc(e.name || 'Engineer')}</h3>
+                ${isActive
+                  ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">● Active</span>'
+                  : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600 border border-slate-300">Inactive</span>'}
+              </div>
+              <p class="text-[11px] font-semibold text-slate-500 break-words [overflow-wrap:anywhere]">
+                ${e.designation ? `${esc(e.designation)} • ` : ''}${esc(e.city || 'Mumbai')}${e.experience ? ` • ${esc(e.experience)}` : ''}
+              </p>
+            </div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${e.hasCredentials ? 'bg-blue-50 text-brandBlue border border-blue-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+            ${e.hasCredentials ? '🔑 PIN Ready' : '⚠️ Set PIN'}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+          <div class="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 space-y-0.5 min-w-0">
+            <span class="text-[9px] font-extrabold uppercase tracking-wider text-slate-400 block">Mobile / Login ID</span>
+            <p class="font-mono font-extrabold text-brandNavy truncate">${esc(loginDigits || e.phone || 'Not set')}</p>
+            ${waDigits && waDigits !== loginDigits ? `<p class="text-[10px] text-emerald-700 font-semibold font-mono truncate">WA: ${esc(waDigits)}</p>` : ''}
+          </div>
+          <div class="rounded-xl ${hasEmail ? 'bg-emerald-50/70 border border-emerald-200/80' : 'bg-amber-50/80 border border-amber-200'} px-3 py-2 space-y-0.5 min-w-0">
+            <span class="text-[9px] font-extrabold uppercase tracking-wider ${hasEmail ? 'text-emerald-700' : 'text-amber-700'} block">Task Alert Email</span>
+            ${hasEmail
+              ? `<p class="font-bold text-emerald-950 break-words [overflow-wrap:anywhere]">📧 ${esc(e.email)}</p>`
+              : `<button type="button" onclick="FixflyAdmin.openEngineerModal('${esc(e.id)}')" class="text-left font-extrabold text-amber-900 hover:underline cursor-pointer">⚠️ Missing — Click to add email</button>`}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5 text-[10px]">
+          <span class="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200/80 text-indigo-800 font-bold break-words [overflow-wrap:anywhere]">🛠 ${esc(e.specialty || 'Laptop & Desktop Repair')}</span>
+          ${e.serviceArea ? `<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200/80 text-brandBlue font-bold break-words [overflow-wrap:anywhere]">🗺 ${esc(e.serviceArea)}</span>` : ''}
+          ${e.joinedDate ? `<span class="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 font-bold">📅 Joined ${esc(formatDate(e.joinedDate))}</span>` : ''}
+        </div>
+
+        ${(e.address || e.notes) ? `
+          <div class="space-y-1.5 text-[11px]">
+            ${e.address ? `<div class="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-slate-700 break-words [overflow-wrap:anywhere]"><strong class="text-slate-500">Address:</strong> ${esc(e.address)}</div>` : ''}
+            ${e.notes ? `<div class="rounded-xl bg-indigo-50/50 border border-indigo-100 px-3 py-2 text-indigo-950 break-words [overflow-wrap:anywhere]"><strong class="text-indigo-700">Note:</strong> ${esc(e.notes)}</div>` : ''}
+          </div>` : ''}
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div class="flex items-center gap-1.5">
+            ${loginDigits ? `<a href="tel:+91${esc(loginDigits)}" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-[11px] font-bold transition">📞 Call</a>` : ''}
+            ${waDigits ? `<a href="https://wa.me/91${esc(waDigits)}" target="_blank" rel="noopener" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold transition">💬 WA</a>` : ''}
+            <button type="button" onclick="FixflyAdmin.toggleEngineerActiveQuick('${esc(e.id)}')" class="px-2.5 py-2 rounded-xl ${isActive ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'} text-[11px] font-bold cursor-pointer transition">${isActive ? 'Disable' : 'Activate'}</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="FixflyAdmin.openEngineerModal('${esc(e.id)}')" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#087CD6] hover:opacity-95 text-white text-[11px] font-extrabold shadow-xs cursor-pointer transition active:scale-95">✏️ Edit Details</button>
+            <button type="button" onclick="FixflyAdmin.openDeleteEngineerModal('${esc(e.id)}')" aria-label="Delete Engineer" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[11px] font-bold cursor-pointer transition">🗑</button>
           </div>
         </div>
       </div>`;
   }
 
+  function renderEngineersTab() {
+    const el = document.getElementById('ops-admin-content');
+    const list = STATE.engineers || [];
+    const activeCount = list.filter(e => e.active !== false).length;
+    const emailReadyCount = list.filter(e => Boolean(String(e.email || '').trim())).length;
+    const pinReadyCount = list.filter(e => Boolean(e.hasCredentials)).length;
+    const missingEmailCount = list.length - emailReadyCount;
+
+    el.innerHTML = `
+      <div class="space-y-4">
+        ${backToMoreBar('Engineers & Staff')}
+
+        <!-- Summary Hero Header -->
+        <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1F3A] via-[#123A6F] to-[#087CD6] text-white p-5 shadow-lg space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-0.5 min-w-0">
+              <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-sky-200">Fixfly Vendor Team</p>
+              <h2 class="text-xl font-extrabold font-heading">Engineers &amp; Staff (${list.length})</h2>
+              <p class="text-[11px] text-sky-100/90">Manage full profile, email alerts, mobile Login ID, 4-digit PIN, skills &amp; status.</p>
+            </div>
+            <button type="button" id="eng-add-new-btn" onclick="FixflyAdmin.openEngineerModal('')" class="px-4 py-2.5 rounded-2xl bg-white hover:bg-sky-50 text-brandNavy font-extrabold text-xs shadow-md cursor-pointer transition active:scale-95 shrink-0">+ Add Engineer</button>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div class="rounded-2xl bg-white/12 border border-white/15 px-3 py-2">
+              <span class="text-[10px] text-sky-200 font-bold block">Total Team</span>
+              <strong class="text-lg font-extrabold font-heading">${list.length}</strong>
+            </div>
+            <div class="rounded-2xl bg-emerald-400/20 border border-emerald-300/25 px-3 py-2">
+              <span class="text-[10px] text-emerald-100 font-bold block">Active</span>
+              <strong class="text-lg font-extrabold font-heading">${activeCount}</strong>
+            </div>
+            <div class="rounded-2xl ${missingEmailCount > 0 ? 'bg-amber-400/25 border-amber-300/35' : 'bg-white/12 border-white/15'} px-3 py-2">
+              <span class="text-[10px] text-sky-100 font-bold block">Email Ready</span>
+              <strong class="text-lg font-extrabold font-heading">${emailReadyCount}/${list.length}</strong>
+            </div>
+            <div class="rounded-2xl bg-white/12 border border-white/15 px-3 py-2">
+              <span class="text-[10px] text-sky-200 font-bold block">PIN Set</span>
+              <strong class="text-lg font-extrabold font-heading">${pinReadyCount}/${list.length}</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Search Bar -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative flex-1 min-w-[200px]">
+            <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
+            <input type="search" id="eng-search-input" oninput="FixflyAdmin.filterEngineersList(this.value)" placeholder="Search engineer name, mobile, email, city, area..." class="w-full bg-white border border-slate-200 focus:border-brandBlue rounded-2xl pl-9 pr-3 py-2.5 text-xs outline-none shadow-2xs">
+          </div>
+        </div>
+
+        ${list.length === 0
+          ? `<div class="bg-white rounded-3xl p-8 border border-slate-200 text-center space-y-3">
+               <div class="text-3xl">👷</div>
+               <h3 class="text-base font-extrabold text-brandNavy font-heading">No Engineers Added Yet</h3>
+               <p class="text-xs text-slate-500">Add your first technician with email and 4-digit PIN to start assigning tasks.</p>
+               <button type="button" onclick="FixflyAdmin.openEngineerModal('')" class="px-5 py-2.5 rounded-2xl bg-brandBlue text-white text-xs font-extrabold cursor-pointer">+ Add First Engineer</button>
+             </div>`
+          : `<div id="eng-cards-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">${list.map(renderEngineerCardHtml).join('')}</div>
+             <div id="eng-search-empty" class="hidden bg-white rounded-3xl p-6 border border-slate-200 text-center text-xs text-slate-500">No engineers match your search.</div>`}
+      </div>`;
+  }
+
+  function filterEngineersList(rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const cards = Array.from(document.querySelectorAll('[data-eng-card]'));
+    let visible = 0;
+    for (const card of cards) {
+      const hay = String(card.getAttribute('data-eng-search') || '');
+      const show = !q || hay.includes(q);
+      card.classList.toggle('hidden', !show);
+      if (show) visible += 1;
+    }
+    const emptyEl = document.getElementById('eng-search-empty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+  }
+
+  function openEngineerModal(id) {
+    const e = id ? (STATE.engineers || []).find(x => x.id === id) : null;
+    const isEdit = Boolean(e);
+    const loginDigits = e ? sanitizeEngPhone10(e.phone || e.loginId || '') : '';
+    const waDigits = e ? sanitizeEngPhone10(e.whatsappNumber || '') : '';
+    const activeChecked = e ? (e.active !== false) : true;
+
+    openModalShell(`
+      <div id="engineer-edit-modal" class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+        <!-- Colorful Gradient Header -->
+        <div class="bg-gradient-to-r from-[#0B1F3A] via-[#123A6F] to-[#087CD6] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+          <div class="min-w-0">
+            <p class="text-[10px] font-extrabold uppercase tracking-[0.14em] text-sky-200">${isEdit ? 'Edit Technician Profile' : 'New Technician Profile'}</p>
+            <h3 class="text-base sm:text-lg font-extrabold font-heading truncate">${isEdit ? `✏️ ${esc(e.name || 'Edit Engineer')}` : '➕ Add New Engineer'}</h3>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold flex items-center justify-center shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <form id="ops-eng-form" onsubmit="FixflyAdmin.saveEngineer(event)" class="flex flex-col flex-1 min-h-0">
+          <input type="hidden" id="eng-id" value="${esc(e ? e.id : '')}">
+          <div class="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 text-xs">
+
+            <!-- Section 1: Identity & Contact -->
+            <div class="rounded-2xl border border-blue-100 bg-blue-50/40 p-3.5 space-y-3">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-brandBlue flex items-center gap-1.5">
+                <span>👤</span><span>Basic &amp; Contact Details</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Full Name *</label>
+                  <input type="text" id="eng-name" required value="${esc(e ? (e.name || '') : '')}" placeholder="e.g. Rahul Sharma" class="w-full bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Designation / Role</label>
+                  <input type="text" id="eng-designation" value="${esc(e ? (e.designation || '') : '')}" placeholder="e.g. Senior Laptop Engineer" class="w-full bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none">
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Mobile / Login ID * <span class="text-slate-400 font-normal">(10 digits)</span></label>
+                  <input type="tel" id="eng-phone" inputmode="numeric" required value="${esc(loginDigits)}" oninput="this.value=this.value.replace(/\\D+/g,'').replace(/^91(?=.{10})/,'').replace(/^0(?=.{10})/,'').slice(0,10)" placeholder="9876543210" class="w-full bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 font-mono font-bold text-brandNavy outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Alternate WhatsApp <span class="text-slate-400 font-normal">(Optional)</span></label>
+                  <input type="tel" id="eng-whatsapp" inputmode="numeric" value="${esc(waDigits)}" oninput="this.value=this.value.replace(/\\D+/g,'').replace(/^91(?=.{10})/,'').replace(/^0(?=.{10})/,'').slice(0,10)" placeholder="Same as mobile if blank" class="w-full bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 font-mono outline-none">
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="font-bold text-slate-700">Engineer Email <span class="text-emerald-700 font-semibold">(Auto task assignment alerts)</span></label>
+                  ${isEdit && e.email ? `<button type="button" onclick="const el=document.getElementById('eng-email'); if(el){el.value=''; el.focus();}" class="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer">Clear</button>` : ''}
+                </div>
+                <input type="email" id="eng-email" value="${esc(e ? (e.email || '') : '')}" placeholder="engineer@gmail.com" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 font-semibold outline-none">
+                <p class="text-[10px] text-slate-500 mt-1">Task assignment template + "View Task" button email is sent directly to this address.</p>
+              </div>
+            </div>
+
+            <!-- Section 2: Login Security (4-Digit PIN) -->
+            <div class="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5"><span>🔐</span><span>Vendor App 4-Digit Login PIN</span></span>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" onclick="FixflyAdmin.generateRandomEngineerPin()" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-indigo-700 text-[10px] font-extrabold cursor-pointer">🎲 Random PIN</button>
+                  <button type="button" onclick="FixflyAdmin.toggleEngineerPinVisibility()" id="eng-pin-eye-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-slate-700 text-[10px] font-extrabold cursor-pointer">👁 Show</button>
+                </div>
+              </div>
+              <input type="password" id="eng-password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="new-password" oninput="this.value=this.value.replace(/\\D+/g,'').slice(0,4)" placeholder="${isEdit && e.hasCredentials ? '•••• (leave blank to keep current)' : 'Enter 4 digits e.g. 4589'}" class="w-full bg-white border border-indigo-300 focus:border-indigo-500 rounded-xl px-3 py-2.5 font-mono text-sm tracking-[0.4em] font-extrabold text-brandNavy outline-none">
+              <p id="eng-pwd-hint" class="text-[10px] text-indigo-900/80">${isEdit && e.hasCredentials ? 'Leave blank to keep existing 4-digit PIN. Enter 4 new digits to reset it.' : 'Required for new engineers • exactly 4 numeric digits (0-9).'}</p>
+            </div>
+
+            <!-- Section 3: Location, Skills & Experience -->
+            <div class="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 space-y-3">
+              <div class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 flex items-center gap-1.5">
+                <span>🗺️</span><span>Work Area, Skills &amp; Profile</span>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">City</label>
+                  <input type="text" id="eng-city" value="${esc(e ? (e.city || '') : '')}" placeholder="Mumbai / Navi Mumbai" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 outline-none">
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Experience</label>
+                  <input type="text" id="eng-experience" value="${esc(e ? (e.experience || '') : '')}" placeholder="e.g. 5 Years" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 outline-none">
+                </div>
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Specialty / Skills</label>
+                <input type="text" id="eng-spec" value="${esc(e ? (e.specialty || '') : '')}" placeholder="Laptop, MacBook, Chip-Level & Gaming PC" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Service Areas / Pincodes</label>
+                <input type="text" id="eng-service-area" value="${esc(e ? (e.serviceArea || '') : '')}" placeholder="e.g. Kharghar, Kamothe, Panvel, Taloja" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 outline-none">
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Base / Full Address</label>
+                <input type="text" id="eng-address" value="${esc(e ? (e.address || '') : '')}" placeholder="Flat / Shop, Area, Landmark, City" class="w-full bg-white border border-slate-300 focus:border-emerald-500 rounded-xl px-3 py-2 outline-none">
+              </div>
+            </div>
+
+            <!-- Section 4: Status & Admin Notes -->
+            <div class="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+                <label class="flex items-center gap-2.5 font-extrabold text-brandNavy bg-white border border-slate-200 rounded-xl px-3 py-2.5 cursor-pointer">
+                  <input type="checkbox" id="eng-active" ${activeChecked ? 'checked' : ''} class="w-4 h-4 accent-emerald-600">
+                  <span>Active Technician</span>
+                </label>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Joining Date</label>
+                  <input type="date" id="eng-joined-date" value="${esc(e ? (e.joinedDate || '') : '')}" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 outline-none">
+                </div>
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Internal Admin Notes <span class="text-slate-400 font-normal">(Private — hidden from Vendor)</span></label>
+                <textarea id="eng-notes" rows="2" maxlength="1000" placeholder="ID proof verified, tool kit issued, preferred shift..." class="w-full bg-white border border-slate-300 focus:border-brandBlue rounded-xl px-3 py-2 outline-none resize-y break-words [overflow-wrap:anywhere]">${esc(e ? (e.notes || '') : '')}</textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sticky Footer Actions -->
+          <div class="px-4 sm:px-5 py-3.5 bg-white border-t border-slate-200 flex gap-2.5 shrink-0">
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer">Cancel</button>
+            <button type="submit" id="eng-save-submit-btn" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#0B1F3A] to-[#087CD6] hover:opacity-95 text-white font-extrabold text-xs shadow-md cursor-pointer transition active:scale-[0.98]">${isEdit ? '💾 Save All Changes' : '➕ Create Engineer Profile'}</button>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  function generateRandomEngineerPin() {
+    const el = document.getElementById('eng-password');
+    if (!el) return;
+    const pin = String(Math.floor(1000 + Math.random() * 9000));
+    el.type = 'text';
+    el.value = pin;
+    const btn = document.getElementById('eng-pin-eye-btn');
+    if (btn) btn.textContent = '🙈 Hide';
+    showToast(`Generated 4-digit PIN: ${pin} — share with engineer after saving.`);
+  }
+
+  function toggleEngineerPinVisibility() {
+    const el = document.getElementById('eng-password');
+    const btn = document.getElementById('eng-pin-eye-btn');
+    if (!el) return;
+    const showing = el.type === 'text';
+    el.type = showing ? 'password' : 'text';
+    if (btn) btn.textContent = showing ? '👁 Show' : '🙈 Hide';
+  }
+
   function editEngineer(id) {
-    const e = STATE.engineers.find(x => x.id === id);
-    if (!e) return;
-    document.getElementById('eng-id').value = e.id;
-    document.getElementById('eng-name').value = e.name || '';
-    document.getElementById('eng-phone').value = e.phone || e.loginId || '';
-    const emailEl = document.getElementById('eng-email');
-    if (emailEl) emailEl.value = e.email || '';
-    document.getElementById('eng-password').value = '';
-    const hint = document.getElementById('eng-pwd-hint');
-    if (hint) hint.textContent = e.hasCredentials ? '(Leave blank to keep existing 4-digit PIN)' : '(Required • 4 digits only)';
-    document.getElementById('eng-city').value = e.city || '';
-    document.getElementById('eng-spec').value = e.specialty || '';
-    document.getElementById('eng-active').checked = e.active !== false;
+    openEngineerModal(id);
   }
 
   async function saveEngineer(event) {
     event.preventDefault();
-    const id = document.getElementById('eng-id').value.trim() || undefined;
+    const id = (document.getElementById('eng-id')?.value || '').trim() || undefined;
+    const name = (document.getElementById('eng-name')?.value || '').trim();
+    const phone = sanitizeEngPhone10(document.getElementById('eng-phone')?.value || '');
+    const whatsappRaw = (document.getElementById('eng-whatsapp')?.value || '').trim();
+    const whatsappNumber = whatsappRaw ? sanitizeEngPhone10(whatsappRaw) : '';
     const rawPin = (document.getElementById('eng-password')?.value || '').trim();
     const email = (document.getElementById('eng-email')?.value || '').trim();
+    const city = (document.getElementById('eng-city')?.value || '').trim();
+    const specialty = (document.getElementById('eng-spec')?.value || '').trim();
+    const designation = (document.getElementById('eng-designation')?.value || '').trim();
+    const experience = (document.getElementById('eng-experience')?.value || '').trim();
+    const serviceArea = (document.getElementById('eng-service-area')?.value || '').trim();
+    const address = (document.getElementById('eng-address')?.value || '').trim();
+    const joinedDate = (document.getElementById('eng-joined-date')?.value || '').trim();
+    const notes = (document.getElementById('eng-notes')?.value || '').trim();
+    const active = document.getElementById('eng-active') ? document.getElementById('eng-active').checked : true;
+
+    if (!name) {
+      showToast('Engineer name is required.', true);
+      return;
+    }
+    if (phone.length < 10) {
+      showToast('Enter a valid 10-digit mobile number for Vendor Login ID.', true);
+      return;
+    }
+    if (whatsappRaw && whatsappNumber.length < 10) {
+      showToast('Alternate WhatsApp number must be 10 digits (or leave blank).', true);
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showToast('Please enter a valid engineer email address.', true);
+      return;
+    }
     if ((!id && !rawPin) || (rawPin && !/^\d{4}$/.test(rawPin))) {
       showToast('Vendor Login PIN must be exactly 4 numeric digits (0-9).', true);
       return;
     }
+
+    const submitBtn = document.getElementById('eng-save-submit-btn');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Saving...'; }
+
     try {
-      await apiFetch('/api/admin', {
+      const res = await apiFetch('/api/admin', {
         method: 'POST',
         body: JSON.stringify({
           action: 'save_engineer',
           id,
-          name: document.getElementById('eng-name').value.trim(),
-          phone: document.getElementById('eng-phone').value.trim(),
+          name,
+          phone,
+          whatsappNumber,
           email,
           pin: rawPin || undefined,
           password: rawPin || undefined,
-          city: document.getElementById('eng-city').value.trim(),
-          specialty: document.getElementById('eng-spec').value.trim(),
-          active: document.getElementById('eng-active').checked
+          city,
+          specialty,
+          designation,
+          experience,
+          serviceArea,
+          address,
+          joinedDate,
+          notes,
+          active
         })
       });
-      showToast(rawPin ? 'Engineer saved & 4-digit Vendor PIN updated.' : 'Engineer profile updated.');
-      await switchOpsTab('engineers');
-    } catch (e) { showToast(e.message, true); }
+      if (res && res.engineer) {
+        const idx = STATE.engineers.findIndex(x => x.id === res.engineer.id);
+        if (idx >= 0) STATE.engineers[idx] = res.engineer;
+        else STATE.engineers.push(res.engineer);
+      }
+      closeModal();
+      showToast(rawPin
+        ? (id ? 'Engineer details & 4-digit PIN updated!' : 'Engineer created with 4-digit PIN!')
+        : 'Engineer details saved successfully!');
+      if (STATE.activeTab === 'engineers') {
+        renderEngineersTab();
+      } else {
+        await switchOpsTab('engineers', { fresh: true }).catch(() => {});
+      }
+    } catch (e) {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = id ? '💾 Save All Changes' : '➕ Create Engineer Profile'; }
+      showToast(e.message, true);
+    }
   }
 
-  async function deleteEngineer(id) {
-    if (!confirm('Remove this engineer profile?')) return;
+  async function toggleEngineerActiveQuick(id) {
+    const e = (STATE.engineers || []).find(x => x.id === id);
+    if (!e) return;
+    const nextActive = e.active === false;
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'save_engineer',
+          id: e.id,
+          name: e.name,
+          phone: e.phone || e.loginId,
+          email: e.email,
+          city: e.city,
+          specialty: e.specialty,
+          active: nextActive
+        })
+      });
+      if (res && res.engineer) {
+        const idx = STATE.engineers.findIndex(x => x.id === id);
+        if (idx >= 0) STATE.engineers[idx] = res.engineer;
+      }
+      showToast(`${e.name} marked ${nextActive ? 'Active ✓' : 'Inactive'}.`);
+      renderEngineersTab();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function openDeleteEngineerModal(id) {
+    const e = (STATE.engineers || []).find(x => x.id === id);
+    if (!e) return;
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-start gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center text-lg font-extrabold shrink-0">🗑</div>
+          <div class="min-w-0">
+            <h3 class="text-base font-extrabold text-brandNavy font-heading">Remove Engineer?</h3>
+            <p class="text-xs text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">Are you sure you want to remove <strong>${esc(e.name)}</strong> (${esc(e.phone || e.loginId || '')})? Past completed task records will remain safe.</p>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="FixflyAdmin.closeModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer">Cancel</button>
+          <button type="button" onclick="FixflyAdmin.deleteEngineer('${esc(e.id)}', true)" class="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs cursor-pointer">Yes, Remove</button>
+        </div>
+      </div>`);
+  }
+
+  async function deleteEngineer(id, skipConfirm = false) {
+    if (!skipConfirm && !confirm('Remove this engineer profile?')) return;
     try {
       await apiFetch('/api/admin', { method: 'POST', body: JSON.stringify({ action: 'delete_engineer', id }) });
+      STATE.engineers = (STATE.engineers || []).filter(x => x.id !== id);
+      closeModal();
       showToast('Engineer removed.');
-      await switchOpsTab('engineers');
+      renderEngineersTab();
     } catch (e) { showToast(e.message, true); }
   }
 
@@ -5938,6 +6161,12 @@
     saveService,
     deleteService,
     editEngineer,
+    openEngineerModal,
+    filterEngineersList,
+    generateRandomEngineerPin,
+    toggleEngineerPinVisibility,
+    toggleEngineerActiveQuick,
+    openDeleteEngineerModal,
     saveEngineer,
     deleteEngineer,
     updateAmc,
@@ -5963,9 +6192,6 @@
     toggleOrTestRingAlert,
     openEngineerAssignedPopup,
     quickAssignEngineer,
-    insertAdminNoteSnippet,
-    updateAdminNotePreview,
-    renderRichAdminNoteHtml,
     triggerPwaInstall,
     openPwaInstallGuideModal,
     copyText,
