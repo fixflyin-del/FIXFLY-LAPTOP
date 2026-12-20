@@ -33,6 +33,33 @@ async function handleShortTrackRedirect(req, res, q) {
   res.end();
 }
 
+async function handleShortVendorTrackRedirect(req, res, q) {
+  const rawPathname = String(req.url || '/').split('?')[0];
+  const pathMatch = rawPathname.match(/^\/v\/([^/?#]+)/i);
+  const rawCode = String(q.code || q.vt || (pathMatch ? decodeURIComponent(pathMatch[1]) : ''))
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+
+  let dest = '/vendor?direct=1';
+  if (rawCode) {
+    try {
+      const { engineer, bookingId } = await auth.redeemVendorAccessLink(rawCode);
+      if (engineer && bookingId) {
+        const token = auth.signVendorSessionToken(engineer, auth.VENDOR_DIRECT_LINK_TTL_MS);
+        auth.setSessionCookie(res, auth.VENDOR_COOKIE_NAME, token, req, auth.VENDOR_DIRECT_LINK_TTL_MS);
+        dest = `/vendor?task=${encodeURIComponent(bookingId)}&vtok=${encodeURIComponent(token)}&direct=1`;
+      }
+    } catch (e) {
+      dest = '/vendor?direct=1&link_error=invalid';
+    }
+  }
+
+  res.statusCode = 302;
+  res.setHeader('Location', dest);
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.end();
+}
+
 const HANDLERS = {
   auth: require('./auth'),
   bookings: require('./bookings'),
@@ -47,7 +74,8 @@ const HANDLERS = {
   'whatsapp-webhook': require('./whatsapp-webhook'),
   blogs: require('./blogs'),
   vendor: require('./vendor'),
-  track: handleShortTrackRedirect
+  track: handleShortTrackRedirect,
+  'vendor-track': handleShortVendorTrackRedirect
 };
 
 module.exports = async function routerHandler(req, res) {
@@ -62,6 +90,7 @@ module.exports = async function routerHandler(req, res) {
   if (!routeKey) {
     const pathname = String(req.url || '/').split('?')[0].toLowerCase();
     if (pathname.startsWith('/t/')) routeKey = 'track';
+    else if (pathname.startsWith('/v/')) routeKey = 'vendor-track';
     else if (pathname.startsWith('/api/blogs')) routeKey = 'blogs';
     else {
       const m = pathname.match(/^\/api\/([a-z0-9-]+)/);

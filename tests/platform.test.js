@@ -1134,7 +1134,9 @@ test('19. Redesigned Admin Panel UI/UX structure & synced assets across root, pu
   const modalEnd = rootJs.indexOf('async function submitCreateBooking', modalStart);
   assert.ok(modalStart > -1 && modalEnd > modalStart);
   const modalSnippet = rootJs.slice(modalStart, modalEnd);
-  assert.equal(/\srequired[\s>]/.test(modalSnippet), false, 'Add New Task modal must have zero required HTML attributes');
+  // User explicitly required mandatory single-line Service Address across all forms
+  assert.ok(modalSnippet.includes('id="nt-address" required'), 'Add New Task modal must mark single-line #nt-address as required');
+  assert.ok(modalSnippet.includes('id="nt-email"') && !modalSnippet.includes('id="nt-email" required'), 'Optional email field must remain optional');
 });
 
 test('20. Passwordless Admin Panel (no ID/password gate), Vercel Node 22.x fix, /admin-portal routing & Live Preview local asset interception', async () => {
@@ -3859,7 +3861,7 @@ test('40. User booking 403 Vercel challenge auto-recovery, zero-read health ping
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
 
   const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
-  assert.ok(adminJs.includes('id="nt-address"') && adminJs.includes("serviceAddress: ((document.getElementById('nt-address') || {}).value || '').trim()"), 'Admin Add New Task modal must include and submit Service Address');
+  assert.ok(adminJs.includes('id="nt-address"') && adminJs.includes("const ntAddressVal = ((document.getElementById('nt-address') || {}).value || '').replace(/[\\r\\n]+/g, ' ').trim();") && adminJs.includes('serviceAddress: ntAddressVal'), 'Admin Add New Task modal must include and submit single-line Service Address');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
 
@@ -4267,7 +4269,7 @@ test('45. Vendor 4-Digit Numeric PIN Login, Continuous Ring Until Task Accepted,
     assert.ok(engNotif, 'Assigning engineer on create must return engineerNotification payload');
     assert.equal(engNotif.engineerEmail, engEmail);
     assert.equal(engNotif.emailStatus, 'sent', `Expected emailStatus sent, got ${JSON.stringify(engNotif)}`);
-    assert.ok(engNotif.viewTaskUrl.includes(`/vendor?task=${encodeURIComponent(task.id)}`), 'viewTaskUrl must deep-link to /vendor?task=...');
+    assert.ok(engNotif.viewTaskUrl.includes(`/v/${encodeURIComponent(task.bookingCode)}`), `viewTaskUrl must use passwordless /v/{bookingCode} direct link, got ${engNotif.viewTaskUrl}`);
     assert.ok(engNotif.whatsappUrl.startsWith('https://wa.me/919855667788?text='), 'whatsappUrl must target engineer 91-prefixed WhatsApp with full details');
     assert.ok(engNotif.whatsappText.includes(task.bookingCode) && engNotif.whatsappText.includes('Pooja Malhotra') && engNotif.whatsappText.includes(engNotif.viewTaskUrl));
 
@@ -4426,6 +4428,120 @@ test('48) Firestore 5 NOT_FOUND auto-recovery switches databaseId safely, saniti
   assert.ok(adminJs.includes('Firebase database ID mismatch (FIREBASE_DATABASE_ID)'), 'fixfly-admin.js must translate raw 5 NOT_FOUND into an actionable message');
   assert.equal(pubAdminJs, adminJs, 'public/fixfly-admin.js must stay byte-identical to fixfly-admin.js');
   assert.equal(apkAdminJs, adminJs, 'admin-app assets fixfly-admin.js must stay byte-identical to fixfly-admin.js');
+});
+
+test('49) Passwordless vendor /v/:code direct link, Install App popup (no PWA wording), mandatory one-line address everywhere, and widespread real booking buttons', async () => {
+  const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+  const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+  const vendorManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor-manifest.json'), 'utf8'));
+  const vendorSw = fs.readFileSync(path.join(ROOT, 'vendor-sw.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+  const vendorManifestXml = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'AndroidManifest.xml'), 'utf8');
+  const vendorMainKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
+
+  // 1) Passwordless vendor direct link auth + routing + PII isolation
+  assert.ok(vercelJson.includes('"/v/:code"') && vercelJson.includes('vendor-track'), 'vercel.json must rewrite /v/:code to vendor-track');
+  assert.ok(vendorManifestXml.includes('android:pathPrefix="/v/"') && vendorManifestXml.includes('android:autoVerify="true"'), 'Vendor APK must register verified App Links for /v/');
+  assert.ok(vendorMainKt.includes('validDeepLinkUrl') && vendorMainKt.includes('deepLinkUrl'), 'VendorMainActivity must load incoming /v/ deep links directly');
+
+  const engRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_engineer',
+      name: 'Direct Link Eng',
+      phone: '9876123400',
+      password: '4321',
+      city: 'Mumbai',
+      email: 'direct.eng@fixfly.test',
+      active: true
+    }
+  });
+  assert.equal(engRes.status, 200, JSON.stringify(engRes.data));
+  const eng = engRes.data.engineer;
+
+  // Unassigned booking MUST be rejected for /v/:code
+  const unassignedRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Unassigned Test',
+      serviceAddress: 'Andheri West, Mumbai',
+      deviceModel: 'HP 15'
+    }
+  });
+  assert.equal(unassignedRes.status, 201);
+  const unassignedCode = unassignedRes.data.booking.bookingCode;
+  await assert.rejects(() => require('../api/_lib/auth').redeemVendorAccessLink(unassignedCode), /No engineer/i);
+
+  // Assigned booking redeems cleanly with zero login and redirects with cookie + vtok
+  const assignedRes = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Direct View Customer',
+      customerPhone: '9811223344',
+      customerEmail: 'secret.customer@example.com',
+      serviceAddress: 'Bandra Kurla Complex, Mumbai',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Dell Latitude',
+      assignedEngineerId: eng.id
+    }
+  });
+  assert.equal(assignedRes.status, 201);
+  const assignedTask = assignedRes.data.booking;
+  const redirectRes = await fetch(`${baseUrl}/v/${encodeURIComponent(assignedTask.bookingCode)}`, { redirect: 'manual' });
+  assert.equal(redirectRes.status, 302, 'GET /v/:code must 302 redirect');
+  const loc = redirectRes.headers.get('location') || '';
+  assert.ok(loc.startsWith('/vendor?task=') && loc.includes('&vtok=') && loc.includes('&direct=1'), `Unexpected redirect location: ${loc}`);
+  const setCookie = redirectRes.headers.get('set-cookie') || '';
+  assert.ok(setCookie.includes('fixfly_vendor_session='), 'GET /v/:code must set vendor session cookie');
+
+  // Verify the issued vtok opens the assigned booking with ZERO customer PII leaked
+  const vtok = new URL('https://fixfly.in' + loc).searchParams.get('vtok');
+  const taskView = await reqJson(`/api/vendor?view=task&bookingId=${encodeURIComponent(assignedTask.id)}`, { token: vtok });
+  assert.equal(taskView.status, 200, JSON.stringify(taskView.data));
+  assert.equal(taskView.data.task.id, assignedTask.id);
+  assert.equal('customerPhone' in taskView.data.task, false, 'Vendor direct task must NOT leak customerPhone');
+  assert.equal('customerEmail' in taskView.data.task, false, 'Vendor direct task must NOT leak customerEmail');
+
+  // 2) Install App popup with ZERO "PWA" wording + manifest/SW
+  assert.equal(vendorManifest.display, 'standalone');
+  assert.equal(vendorManifest.scope, '/');
+  assert.ok(vendorHtml.includes('/vendor-manifest.json'));
+  assert.ok(vendorJs.includes('Install Fixfly Vendor App') && vendorJs.includes('Install App') && vendorJs.includes('registerVendorAppWorker'));
+  assert.ok(!/\bpwa\b|progressive web app/i.test(vendorJs), 'fixfly-vendor.js must NOT mention PWA');
+  assert.ok(!/\bpwa\b|progressive web app/i.test(vendorHtml), 'vendor.html must NOT mention PWA');
+  assert.ok(vendorSw.includes("url.pathname.startsWith('/v/')"), 'vendor-sw.js must never cache /v/ redirects');
+
+  // 3) Mandatory single-line address fields everywhere
+  assert.ok(adminJs.includes('<input type="text" id="qd-address"') && !adminJs.includes('<textarea id="qd-address"'), 'Admin #qd-address must be a mandatory single-line text input');
+  assert.ok(adminJs.includes('<input type="text" id="nt-address" required') && !adminJs.includes('<textarea id="nt-address"'), 'Admin #nt-address must be a mandatory single-line text input');
+  assert.ok(appJs.includes('Please enter your doorstep address (one line).'), 'Customer submitBookingForm must enforce mandatory single-line address');
+  assert.ok(indexHtml.includes('id="hero-cust-area"') && indexHtml.includes('id="modal-cust-area"') && indexHtml.includes('(One Line) *'), 'User web app hero and modal must have mandatory one-line address inputs');
+
+  // 4) Widespread real booking buttons across User Web App
+  const realBookMatches = (indexHtml.match(/openCustomBookingModal\(/g) || []).length;
+  assert.ok(realBookMatches >= 12, `Expected >= 12 real openCustomBookingModal booking triggers across index.html, found ${realBookMatches}`);
+
+  // 5) Byte-for-byte sync checks
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), vendorHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor-manifest.json'), 'utf8'), fs.readFileSync(path.join(ROOT, 'vendor-manifest.json'), 'utf8'));
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor-sw.js'), 'utf8'), vendorSw);
 });
 
 

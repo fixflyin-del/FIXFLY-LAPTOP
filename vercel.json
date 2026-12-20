@@ -47,6 +47,9 @@
     { "source": "/t/:code", "destination": "/api/router?__route=track&code=:code" },
     { "source": "/t/:code/(.*)", "destination": "/api/router?__route=track&code=:code" },
     { "source": "/t", "destination": "/my-bookings.html" },
+    { "source": "/v/:code", "destination": "/api/router?__route=vendor-track&code=:code" },
+    { "source": "/v/:code/(.*)", "destination": "/api/router?__route=vendor-track&code=:code" },
+    { "source": "/v", "destination": "/vendor.html" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
@@ -56,8 +59,16 @@
     { "source": "/fixfly-admin.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/fixfly-vendor.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/admin-sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/vendor-sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     {
       "source": "/admin-manifest.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/vendor-manifest.json",
       "headers": [
         { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
         { "key": "Cache-Control", "value": "no-cache, must-revalidate" }
@@ -96,6 +107,7 @@
     { "source": "/vendor.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/my-bookings", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/my-bookings.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
-    { "source": "/t/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
+    { "source": "/t/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/v/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
   ]
 }

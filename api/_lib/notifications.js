@@ -1701,7 +1701,9 @@ function buildEngineerWhatsappSharePayload({ booking, engineer, adminNote = '', 
   const slotLabel = b.preferredTime ? `${dateLabel} (${b.preferredTime})` : dateLabel;
   const address = String(b.serviceAddress || 'As on task card').trim();
   const noteStr = String(adminNote || b.adminAssignmentNote || '').trim();
-  const link = viewTaskUrl || (b.id ? `https://fixfly.in/vendor?task=${encodeURIComponent(b.id)}` : 'https://fixfly.in/vendor');
+  const link = viewTaskUrl || (code
+    ? `https://fixfly.in/v/${encodeURIComponent(code)}`
+    : (b.id ? `https://fixfly.in/vendor?task=${encodeURIComponent(b.id)}&direct=1` : 'https://fixfly.in/vendor'));
 
   const lines = [
     `*Fixfly New Task Assigned* 🛠️`,
@@ -1716,7 +1718,7 @@ function buildEngineerWhatsappSharePayload({ booking, engineer, adminNote = '', 
   ];
   if (noteStr) lines.push(`*Admin Note:* ${noteStr}`);
   lines.push(``);
-  lines.push(`👉 *View & Accept Task:*`);
+  lines.push(`👉 *View & Close Task (No Login):*`);
   lines.push(link);
 
   const whatsappText = lines.join('\n');
@@ -1736,8 +1738,11 @@ function buildEngineerWhatsappSharePayload({ booking, engineer, adminNote = '', 
 async function sendEngineerAssignmentEmail({ booking, engineer, adminNote = '', req = null }) {
   const b = booking || {};
   const eng = engineer || {};
-  const baseUrl = req ? getAppBaseUrl(req) : 'https://fixfly.in';
-  const viewTaskUrl = `${String(baseUrl).replace(/\/$/, '')}/vendor${b.id ? `?task=${encodeURIComponent(b.id)}` : ''}`;
+  const baseUrl = String(req ? getAppBaseUrl(req) : 'https://fixfly.in').replace(/\/$/, '');
+  const code = String(b.bookingCode || '').trim();
+  const viewTaskUrl = code
+    ? `${baseUrl}/v/${encodeURIComponent(code)}`
+    : `${baseUrl}/vendor${b.id ? `?task=${encodeURIComponent(b.id)}&direct=1` : ''}`;
   const engEmail = normalizeEmail(eng.email || '');
   const waShare = buildEngineerWhatsappSharePayload({
     booking: b,
@@ -1753,7 +1758,6 @@ async function sendEngineerAssignmentEmail({ booking, engineer, adminNote = '', 
   const slotLabel = b.preferredTime ? `${dateLabel} (${b.preferredTime})` : dateLabel;
   const issueSummary = String(b.issueSummary || 'General service / inspection').trim();
   const noteStr = String(adminNote || b.adminAssignmentNote || '').trim();
-  const code = String(b.bookingCode || '').trim();
 
   if (!engEmail) {
     return Object.assign({

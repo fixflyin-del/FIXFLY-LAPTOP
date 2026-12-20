@@ -453,6 +453,17 @@ function handleRequest(req, res) {
     });
   }
 
+  // Short passwordless vendor task link redirect (/v/FF-2026-0001 -> sets vendor session cookie & redirects to /vendor?task=...&vtok=...&direct=1)
+  if (req.method === 'GET' && /^\/v\/[^/?#]+/i.test(urlPath)) {
+    const apiRouter = require('./api/router');
+    return Promise.resolve(apiRouter(req, res)).catch(err => {
+      if (!res.headersSent) {
+        res.writeHead(302, { Location: '/vendor?direct=1', 'Cache-Control': 'no-cache, no-store, must-revalidate' });
+        res.end();
+      }
+    });
+  }
+
   // Clean static route aliases
   if (urlPath === '/' || urlPath === '') urlPath = '/index.html';
   if (urlPath === '/admin' || urlPath === '/admin/') urlPath = '/admin.html';

@@ -1,0 +1,48 @@
+{
+  "id": "/vendor-app",
+  "name": "Fixfly Vendor",
+  "short_name": "Fixfly Vendor",
+  "description": "Fixfly Service Engineer Portal for assigned doorstep bookings, live updates, task completion, and earnings.",
+  "start_url": "/vendor",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0B1F3A",
+  "theme_color": "#0B1F3A",
+  "lang": "en-IN",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/vendor-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/vendor-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/vendor-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/vendor-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "My Assigned Bookings",
+      "short_name": "New Tasks",
+      "url": "/vendor",
+      "icons": [{ "src": "/vendor-icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

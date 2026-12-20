@@ -3553,8 +3553,8 @@
             </div>
 
             <div>
-              <label class="block font-bold text-slate-700 mb-1">Service Address</label>
-              <textarea id="qd-address" rows="2" placeholder="Flat / Building, Area, Landmark, City..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">${esc(d.address || '')}</textarea>
+              <label for="qd-address" class="block font-bold text-slate-700 mb-1">Service Address *</label>
+              <input type="text" id="qd-address" value="${esc(d.address || '')}" required placeholder="Flat / Building, Area, Landmark, City *" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-brandNavy focus:bg-white focus:border-brandBlue focus:outline-none">
             </div>
 
             <div>
@@ -3674,7 +3674,7 @@
       customerName: ((document.getElementById('qd-name') || {}).value || '').trim(),
       customerPhone: ((document.getElementById('qd-phone') || {}).value || '').trim(),
       customerEmail: ((document.getElementById('qd-email') || {}).value || '').trim(),
-      serviceAddress: ((document.getElementById('qd-address') || {}).value || '').trim(),
+      serviceAddress: ((document.getElementById('qd-address') || {}).value || '').replace(/[\r\n]+/g, ' ').trim(),
       deviceCategory: STATE.quickDeviceType || 'Laptop',
       deviceModel: ((document.getElementById('qd-model') || {}).value || '').trim(),
       issueSummary: ((document.getElementById('qd-issue') || {}).value || '').trim(),
@@ -3683,6 +3683,12 @@
 
     if (!baseFields.customerName) {
       if (errEl) { errEl.textContent = 'Please enter customer name.'; errEl.classList.remove('hidden'); }
+      return;
+    }
+    if (!baseFields.serviceAddress) {
+      if (errEl) { errEl.textContent = 'Please enter service address (one line).'; errEl.classList.remove('hidden'); }
+      const addrIn = document.getElementById('qd-address');
+      if (addrIn) addrIn.focus();
       return;
     }
 
@@ -4723,8 +4729,8 @@
           </div>
 
           <div>
-            <label for="nt-address" class="block font-bold text-slate-700 mb-1">Service Address <span class="text-slate-400 font-normal">(Optional)</span></label>
-            <textarea id="nt-address" rows="2" placeholder="e.g. Flat 602, Andheri West, Near Metro Station, Mumbai" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none"></textarea>
+            <label for="nt-address" class="block font-bold text-slate-700 mb-1">Service Address *</label>
+            <input type="text" id="nt-address" required placeholder="Flat / Building, Area, Landmark, City *" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3 text-slate-800 focus:outline-none">
           </div>
 
           <div class="space-y-2">
@@ -4769,6 +4775,15 @@
     if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
     if (btn) { btn.disabled = true; btn.textContent = 'Saving Task...'; }
 
+    const ntAddressVal = ((document.getElementById('nt-address') || {}).value || '').replace(/[\r\n]+/g, ' ').trim();
+    if (!ntAddressVal) {
+      if (errEl) { errEl.textContent = 'Please enter service address (one line).'; errEl.classList.remove('hidden'); }
+      if (btn) { btn.disabled = false; btn.textContent = 'Create Task'; }
+      const addrEl = document.getElementById('nt-address');
+      if (addrEl) addrEl.focus();
+      return;
+    }
+
     try {
       const assignedEngineerId = ((document.getElementById('nt-engineer') || {}).value || '').trim();
       const res = await apiFetch('/api/bookings', {
@@ -4780,7 +4795,7 @@
           customerPhone: ((document.getElementById('nt-phone') || {}).value || '').trim(),
           customerName: ((document.getElementById('nt-name') || {}).value || '').trim(),
           customerEmail: ((document.getElementById('nt-email') || {}).value || '').trim(),
-          serviceAddress: ((document.getElementById('nt-address') || {}).value || '').trim(),
+          serviceAddress: ntAddressVal,
           deviceCategory: STATE.newTaskDeviceType || '',
           deviceModel: ((document.getElementById('nt-device-model') || {}).value || '').trim(),
           issueSummary: ((document.getElementById('nt-issue') || {}).value || '').trim(),

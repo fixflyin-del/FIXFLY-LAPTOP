@@ -188,6 +188,103 @@ function getVendorSession(req) {
   return data;
 }
 
+const VENDOR_DIRECT_LINK_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+
+function signVendorTaskToken(engineer, bookingId, ttlMs = VENDOR_DIRECT_LINK_TTL_MS) {
+  const eng = engineer || {};
+  const engId = String(eng.id || '').trim();
+  const bId = String(bookingId || '').trim();
+  if (!engId || !bId) return '';
+  const signed = signSessionToken({
+    scope: 'vendor_task',
+    engineerId: engId,
+    bookingId: bId
+  }, ttlMs);
+  return `vt.${signed}`;
+}
+
+function createDirectVendorTaskLink(engineer, booking, req = null) {
+  const eng = engineer || {};
+  const isObj = booking && typeof booking === 'object';
+  const bookingId = isObj ? String(booking.id || '').trim() : String(booking || '').trim();
+  const bookingCode = isObj ? String(booking.bookingCode || '').trim() : '';
+  const rawToken = signVendorTaskToken(eng, bookingId, VENDOR_DIRECT_LINK_TTL_MS);
+  const baseUrl = getAppBaseUrl(req);
+  const shortUrl = bookingCode
+    ? `${baseUrl}/v/${encodeURIComponent(bookingCode)}`
+    : `${baseUrl}/v/${encodeURIComponent(rawToken)}`;
+  return {
+    rawToken,
+    shortCode: bookingCode || null,
+    expiresAt: new Date(Date.now() + VENDOR_DIRECT_LINK_TTL_MS).toISOString(),
+    url: shortUrl,
+    tokenUrl: `${baseUrl}/v/${encodeURIComponent(rawToken)}`
+  };
+}
+
+async function redeemVendorAccessLink(rawCodeOrToken) {
+  const raw = String(rawCodeOrToken || '').trim();
+  if (!raw || raw.length < 6) {
+    throw new Error('Invalid vendor task link.');
+  }
+
+  let liveBooking = null;
+  let expectedEngineerId = null;
+
+  if (raw.startsWith('vt.')) {
+    const parsed = verifySessionToken(raw.slice(3));
+    if (!parsed || parsed.scope !== 'vendor_task' || !parsed.bookingId || !parsed.engineerId) {
+      throw new Error('Vendor task link is invalid or has expired.');
+    }
+    liveBooking = await db.getDoc('bookings', parsed.bookingId);
+    expectedEngineerId = String(parsed.engineerId || '').trim();
+  } else if (/^FF-\d{4}-\d+/i.test(raw)) {
+    const targetCode = raw.toUpperCase();
+    let matched = await db.queryWhere('bookings', 'bookingCode', targetCode);
+    if (!matched.length) {
+      matched = await db.listCollection('bookings', b => String(b.bookingCode || '').trim().toUpperCase() === targetCode);
+    }
+    if (!matched.length) {
+      throw new Error('Booking not found for this vendor task link.');
+    }
+    liveBooking = matched[0];
+  } else {
+    throw new Error('Invalid vendor task link.');
+  }
+
+  if (!liveBooking) {
+    throw new Error('Booking not found for this vendor task link.');
+  }
+
+  const assignedId = String(liveBooking.assignedEngineerId || '').trim();
+  if (!assignedId) {
+    throw new Error('No engineer is currently assigned to this booking.');
+  }
+  if (expectedEngineerId && assignedId !== expectedEngineerId) {
+    throw new Error('This booking has been reassigned to another engineer.');
+  }
+
+  const eng = await db.getDoc('engineers', assignedId);
+  if (!eng || eng.active === false) {
+    throw new Error('Assigned engineer account is inactive or not found.');
+  }
+
+  return {
+    engineer: {
+      id: eng.id,
+      name: String(eng.name || liveBooking.assignedEngineerName || 'Fixfly Engineer').trim(),
+      phone: String(eng.phone || '').trim(),
+      email: String(eng.email || '').trim().toLowerCase(),
+      loginId: normalizeVendorLoginKey(eng.loginId || eng.phone || ''),
+      city: String(eng.city || '').trim(),
+      specialty: String(eng.specialty || 'Laptop & Desktop Repair').trim(),
+      active: true
+    },
+    bookingId: liveBooking.id
+  };
+}
+
+
 function normalizeVendorLoginKey(raw) {
   const str = String(raw || '').trim();
   if (!str) return '';
@@ -548,9 +645,13 @@ module.exports = {
   CUSTOMER_COOKIE_NAME,
   VENDOR_COOKIE_NAME,
   VENDOR_SESSION_TTL_MS,
+  VENDOR_DIRECT_LINK_TTL_MS,
   signSessionToken,
   signCustomerSessionToken,
   signVendorSessionToken,
+  signVendorTaskToken,
+  createDirectVendorTaskLink,
+  redeemVendorAccessLink,
   verifySessionToken,
   signDownloadToken,
   verifyDownloadToken,

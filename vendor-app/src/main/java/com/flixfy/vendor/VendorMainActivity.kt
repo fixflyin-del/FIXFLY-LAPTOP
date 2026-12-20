@@ -112,7 +112,8 @@ private data class LaunchNotificationAction(
   val seq: Long,
   val silenceRing: Boolean,
   val taskId: String?,
-  val openNewTasks: Boolean
+  val openNewTasks: Boolean,
+  val deepLinkUrl: String? = null
 )
 
 /**
@@ -220,16 +221,31 @@ class VendorMainActivity : ComponentActivity() {
     val silence = intent.getBooleanExtra(VendorAlertMonitorService.EXTRA_SILENCE_RING, false)
     val taskId = intent.getStringExtra(VendorAlertMonitorService.EXTRA_OPEN_TASK_ID)
     val openNew = intent.getBooleanExtra(VendorAlertMonitorService.EXTRA_OPEN_NEW_TASKS, false)
-    if (silence || !taskId.isNullOrBlank() || openNew) {
+    val dataUri = intent.data
+    val validDeepLinkUrl = if (dataUri != null &&
+      (dataUri.scheme == "https" || dataUri.scheme == "http") &&
+      (dataUri.host.equals("fixfly.in", ignoreCase = true) || dataUri.host.equals("www.fixfly.in", ignoreCase = true)) &&
+      ((dataUri.path ?: "").startsWith("/v/") || (dataUri.path ?: "").startsWith("/vendor"))
+    ) {
+      dataUri.toString()
+    } else {
+      null
+    }
+
+    if (silence || !taskId.isNullOrBlank() || openNew || !validDeepLinkUrl.isNullOrBlank()) {
       _pendingAction.value = LaunchNotificationAction(
         seq = System.nanoTime(),
         silenceRing = silence,
         taskId = taskId,
-        openNewTasks = openNew
+        openNewTasks = openNew,
+        deepLinkUrl = validDeepLinkUrl
       )
       intent.removeExtra(VendorAlertMonitorService.EXTRA_SILENCE_RING)
       intent.removeExtra(VendorAlertMonitorService.EXTRA_OPEN_TASK_ID)
       intent.removeExtra(VendorAlertMonitorService.EXTRA_OPEN_NEW_TASKS)
+      if (!validDeepLinkUrl.isNullOrBlank()) {
+        intent.data = null
+      }
     }
   }
 }
@@ -555,15 +571,21 @@ private fun FixflyVendorLiveWebViewApp(
     )
   }
 
-  // Handle tapping "View Task" or "Silence Ring" from the background ring notification
+  // Handle tapping "View Task", "Silence Ring", or a WhatsApp /v/ direct booking link
   LaunchedEffect(launchAction?.seq, pageLoaded) {
     val action = launchAction ?: return@LaunchedEffect
     if (action.silenceRing) {
       VendorRingManager.dismissBanner(appContext)
     }
+    val wv = webViewRef ?: return@LaunchedEffect
+    if (!action.deepLinkUrl.isNullOrBlank()) {
+      loadError = null
+      wv.loadUrl(action.deepLinkUrl)
+      onConsumedLaunchAction()
+      return@LaunchedEffect
+    }
     if (!pageLoaded) return@LaunchedEffect
-    val wv = webViewRef
-    if (wv != null && (!action.taskId.isNullOrBlank() || action.openNewTasks)) {
+    if (!action.taskId.isNullOrBlank() || action.openNewTasks) {
       val taskIdArg = if (!action.taskId.isNullOrBlank()) JSONObject.quote(action.taskId) else "''"
       wv.evaluateJavascript(
         "window.FixflyVendor && window.FixflyVendor.onNativeTaskAlert($taskIdArg, ${action.openNewTasks});",
@@ -822,7 +844,9 @@ private fun FixflyVendorLiveWebViewApp(
             clearCache(true)
           } catch (_: Exception) {
           }
-          loadUrl("$liveVendorUrl?_v=${System.currentTimeMillis()}")
+          val initialUrl = launchAction?.deepLinkUrl?.takeIf { it.isNotBlank() }
+            ?: "$liveVendorUrl?_v=${System.currentTimeMillis()}"
+          loadUrl(initialUrl)
         }
 
         host.targetWebView = webView

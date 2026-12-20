@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261217b';
+  const VENDOR_PORTAL_VERSION = '20261219a';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -2830,16 +2830,141 @@
     }
   };
 
+  // ==================== INSTALL APP PROMPT (DIRECT LINKS & MOBILE BROWSER) ====================
+  let deferredInstallPrompt = null;
+
+  function isStandaloneInstalled() {
+    if (getNativeBridge()) return true;
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+    } catch (_) {}
+    try {
+      if (window.navigator && window.navigator.standalone === true) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function registerVendorAppWorker() {
+    if (getNativeBridge()) return;
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const proto = window.location && window.location.protocol;
+    const host = window.location && window.location.hostname;
+    if (proto !== 'https:' && host !== 'localhost' && host !== '127.0.0.1') return;
+    navigator.serviceWorker.register('/vendor-sw.js', { scope: '/' }).catch(() => {});
+  }
+
+  function removeInstallAppPopup() {
+    const el = document.getElementById('vendor-install-app-modal');
+    if (el) el.remove();
+  }
+
+  function showInstallAppPopup() {
+    if (isStandaloneInstalled()) return;
+    if (document.getElementById('vendor-install-app-modal')) return;
+
+    const ua = (navigator.userAgent || '').toLowerCase();
+    const isIos = /iphone|ipad|ipod/.test(ua);
+
+    const wrap = document.createElement('div');
+    wrap.id = 'vendor-install-app-modal';
+    wrap.className = 'fixed inset-0 z-[140] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4';
+    wrap.innerHTML = `
+      <div class="vendor-sheet-in bg-white w-full max-w-sm rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div class="bg-gradient-to-br from-[#0B1F3A] via-[#132E52] to-[#087CD6] px-6 pt-6 pb-5 text-white text-center space-y-2.5">
+          <img src="/vendor-icon-192.png" alt="Fixfly Vendor" class="w-16 h-16 rounded-2xl mx-auto shadow-lg border-2 border-white/25 bg-white object-cover">
+          <h2 class="text-xl font-extrabold font-heading tracking-tight">Install Fixfly Vendor App</h2>
+          <p class="text-xs text-sky-100 leading-relaxed">
+            Install the app on your phone so every WhatsApp booking link opens straight inside Fixfly Vendor — full screen, instant alerts, no login needed.
+          </p>
+        </div>
+        <div class="p-5 space-y-3">
+          <button type="button" id="vendor-install-app-btn" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#087CD6] to-[#36BDF5] hover:brightness-105 text-white font-extrabold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.985] transition">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/></svg>
+            <span>Install App</span>
+          </button>
+          <div id="vendor-install-steps" class="hidden p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-slate-700 leading-relaxed">
+            ${isIos
+              ? 'Tap the <strong>Share</strong> icon in Safari, then choose <strong>Add to Home Screen</strong> to install Fixfly Vendor App.'
+              : 'Tap the browser menu (<strong>⋮</strong>) at the top-right and select <strong>Install app</strong> or <strong>Add to Home screen</strong>.'}
+          </div>
+          <button type="button" id="vendor-install-dismiss-btn" class="w-full py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition">
+            Continue to My Assigned Booking
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+
+    const installBtn = document.getElementById('vendor-install-app-btn');
+    const stepsEl = document.getElementById('vendor-install-steps');
+    const dismissBtn = document.getElementById('vendor-install-dismiss-btn');
+
+    if (installBtn) {
+      installBtn.addEventListener('click', async () => {
+        if (deferredInstallPrompt) {
+          try {
+            deferredInstallPrompt.prompt();
+            const choice = await deferredInstallPrompt.userChoice;
+            deferredInstallPrompt = null;
+            if (choice && choice.outcome === 'accepted') {
+              removeInstallAppPopup();
+              showToast('Fixfly Vendor App installed!', 'success');
+              return;
+            }
+          } catch (_) {}
+        }
+        if (stepsEl) stepsEl.classList.remove('hidden');
+      });
+    }
+
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => removeInstallAppPopup());
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    removeInstallAppPopup();
+    showToast('Fixfly Vendor App installed successfully.', 'success');
+  });
+
   // ==================== BOOTSTRAP ====================
   document.addEventListener('DOMContentLoaded', () => {
     ['pointerdown', 'touchstart', 'click'].forEach(evt => {
       document.addEventListener(evt, unlockWebAudio, { passive: true });
     });
 
+    registerVendorAppWorker();
+
+    let isDirectLink = false;
+    let linkError = '';
     try {
-      const qsTask = new URLSearchParams(window.location.search).get('task');
+      const qs = new URLSearchParams(window.location.search);
+      const qsTask = qs.get('task');
+      const qsVtok = qs.get('vtok');
+      const qsDirect = qs.get('direct');
+      linkError = qs.get('link_error') || '';
+
+      if (qsDirect === '1' || (qsTask && String(qsTask).trim())) {
+        isDirectLink = true;
+      }
       if (qsTask && String(qsTask).trim()) {
         state.pendingDeepLinkTaskId = String(qsTask).trim();
+      }
+      if (qsVtok && String(qsVtok).trim()) {
+        const cleanTok = String(qsVtok).trim();
+        state.token = cleanTok;
+        persistSession(cleanTok, '', '');
+        // Clean token out of browser URL bar after saving session
+        qs.delete('vtok');
+        const nextSearch = qs.toString();
+        const nextUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : '') + (window.location.hash || '');
+        try { window.history.replaceState({}, document.title, nextUrl); } catch (_) {}
       }
     } catch (_) {}
 
@@ -2861,11 +2986,21 @@
     warmEdgeSessionSilently();
     initVendorPullToRefresh();
 
-    readSavedStorage();
+    if (!state.token) {
+      readSavedStorage();
+    }
+
+    if (isDirectLink) {
+      showInstallAppPopup();
+    }
+
     if (state.token) {
       loadHomeNewTasks(false);
     } else {
       state.view = 'login';
+      if (linkError === 'invalid') {
+        state.errorMessage = 'This booking link is expired or unassigned. Please ask Admin for the latest link.';
+      }
       render();
     }
   });

@@ -618,10 +618,20 @@
       deviceCategory: (document.getElementById(p + '-device-category') || {}).value || (p === 'hero' ? STATE.heroSelectedDevice : STATE.selectedDevice) || 'Laptop',
       preferredDate: preferredDate,
       preferredTime: preferredDate ? 'Flexible Slot' : 'Earliest Available',
-      serviceAddress: ((document.getElementById(p + '-cust-area') || {}).value || '').trim(),
+      serviceAddress: ((document.getElementById(p + '-cust-area') || {}).value || '').replace(/[\r\n]+/g, ' ').trim(),
       issueSummary: combinedIssue,
       whatsappOptIn: Boolean((document.getElementById(p + '-wa-optin') || { checked: true }).checked)
     };
+
+    if (!payload.serviceAddress) {
+      if (errEl) {
+        errEl.textContent = 'Please enter your doorstep address (one line).';
+        errEl.classList.remove('hidden');
+      }
+      const areaEl = document.getElementById(p + '-cust-area');
+      if (areaEl) areaEl.focus();
+      return;
+    }
 
     bookingInFlight = true;
     const origLabel = btn ? btn.innerHTML : '';
