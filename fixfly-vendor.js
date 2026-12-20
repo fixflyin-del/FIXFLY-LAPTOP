@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261219c';
+  const VENDOR_PORTAL_VERSION = '20261220a';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -91,13 +91,15 @@
   let pingInFlight = false;
   let pingPausedUntil = 0;
   let lastPingAt = 0;
-  const WEB_PING_INTERVAL_MS = 45000;
-  const MIN_PING_GAP_MS = 25000;
+  const WEB_PING_INTERVAL_MS = 180000;
+  const MIN_PING_GAP_MS = 120000;
+  const TASK_RING_DURATION_MS = 15000;
   const PING_QUOTA_BACKOFF_MS = 15 * 60 * 1000;
   let webAudioCtx = null;
   let webRingCadenceTimer = null;
   let webRingAutoStopTimer = null;
   let webRingActive = false;
+  let lastRungWebSignalVersion = -1;
 
   function getNativeBridge() {
     return typeof window !== 'undefined' && window.FixflyVendorNative ? window.FixflyVendorNative : null;
@@ -152,10 +154,12 @@
     } catch (_) {}
   }
 
-  function startWebRingtone(alertObj, durationMs = 0) {
+  function startWebRingtone(alertObj, durationMs = TASK_RING_DURATION_MS) {
     stopWebRingtone(false);
     webRingActive = true;
-    const isTestRing = Boolean(alertObj && (alertObj.reason === 'test' || alertObj.latestBookingCode === 'TEST-RING'));
+    const effectiveDuration = Math.min(Math.max(Number(durationMs || TASK_RING_DURATION_MS), 4000), TASK_RING_DURATION_MS);
+    const ver = alertObj && Number.isFinite(Number(alertObj.signalVersion)) ? Number(alertObj.signalVersion) : 0;
+    if (ver > lastRungWebSignalVersion) lastRungWebSignalVersion = ver;
     state.nativeRing = {
       isRinging: true,
       alert: alertObj || state.nativeRing.alert || {
@@ -163,7 +167,7 @@
         latestBookingCode: 'NEW-TASK',
         customerName: 'Fixfly Assignment',
         deviceSummary: 'New service visit assigned',
-        issueSummary: 'Tap Accept Task to confirm receipt & stop ring.',
+        issueSummary: 'Tap Accept Task to confirm receipt.',
         ringPending: true
       }
     };
@@ -171,14 +175,11 @@
     webRingCadenceTimer = setInterval(() => {
       if (webRingActive) playWebRingBurst();
     }, 2200);
-    // Real assigned tasks ring CONTINUOUSLY (no auto-stop) until vendor explicitly accepts!
-    // Only Test Ring uses a finite duration.
-    if (isTestRing && Number(durationMs) > 0) {
-      webRingAutoStopTimer = setTimeout(() => {
-        stopWebRingtone(false);
-        render();
-      }, Math.min(Math.max(Number(durationMs), 4000), 60000));
-    }
+    // Strict 15-second max ringtone: ALWAYS stop audio automatically, keep pending banner visible silently.
+    webRingAutoStopTimer = setTimeout(() => {
+      stopWebRingtone(false);
+      render();
+    }, effectiveDuration);
     render();
   }
 
@@ -245,23 +246,28 @@
     });
   }
 
-  function syncRingFromPendingTasks(pendingList, sigBase = null) {
+  function syncRingFromPendingTasks(pendingList, sigBase = null, allowRing = false) {
     const clean = Array.isArray(pendingList) ? pendingList.filter(Boolean) : [];
     state.pendingAcceptTasks = clean;
     const isTestRing = Boolean(state.nativeRing.alert && (state.nativeRing.alert.reason === 'test' || state.nativeRing.alert.latestBookingCode === 'TEST-RING'));
     if (clean.length > 0) {
       const alertPayload = sigBase && sigBase.latestTaskId ? Object.assign({}, sigBase, { ringPending: true }) : buildAlertFromPendingTask(clean[0], sigBase || {});
-      const native = getNativeBridge();
-      if (native && typeof native.triggerTaskRing === 'function') {
-        try { native.triggerTaskRing(JSON.stringify(alertPayload)); } catch (_) {}
-      } else if (!webRingActive || isTestRing) {
-        startWebRingtone(alertPayload, 0);
-      } else {
-        state.nativeRing = { isRinging: true, alert: alertPayload };
+      const sigVer = sigBase && Number.isFinite(Number(sigBase.signalVersion)) ? Number(sigBase.signalVersion) : 0;
+      const shouldRingNow = Boolean(allowRing && sigVer > 0 && sigVer > lastRungWebSignalVersion);
+      if (shouldRingNow) {
+        lastRungWebSignalVersion = sigVer;
+        const native = getNativeBridge();
+        if (native && typeof native.triggerTaskRing === 'function') {
+          try { native.triggerTaskRing(JSON.stringify(alertPayload)); } catch (_) {}
+        } else if (!webRingActive || isTestRing) {
+          startWebRingtone(alertPayload, TASK_RING_DURATION_MS);
+        }
+      } else if (!isTestRing) {
+        state.nativeRing = { isRinging: webRingActive, alert: alertPayload };
       }
       return true;
     }
-    if (!isTestRing && (webRingActive || state.nativeRing.isRinging)) {
+    if (!isTestRing && (webRingActive || state.nativeRing.isRinging || state.nativeRing.alert)) {
       silenceAllRinging(true);
     }
     return false;
@@ -337,38 +343,42 @@
       if (lastAck < 0) {
         writeLastSignalVersion(currentVer);
         if (sig && sig.ringPending && pendingList.length > 0) {
-          syncRingFromPendingTasks(pendingList, sig);
+          syncRingFromPendingTasks(pendingList, sig, true);
         }
         return;
       }
 
-      if (sig && (currentVer > lastAck || (sig.ringPending && pendingList.length > 0))) {
-        const isFresh = currentVer > lastAck;
-        if (isFresh) writeLastSignalVersion(currentVer);
-
-        const native = getNativeBridge();
-        if (native && typeof native.triggerTaskRing === 'function') {
-          try {
-            native.triggerTaskRing(JSON.stringify(sig));
-          } catch (_) {
-            if (!webRingActive) startWebRingtone(sig, 0);
-          }
-        } else if (isFresh || !webRingActive) {
-          startWebRingtone(sig, 0);
-        }
-
+      const isFresh = Boolean(sig && currentVer > lastAck);
+      if (isFresh) {
+        writeLastSignalVersion(currentVer);
         state.pendingAcceptTasks = pendingList;
-        state.nativeRing = { isRinging: true, alert: sig };
-        if (isFresh) {
-          showToast(`🔔 New task assigned: ${sig.latestBookingCode || 'Service Visit'}`, 'info');
-          if (state.view === 'new') {
-            loadHomeNewTasks(true);
+        if (sig.ringPending && currentVer > lastRungWebSignalVersion) {
+          lastRungWebSignalVersion = currentVer;
+          const native = getNativeBridge();
+          if (native && typeof native.triggerTaskRing === 'function') {
+            try {
+              native.triggerTaskRing(JSON.stringify(sig));
+            } catch (_) {
+              startWebRingtone(sig, TASK_RING_DURATION_MS);
+            }
           } else {
-            loadDashboardSummary(false).catch(() => {});
+            startWebRingtone(sig, TASK_RING_DURATION_MS);
           }
+          state.nativeRing = { isRinging: true, alert: sig };
+        } else if (sig.ringPending) {
+          state.nativeRing = { isRinging: webRingActive, alert: sig };
         }
+        showToast(`🔔 New task assigned: ${sig.latestBookingCode || 'Service Visit'}`, 'info');
+        if (state.view === 'new') {
+          loadHomeNewTasks(true);
+        } else {
+          loadDashboardSummary(false).catch(() => {});
+        }
+      } else if (sig && sig.ringPending && pendingList.length > 0) {
+        // Keep pending acceptance banner visible quietly — never re-ring the same assignment!
+        syncRingFromPendingTasks(pendingList, sig, false);
       } else if (sig && !sig.ringPending && pendingList.length === 0) {
-        syncRingFromPendingTasks([], null);
+        syncRingFromPendingTasks([], null, false);
       }
     } catch (err) {
       if (err && err.status === 401) {
@@ -389,7 +399,7 @@
     // Inside the native Android Vendor APK, VendorAlertMonitorService already monitors
     // /api/vendor?view=ping in the background — never run a duplicate JS interval!
     if (getNativeBridge()) return;
-    // Standalone browser fallback: poll every 45s ONLY when tab is actively visible
+    // Standalone browser fallback: poll every 3 min ONLY when tab is actively visible (quota-friendly)
     pingIntervalId = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       pollAssignmentPingOnce();
@@ -410,6 +420,68 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function formatInlineRichNote(text) {
+    return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-extrabold text-indigo-950">$1</strong>');
+  }
+
+  function renderRichAdminNoteHtml(rawNote) {
+    const normalized = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!normalized) return '';
+    const lines = normalized.split('\n');
+    const blocks = [];
+    let listItems = [];
+
+    const flushList = () => {
+      if (!listItems.length) return;
+      blocks.push(`<ul class="space-y-1.5 pl-0.5">${listItems.map(item => (
+        `<li class="flex items-start gap-2 text-xs text-slate-800 leading-relaxed min-w-0">` +
+        `<span class="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0"></span>` +
+        `<span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(item)}</span>` +
+        `</li>`
+      )).join('')}</ul>`);
+      listItems = [];
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushList();
+        blocks.push('<div class="h-1.5"></div>');
+        continue;
+      }
+      const hMatch = line.match(/^#{1,3}\s+(.+)$/);
+      if (hMatch) {
+        flushList();
+        blocks.push(
+          `<div class="flex items-center gap-2 pt-1.5 first:pt-0">` +
+          `<span class="w-1 h-4 rounded-full bg-indigo-600 shrink-0"></span>` +
+          `<h4 class="text-xs font-extrabold uppercase tracking-wide text-indigo-900 min-w-0 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(hMatch[1])}</h4>` +
+          `</div>`
+        );
+        continue;
+      }
+      const bMatch = line.match(/^[-*•]\s+(.+)$/);
+      if (bMatch) {
+        listItems.push(bMatch[1]);
+        continue;
+      }
+      flushList();
+      blocks.push(`<p class="text-xs font-semibold text-slate-800 leading-relaxed break-words [overflow-wrap:anywhere]">${formatInlineRichNote(line)}</p>`);
+    }
+    flushList();
+    return `<div class="space-y-1.5 min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">${blocks.join('')}</div>`;
+  }
+
+  function stripRichNoteMarkdown(rawNote) {
+    return String(rawNote || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/^#{1,3}\s+/gm, '')
+      .replace(/^[-*•]\s+/gm, '• ')
+      .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+      .replace(/\n+/g, ' ')
+      .trim();
   }
 
   function inr(num) {
@@ -1885,11 +1957,11 @@
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <p class="text-[10px] font-extrabold uppercase tracking-widest text-rose-100">
-              ${isTestRing ? '🔔 Test Ring Active' : `🔔 New Task Assigned${pendingCount > 1 ? ` (${pendingCount} Waiting)` : ' — Accept to Stop Ring'}`}
+              ${isTestRing ? '🔔 Test Ring Active (15s)' : (state.nativeRing.isRinging ? `🔔 New Task Assigned${pendingCount > 1 ? ` (${pendingCount} Waiting)` : ' — 15s Ring Alert'}` : `🔔 Pending Acceptance${pendingCount > 1 ? ` (${pendingCount} Tasks)` : ''}`)}
             </p>
             <h3 class="text-base font-extrabold font-heading mt-0.5 truncate">${esc(alert.latestBookingCode || 'Incoming Service Task')}</h3>
-            <p class="text-xs text-rose-50 mt-0.5">${esc(alert.customerName || 'Customer')} ${alert.deviceSummary ? '• ' + esc(alert.deviceSummary) : ''}</p>
-            ${alert.issueSummary ? `<p class="text-[11px] text-rose-100 mt-0.5 line-clamp-2">${esc(alert.issueSummary)}</p>` : ''}
+            <p class="text-xs text-rose-50 mt-0.5 break-words [overflow-wrap:anywhere]">${esc(alert.customerName || 'Customer')} ${alert.deviceSummary ? '• ' + esc(alert.deviceSummary) : ''}</p>
+            ${alert.issueSummary ? `<p class="text-[11px] text-rose-100 mt-0.5 line-clamp-2 break-words [overflow-wrap:anywhere]">${esc(alert.issueSummary)}</p>` : ''}
           </div>
         </div>
         <div class="flex gap-2">
@@ -1937,26 +2009,26 @@
               : statusBadgeHtml(t.status)}
           </div>
 
-          <div>
-            <h3 class="text-base font-extrabold text-brandNavy font-heading leading-snug">${esc(t.customerName)}</h3>
-            <p class="text-xs font-semibold text-slate-600 mt-0.5">💻 ${esc(t.deviceSummary || t.deviceCategory)} • ${esc(t.serviceType)}</p>
+          <div class="min-w-0">
+            <h3 class="text-base font-extrabold text-brandNavy font-heading leading-snug break-words [overflow-wrap:anywhere]">${esc(t.customerName)}</h3>
+            <p class="text-xs font-semibold text-slate-600 mt-0.5 break-words [overflow-wrap:anywhere]">💻 ${esc(t.deviceSummary || t.deviceCategory)} • ${esc(t.serviceType)}</p>
           </div>
 
-          <div class="bg-slate-50/90 border border-slate-100 rounded-2xl p-3 space-y-1.5 text-xs">
-            <p class="text-slate-700 font-medium leading-snug line-clamp-2">🛠 ${esc(t.issueDescription)}</p>
+          <div class="bg-slate-50/90 border border-slate-100 rounded-2xl p-3 space-y-1.5 text-xs overflow-hidden">
+            <p class="text-slate-700 font-medium leading-snug line-clamp-2 break-words [overflow-wrap:anywhere]">🛠 ${esc(t.issueDescription)}</p>
             ${t.customerAddress ? `
-              <p class="text-[11px] text-slate-500 leading-snug line-clamp-2">📍 ${esc(t.customerAddress)}</p>
+              <p class="text-[11px] text-slate-500 leading-snug line-clamp-2 break-words [overflow-wrap:anywhere]">📍 ${esc(t.customerAddress)}</p>
             ` : ''}
           </div>
 
           ${t.adminAssignmentNote && t.status !== 'Completed' && t.status !== 'Cancelled' ? `
-            <div class="bg-blue-50/80 border border-blue-100 rounded-xl px-3 py-2 text-[11px] text-brandNavy font-semibold line-clamp-2">
-              📌 Admin Note: ${esc(t.adminAssignmentNote)}
+            <div class="bg-gradient-to-r from-indigo-50 via-blue-50 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 rounded-xl px-3 py-2 text-[11px] text-indigo-950 font-semibold line-clamp-2 overflow-hidden break-words [overflow-wrap:anywhere]">
+              📌 Admin Note: ${esc(stripRichNoteMarkdown(t.adminAssignmentNote))}
             </div>
           ` : ''}
 
           ${t.rescheduleNote && t.status === 'Rescheduled' ? `
-            <div class="bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-2 text-[11px] text-amber-900 font-semibold line-clamp-2">
+            <div class="bg-amber-50/90 border border-amber-200/80 rounded-xl px-3 py-2 text-[11px] text-amber-900 font-semibold line-clamp-2 overflow-hidden break-words [overflow-wrap:anywhere]">
               🕒 Reason: ${esc(t.rescheduleNote)}
             </div>
           ` : ''}
@@ -2394,87 +2466,143 @@
 
     const canAct = t.status !== 'Completed' && t.status !== 'Cancelled';
     const items = Array.isArray(t.items) ? t.items : [];
+    const mapsQuery = String(t.customerAddress || '').trim();
+    const mapsHref = mapsQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}` : '';
+    const richAdminNoteHtml = t.adminAssignmentNote ? renderRichAdminNoteHtml(t.adminAssignmentNote) : '';
 
     return `
       ${renderHeader(t.bookingCode || 'Task Details', t.status, true)}
-      <main class="max-w-2xl w-full mx-auto px-4 py-5 space-y-4 safe-bottom flex-1">
-        <!-- Customer & Service Card (Strictly Zero Phone/Email/WhatsApp) -->
-        <section class="bg-white rounded-3xl p-5 border border-slate-200/90 shadow-sm space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-mono font-extrabold text-brandBlue bg-blue-50 px-2.5 py-1 rounded-lg">${esc(t.bookingCode)}</span>
-            ${statusBadgeHtml(t.status)}
+      <main class="max-w-2xl w-full mx-auto px-4 py-4 space-y-4 safe-bottom flex-1 overflow-x-hidden">
+        <!-- Hero Customer & Device Gradient Banner (Strictly Zero Phone/Email/WhatsApp) -->
+        <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0B1F3A] via-[#123A6F] to-[#087CD6] text-white p-5 shadow-xl shadow-brandNavy/15 space-y-3">
+          <div class="pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full bg-brandSky/25 blur-2xl"></div>
+          <div class="pointer-events-none absolute -bottom-10 -left-10 w-32 h-32 rounded-full bg-indigo-400/20 blur-2xl"></div>
+          <div class="relative flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] font-mono font-extrabold tracking-wide bg-white/15 border border-white/25 backdrop-blur-xs text-white px-3 py-1 rounded-xl">${esc(t.bookingCode)}</span>
+            <div class="bg-white/95 rounded-full p-0.5 shadow-sm">${statusBadgeHtml(t.status)}</div>
           </div>
-          <div>
-            <h2 class="text-xl font-extrabold text-brandNavy font-heading">${esc(t.customerName)}</h2>
-            <p class="text-xs font-semibold text-slate-600 mt-1">💻 ${esc(t.deviceSummary || t.deviceCategory)} • ${esc(t.serviceType)}</p>
-          </div>
-
-          <div class="bg-slate-50 rounded-2xl p-3.5 space-y-2 text-xs">
-            <div>
-              <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Issue Description</span>
-              <p class="font-semibold text-slate-800 mt-0.5">${esc(t.issueDescription)}</p>
-            </div>
-            <div class="pt-2 border-t border-slate-200/70">
-              <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Visit Address</span>
-              <p class="font-semibold text-slate-800 mt-0.5">📍 ${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
-            </div>
-            <div class="pt-2 border-t border-slate-200/70">
-              <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Scheduled Visit</span>
-              <p class="font-semibold text-slate-800 mt-0.5">🗓 ${esc(t.visitDateLabel || 'Flexible / Earliest')}${t.visitTime ? ' • ' + esc(t.visitTime) : ''}</p>
+          <div class="relative min-w-0 space-y-1.5">
+            <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-sky-200">Customer Name</p>
+            <h2 class="text-2xl font-extrabold font-heading leading-tight break-words [overflow-wrap:anywhere]">${esc(t.customerName)}</h2>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-[11px] font-bold text-white break-words [overflow-wrap:anywhere]">
+                <span>💻</span><span>${esc(t.deviceSummary || t.deviceCategory || 'Device')}</span>
+              </span>
+              ${t.serviceType ? `
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-sky-400/20 border border-sky-300/30 text-[11px] font-bold text-sky-100 break-words [overflow-wrap:anywhere]">
+                  <span>🛠</span><span>${esc(t.serviceType)}</span>
+                </span>
+              ` : ''}
             </div>
           </div>
-
-          ${t.adminAssignmentNote ? `
-            <div class="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 text-xs">
-              <p class="text-[10px] font-extrabold uppercase text-brandBlue">Admin Instruction</p>
-              <p class="font-semibold text-brandNavy mt-1">${esc(t.adminAssignmentNote)}</p>
-            </div>
-          ` : ''}
-
-          ${t.rescheduleNote && t.status === 'Rescheduled' ? `
-            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs">
-              <p class="text-[10px] font-extrabold uppercase text-amber-700">Reschedule Reason</p>
-              <p class="font-semibold text-amber-950 mt-1">${esc(t.rescheduleNote)}</p>
-            </div>
-          ` : ''}
-
-          ${t.status === 'Cancelled' && t.cancellationReason ? `
-            <div class="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs space-y-1">
-              <p class="text-[10px] font-extrabold uppercase text-rose-700">Cancellation Reason</p>
-              <p class="font-semibold text-rose-950">${esc(t.cancellationReason)}</p>
-              ${t.cancellationCustomerNote ? `<p class="text-[11px] text-rose-700">Customer Note: ${esc(t.cancellationCustomerNote)}</p>` : ''}
-            </div>
-          ` : ''}
         </section>
 
-        <!-- Action Buttons (Accept Task to stop ringing + 100% Admin-Parity Complete / Reschedule / Cancel) -->
+        <!-- Colorful Structured Detail Cards -->
+        <section class="space-y-2.5">
+          <!-- Issue Description (Amber Accent) -->
+          <div class="bg-white rounded-2xl border border-amber-200/80 border-l-4 border-l-amber-500 p-4 shadow-sm overflow-hidden">
+            <div class="flex items-start gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center text-base shrink-0">🛠️</div>
+              <div class="min-w-0 flex-1">
+                <p class="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">Issue Description</p>
+                <p class="text-sm font-bold text-slate-900 mt-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.issueDescription || 'General service / inspection')}</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Visit Address (Emerald Accent + Maps Action) -->
+          <div class="bg-white rounded-2xl border border-emerald-200/80 border-l-4 border-l-emerald-500 p-4 shadow-sm overflow-hidden">
+            <div class="flex items-start gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center text-base shrink-0">📍</div>
+              <div class="min-w-0 flex-1 space-y-2">
+                <div>
+                  <p class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Visit Address</p>
+                  <p class="text-sm font-bold text-slate-900 mt-0.5 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
+                </div>
+                ${mapsHref ? `
+                  <a href="${esc(mapsHref)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm transition active:scale-95">
+                    <span>🗺 Open in Google Maps</span>
+                    <span>→</span>
+                  </a>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- Scheduled Visit (Indigo Accent) -->
+          <div class="bg-white rounded-2xl border border-indigo-200/80 border-l-4 border-l-indigo-500 p-4 shadow-sm overflow-hidden">
+            <div class="flex items-start gap-3 min-w-0">
+              <div class="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-600 flex items-center justify-center text-base shrink-0">🗓️</div>
+              <div class="min-w-0 flex-1">
+                <p class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">Scheduled Visit</p>
+                <div class="flex flex-wrap items-center gap-2 mt-1">
+                  <span class="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-900">${esc(t.visitDateLabel || 'Flexible / Earliest')}</span>
+                  ${t.visitTime ? `<span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-xs font-extrabold text-brandBlue">⏰ ${esc(t.visitTime)}</span>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Rich Admin Instruction Card (Headings + Bullets + Bold + Line Breaks + Overflow-Safe) -->
+        ${richAdminNoteHtml ? `
+          <section class="rounded-3xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 p-4 shadow-sm overflow-hidden space-y-2.5">
+            <div class="flex items-center justify-between gap-2 pb-2 border-b border-indigo-200/70">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-7 h-7 rounded-xl bg-gradient-to-br from-indigo-600 to-brandBlue text-white flex items-center justify-center text-xs font-extrabold shrink-0 shadow-xs">📌</span>
+                <p class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-900 truncate">Admin Instruction</p>
+              </div>
+              <span class="px-2 py-0.5 rounded-full bg-white/90 border border-indigo-200 text-[9px] font-extrabold uppercase tracking-wider text-indigo-700 shrink-0">Important</span>
+            </div>
+            <div class="min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">
+              ${richAdminNoteHtml}
+            </div>
+          </section>
+        ` : ''}
+
+        ${t.rescheduleNote && t.status === 'Rescheduled' ? `
+          <section class="bg-amber-50 border border-amber-200 border-l-4 border-l-amber-500 rounded-2xl p-4 text-xs overflow-hidden space-y-1">
+            <p class="text-[10px] font-extrabold uppercase tracking-wider text-amber-700">🕒 Reschedule Reason</p>
+            <p class="font-bold text-amber-950 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.rescheduleNote)}</p>
+          </section>
+        ` : ''}
+
+        ${t.status === 'Cancelled' && t.cancellationReason ? `
+          <section class="bg-rose-50 border border-rose-200 border-l-4 border-l-rose-500 rounded-2xl p-4 text-xs overflow-hidden space-y-1">
+            <p class="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">✕ Cancellation Reason</p>
+            <p class="font-bold text-rose-950 leading-relaxed break-words [overflow-wrap:anywhere]">${esc(t.cancellationReason)}</p>
+            ${t.cancellationCustomerNote ? `<p class="text-[11px] text-rose-700 break-words [overflow-wrap:anywhere]">Customer Note: ${esc(t.cancellationCustomerNote)}</p>` : ''}
+          </section>
+        ` : ''}
+
+        <!-- Action Buttons (Accept Task + Complete / Reschedule / Cancel) -->
         ${canAct ? `
           <section class="bg-white rounded-3xl p-4 border ${(!t.vendorAcceptedAt || t.needsAcceptance) ? 'border-amber-300 ring-2 ring-amber-400/20' : 'border-slate-200/90'} shadow-sm space-y-3">
             ${(!t.vendorAcceptedAt || t.needsAcceptance) ? `
-              <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2.5">
-                <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-200 rounded-2xl p-3 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span class="font-extrabold text-amber-900">🔔 Waiting for your acceptance</span>
-                  <span class="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">Phone Ring Active</span>
+                  <span class="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full">15s Ring Alert</span>
                 </div>
-                <button type="button" id="vt-accept-btn" data-accept-task="${esc(t.id)}" ${state.acceptingTaskId === t.id ? 'disabled' : ''} class="vendor-card-tap w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 cursor-pointer">
-                  ${state.acceptingTaskId === t.id ? 'Accepting Task...' : '✓ Accept Task & Stop Ring'}
+                <button type="button" id="vt-accept-btn" data-accept-task="${esc(t.id)}" ${state.acceptingTaskId === t.id ? 'disabled' : ''} class="vendor-card-tap w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 cursor-pointer">
+                  ${state.acceptingTaskId === t.id ? 'Accepting Task...' : '✓ Accept Task & Confirm'}
                 </button>
               </div>
             ` : `
-              <div class="flex items-center justify-between text-xs bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-emerald-800 font-bold">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-emerald-50 border border-emerald-200 rounded-2xl px-3.5 py-2.5 text-emerald-800 font-bold">
                 <span>✓ Task Accepted by You</span>
-                <span>${esc(fmtDateTime(t.vendorAcceptedAt))}</span>
+                <span class="text-[11px]">${esc(fmtDateTime(t.vendorAcceptedAt))}</span>
               </div>
             `}
-            <p class="text-xs font-extrabold text-brandNavy">Task Actions</p>
-            <button type="button" id="vt-complete-btn" class="vendor-card-tap w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/20">
+            <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Task Actions</p>
+            <button type="button" id="vt-complete-btn" class="vendor-card-tap w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-500 hover:from-emerald-700 hover:to-teal-600 text-white font-extrabold text-sm shadow-lg shadow-emerald-600/25 cursor-pointer">
               ✓ Complete Task &amp; Generate Invoice
             </button>
             <div class="grid grid-cols-2 gap-2.5">
-              <button type="button" id="vt-reschedule-btn" class="vendor-card-tap py-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-800 font-extrabold text-xs">
+              <button type="button" id="vt-reschedule-btn" class="vendor-card-tap py-3 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50 border border-amber-300 text-amber-800 font-extrabold text-xs shadow-xs cursor-pointer">
                 📅 Reschedule
               </button>
-              <button type="button" id="vt-cancel-btn" class="vendor-card-tap py-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-700 font-extrabold text-xs">
+              <button type="button" id="vt-cancel-btn" class="vendor-card-tap py-3 rounded-2xl bg-gradient-to-br from-rose-50 to-red-50 border border-rose-300 text-rose-700 font-extrabold text-xs shadow-xs cursor-pointer">
                 ✕ Cancel Task
               </button>
             </div>
@@ -2483,7 +2611,7 @@
 
         <!-- Completed Task Billing, Warranty & 50% Earning Summary -->
         ${t.status === 'Completed' ? `
-          <section class="bg-white rounded-3xl p-5 border border-emerald-200 shadow-sm space-y-3">
+          <section class="bg-white rounded-3xl p-5 border border-emerald-200 shadow-sm space-y-3 overflow-hidden">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-sm font-extrabold text-brandNavy font-heading">Completed Billing &amp; Earning</h3>
               ${t.invoiceNumber ? `<span class="text-[11px] font-mono font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-lg">${esc(t.invoiceNumber)}</span>` : ''}
@@ -2492,7 +2620,7 @@
             ${t.resolutionNote ? `
               <div class="bg-slate-50 rounded-2xl p-3 text-xs">
                 <span class="text-[10px] font-extrabold uppercase text-slate-400 block">Work Performed</span>
-                <p class="font-semibold text-slate-800 mt-0.5">${esc(t.resolutionNote)}</p>
+                <p class="font-semibold text-slate-800 mt-0.5 break-words [overflow-wrap:anywhere]">${esc(t.resolutionNote)}</p>
               </div>
             ` : ''}
 
@@ -2502,18 +2630,18 @@
                 <div class="divide-y divide-slate-100">
                   ${items.map(it => `
                     <div class="px-3 py-2.5 flex items-center justify-between gap-2">
-                      <div>
-                        <p class="font-bold text-brandNavy">${esc(it.partName)} × ${Number(it.quantity || 1)}</p>
+                      <div class="min-w-0">
+                        <p class="font-bold text-brandNavy break-words [overflow-wrap:anywhere]">${esc(it.partName)} × ${Number(it.quantity || 1)}</p>
                         <p class="text-[11px] text-slate-500">Warranty: ${esc(it.warrantyLabel || 'No Warranty')}${it.warrantyExpiry ? ' (till ' + esc(it.warrantyExpiry) + ')' : ''}</p>
                       </div>
-                      <span class="font-extrabold text-brandNavy">${inrExact(it.lineTotal)}</span>
+                      <span class="font-extrabold text-brandNavy shrink-0">${inrExact(it.lineTotal)}</span>
                     </div>
                   `).join('')}
                 </div>
               </div>
             ` : ''}
 
-            <div class="bg-brandNavy text-white rounded-2xl p-4 space-y-2 text-xs">
+            <div class="bg-gradient-to-br from-[#0B1F3A] to-[#123A6F] text-white rounded-2xl p-4 space-y-2 text-xs">
               <div class="flex justify-between"><span>Service Charge</span><span class="font-bold">${inrExact(t.serviceCharge || 0)}</span></div>
               <div class="flex justify-between"><span>Spare Parts Total</span><span class="font-bold">${inrExact(t.sparePartsCharge || 0)}</span></div>
               ${Number(t.discount || 0) > 0 ? `<div class="flex justify-between text-sky-300"><span>Discount</span><span>- ${inrExact(t.discount)}</span></div>` : ''}
@@ -2880,8 +3008,8 @@
             reason: 'test',
             customerName: 'Fixfly Ring Test',
             deviceSummary: 'Incoming Task Alert Preview',
-            issueSummary: 'Tap Silence Ring to stop preview. Real assignments ring until accepted!'
-          }, 12000);
+            issueSummary: 'Rings for 15 seconds then stops automatically.'
+          }, TASK_RING_DURATION_MS);
         }
       });
     }

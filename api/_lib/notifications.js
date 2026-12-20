@@ -1567,6 +1567,31 @@ async function updateNotificationDeliveryStatus({ providerMessageId, deliverySta
   return db.setDoc('notificationLogs', target.id, patch, true);
 }
 
+function renderRichAdminNoteEmailHtml(rawNote) {
+  const clean = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!clean) return '';
+  const formatInline = (txt) => escapeHtml(txt).replace(/\*\*(.+?)\*\*/g, '<strong style="color:#1E1B4B;font-weight:800;">$1</strong>');
+  const lines = clean.split('\n');
+  const parts = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) {
+      parts.push('<div style="height:6px;line-height:6px;font-size:0;">&nbsp;</div>');
+      continue;
+    }
+    if (/^#{1,3}\s+/.test(line)) {
+      const headingText = line.replace(/^#{1,3}\s+/, '').trim();
+      parts.push(`<div style="margin:${parts.length ? '8px' : '2px'} 0 3px;font-size:12px;font-weight:900;color:#3730A3;text-transform:uppercase;letter-spacing:0.45px;border-bottom:1px solid #C7D2FE;padding-bottom:2px;word-break:break-word;overflow-wrap:anywhere;">${formatInline(headingText)}</div>`);
+    } else if (/^[-•*]\s+/.test(line)) {
+      const itemText = line.replace(/^[-•*]\s+/, '').trim();
+      parts.push(`<div style="padding-left:12px;margin:2px 0;font-size:13px;font-weight:600;color:#1E1B4B;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;"><span style="color:#6366F1;font-weight:900;margin-right:6px;">•</span>${formatInline(itemText)}</div>`);
+    } else {
+      parts.push(`<div style="margin:2px 0;font-size:13px;font-weight:600;color:#1E1B4B;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;">${formatInline(line)}</div>`);
+    }
+  }
+  return parts.join('');
+}
+
 function buildEngineerAssignmentEmailHtml({
   engineerName = 'Engineer',
   code = '',
@@ -1579,6 +1604,7 @@ function buildEngineerAssignmentEmailHtml({
   viewTaskUrl = 'https://fixfly.in/vendor'
 }) {
   const safeUrl = viewTaskUrl || 'https://fixfly.in/vendor';
+  const renderedAdminNote = renderRichAdminNoteEmailHtml(adminNote);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1592,122 +1618,171 @@ function buildEngineerAssignmentEmailHtml({
       100% { background-position: 0% 50%; }
     }
     .fixfly-accent-bar {
-      background: linear-gradient(90deg, #36BDF5, #0879D1, #10B981, #36BDF5);
-      background-size: 260% 100%;
+      background: linear-gradient(90deg, #06B6D4, #2563EB, #7C3AED, #10B981, #06B6D4);
+      background-size: 300% 100%;
       animation: fixflyShimmer 5s ease infinite;
     }
     @media only screen and (max-width: 600px) {
-      .fixfly-wrap { margin: 8px auto !important; border-radius: 18px !important; }
-      .fixfly-pad { padding: 20px 18px !important; }
+      .fixfly-wrap { margin: 6px auto !important; border-radius: 20px !important; }
+      .fixfly-pad { padding: 20px 16px !important; }
+      .fixfly-title { font-size: 21px !important; }
+      .fixfly-cta { display: block !important; padding: 15px 20px !important; font-size: 15px !important; }
+      .fixfly-step-cell { display: block !important; width: 100% !important; padding: 6px 0 !important; border-right: 0 !important; }
     }
   </style>
 </head>
-<body style="margin:0;padding:12px;background:#EEF3F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;-webkit-font-smoothing:antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EEF3F9;">
+<body style="margin:0;padding:12px;background:#EAF1FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EAF1FA;">
     <tr>
       <td align="center">
-        <table role="presentation" class="fixfly-wrap" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:16px auto;background:#FFFFFF;border-radius:24px;border:1px solid #DCE5F2;overflow:hidden;box-shadow:0 16px 40px rgba(16,36,62,0.10);">
+        <table role="presentation" class="fixfly-wrap" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:14px auto;background:#FFFFFF;border-radius:26px;border:1px solid #D5E2F2;overflow:hidden;box-shadow:0 20px 48px rgba(11,31,58,0.14);">
           <tr>
-            <td class="fixfly-accent-bar" style="height:5px;background:linear-gradient(90deg,#36BDF5,#0879D1,#10B981);font-size:0;line-height:0;">&nbsp;</td>
+            <td class="fixfly-accent-bar" style="height:6px;background:linear-gradient(90deg,#06B6D4,#2563EB,#7C3AED,#10B981);font-size:0;line-height:0;">&nbsp;</td>
           </tr>
           <tr>
-            <td class="fixfly-pad" style="background:linear-gradient(135deg,#0B192C 0%,#10243E 58%,#084C8D 100%);padding:24px 28px 26px;color:#FFFFFF;">
+            <td class="fixfly-pad" style="background:linear-gradient(135deg,#071629 0%,#0E2A4D 52%,#0B57A4 85%,#0284C7 100%);padding:26px 28px 28px;color:#FFFFFF;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td align="left" valign="middle">
                     <table role="presentation" cellpadding="0" cellspacing="0">
                       <tr>
-                        <td style="background:#FFFFFF;border-radius:12px;padding:5px 10px;">
+                        <td style="background:#FFFFFF;border-radius:14px;padding:6px 11px;box-shadow:0 6px 16px rgba(0,0,0,0.22);">
                           <img src="https://fixfly.in/fixfly-logo.png" alt="Fixfly" height="28" style="display:block;height:28px;width:auto;border:0;">
                         </td>
-                        <td style="padding-left:10px;">
-                          <div style="font-size:11px;font-weight:800;letter-spacing:1.2px;color:#36BDF5;text-transform:uppercase;">FIXFLY VENDOR DISPATCH</div>
-                          <div style="font-size:10px;color:#CBD5E1;margin-top:1px;">Engineer Task Assignment</div>
+                        <td style="padding-left:12px;">
+                          <div style="font-size:11px;font-weight:900;letter-spacing:1.4px;color:#67E8F9;text-transform:uppercase;">FIXFLY DISPATCH</div>
+                          <div style="font-size:10.5px;color:#CBD5E1;margin-top:2px;font-weight:600;">Official Engineer Assignment</div>
                         </td>
                       </tr>
                     </table>
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display:inline-block;background:rgba(16,185,129,0.20);border:1px solid rgba(52,211,153,0.45);border-radius:999px;padding:5px 12px;font-size:11px;font-weight:800;color:#ECFDF5;white-space:nowrap;">
-                      🔔 New Task
+                    <span style="display:inline-block;background:linear-gradient(135deg,#10B981,#059669);border:1px solid rgba(167,243,208,0.65);border-radius:999px;padding:6px 13px;font-size:11px;font-weight:800;color:#FFFFFF;white-space:nowrap;">
+                      ● NEW TASK
                     </span>
                   </td>
                 </tr>
               </table>
-              <div style="margin-top:20px;padding-top:18px;border-top:1px solid rgba(255,255,255,0.12);">
-                <div style="font-size:10px;font-weight:800;letter-spacing:1.4px;color:#7DD3FC;text-transform:uppercase;margin-bottom:6px;">🛠️ &nbsp;NEW SERVICE ASSIGNMENT</div>
-                <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:800;color:#FFFFFF;">New Task Assigned: ${escapeHtml(code)}</h1>
+
+              <div style="margin-top:22px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.14);">
+                <div style="display:inline-block;background:rgba(56,189,248,0.18);border:1px solid rgba(125,211,252,0.40);border-radius:999px;padding:4px 11px;font-size:10.5px;font-weight:800;letter-spacing:1px;color:#BAE6FD;text-transform:uppercase;margin-bottom:10px;">
+                  🛠️ &nbsp;ACTION REQUIRED • SERVICE VISIT
+                </div>
+                <h1 class="fixfly-title" style="margin:0 0 8px;font-size:24px;line-height:1.25;font-weight:900;color:#FFFFFF;">New Task Assigned to You</h1>
+                <p style="margin:0;font-size:13.5px;line-height:1.5;color:#E0F2FE;">
+                  Booking <strong style="color:#FFFFFF;font-family:'SFMono-Regular',Consolas,monospace;background:rgba(255,255,255,0.16);padding:2px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);">${escapeHtml(code)}</strong> is ready in your Fixfly Vendor App. Tap <strong>View Task</strong> below to open details &amp; accept immediately.
+                </p>
               </div>
             </td>
           </tr>
           <tr>
-            <td class="fixfly-pad" style="padding:26px 28px 24px;font-size:14px;line-height:1.65;color:#1E293B;">
-              <p style="margin:0 0 10px;font-size:15px;">Hello <strong style="color:#0B192C;">${escapeHtml(engineerName || 'Engineer')}</strong>,</p>
-              <p style="margin:0 0 20px;color:#475569;font-size:14px;">Fixfly Admin has assigned a new service task to you. Open the Fixfly Vendor App right away and tap <strong>Accept Task</strong> to confirm your visit.</p>
+            <td class="fixfly-pad" style="padding:24px 28px 22px;font-size:14px;line-height:1.6;color:#1E293B;">
+              <p style="margin:0 0 18px;font-size:15px;color:#334155;">
+                Hello <strong style="color:#0B1F3A;">${escapeHtml(engineerName || 'Engineer')}</strong>, a new doorstep repair job has been assigned to you:
+              </p>
 
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:16px;margin-bottom:20px;overflow:hidden;">
+              <!-- Primary CTA Above the Fold -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:linear-gradient(135deg,#EFF6FF 0%,#ECFEFF 100%);border:1px solid #BAE6FD;border-radius:18px;">
                 <tr>
-                  <td style="padding:12px 16px;background:#F1F5F9;border-bottom:1px solid #E2E8F0;">
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                  <td align="center" style="padding:18px 18px 16px;">
+                    <a href="${escapeHtml(safeUrl)}" class="fixfly-cta" style="display:inline-block;background:linear-gradient(135deg,#0879D1 0%,#2563EB 55%,#4F46E5 100%);color:#FFFFFF;text-decoration:none;font-weight:900;font-size:15px;letter-spacing:0.25px;padding:15px 38px;border-radius:14px;box-shadow:0 10px 24px rgba(37,99,235,0.34);border:1px solid rgba(255,255,255,0.25);">
+                      🚀 &nbsp;View Task &amp; Open App &rarr;
+                    </a>
+                    <div style="margin-top:9px;font-size:11.5px;color:#475569;font-weight:600;">
+                      No login needed &bull; Opens Fixfly Vendor App directly (or prompts instant install)
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Customer & Device Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:14px;">
+                <tr>
+                  <td style="background:#F8FAFC;border:1px solid #E2E8F0;border-left:4px solid #2563EB;border-radius:14px;padding:14px 16px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;">
                       <tr>
-                        <td style="font-size:11px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:0.7px;">Assigned Task Details</td>
-                        <td align="right">
-                          <span style="display:inline-block;background:#10243E;color:#FFFFFF;font-family:'SFMono-Regular',Consolas,monospace;font-size:12px;font-weight:800;padding:4px 10px;border-radius:8px;">${escapeHtml(code)}</span>
-                        </td>
+                        <td style="padding:5px 0;color:#64748B;width:36%;font-weight:600;">👤 Customer</td>
+                        <td style="padding:5px 0;color:#0B1F3A;font-weight:800;text-align:right;font-size:13.5px;word-break:break-word;">${escapeHtml(customerName || 'Customer')}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px dashed #CBD5E1;font-weight:600;">💻 Device / Model</td>
+                        <td style="padding:6px 0;color:#0369A1;font-weight:800;text-align:right;border-top:1px dashed #CBD5E1;word-break:break-word;">${escapeHtml(deviceLabel)}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:6px 0;color:#64748B;border-top:1px dashed #CBD5E1;font-weight:600;vertical-align:top;">🛠️ Issue Reported</td>
+                        <td style="padding:6px 0;color:#B45309;font-weight:700;text-align:right;border-top:1px dashed #CBD5E1;word-break:break-word;overflow-wrap:anywhere;">${escapeHtml(issueSummary)}</td>
                       </tr>
                     </table>
                   </td>
                 </tr>
+              </table>
+
+              <!-- Schedule & Address Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:16px;">
                 <tr>
-                  <td style="padding:14px 16px;">
+                  <td style="background:#F0FDF4;border:1px solid #BBF7D0;border-left:4px solid #059669;border-radius:14px;padding:14px 16px;">
                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;">
                       <tr>
-                        <td style="padding:6px 0;color:#64748B;width:36%;vertical-align:top;">Customer Name</td>
-                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;">${escapeHtml(customerName || 'Customer')}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Device / Model</td>
-                        <td style="padding:6px 0;color:#0879D1;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(deviceLabel)}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Issue Reported</td>
-                        <td style="padding:6px 0;color:#334155;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(issueSummary)}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Visit Schedule</td>
-                        <td style="padding:6px 0;color:#0F172A;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(slotLabel)}</td>
+                        <td style="padding:4px 0;color:#065F46;width:36%;font-weight:700;">🕒 Visit Schedule</td>
+                        <td style="padding:4px 0;color:#064E3B;font-weight:800;text-align:right;">${escapeHtml(slotLabel)}</td>
                       </tr>
                       ${serviceAddress ? `
                       <tr>
-                        <td style="padding:6px 0;color:#64748B;border-top:1px solid #E2E8F0;vertical-align:top;">Service Address</td>
-                        <td style="padding:6px 0;color:#0F172A;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${escapeHtml(serviceAddress)}</td>
+                        <td style="padding:6px 0 2px;color:#065F46;border-top:1px dashed #86EFAC;font-weight:700;vertical-align:top;">📍 Service Address</td>
+                        <td style="padding:6px 0 2px;color:#0F172A;font-weight:700;text-align:right;border-top:1px dashed #86EFAC;word-break:break-word;overflow-wrap:anywhere;">${escapeHtml(serviceAddress)}</td>
                       </tr>` : ''}
                     </table>
                   </td>
                 </tr>
               </table>
 
-              ${adminNote ? `
-              <div style="margin:0 0 20px;padding:12px 14px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:14px;">
-                <div style="font-size:10px;font-weight:800;color:#1D4ED8;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:4px;">📌 Admin Instruction</div>
-                <div style="font-size:13px;font-weight:600;color:#0F172A;">${escapeHtml(adminNote)}</div>
-              </div>` : ''}
-
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 10px;">
+              ${renderedAdminNote ? `
+              <!-- Admin Structured Instruction Card -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;border:1px solid #C7D2FE;border-radius:14px;overflow:hidden;">
                 <tr>
-                  <td align="center">
-                    <a href="${escapeHtml(safeUrl)}" style="display:inline-block;background:linear-gradient(135deg,#0879D1 0%,#36BDF5 100%);color:#FFFFFF;text-decoration:none;font-weight:800;font-size:14px;letter-spacing:0.2px;padding:14px 32px;border-radius:14px;box-shadow:0 8px 20px rgba(8,121,209,0.28);">
-                      View Task &amp; Accept Now →
-                    </a>
+                  <td style="background:linear-gradient(90deg,#4F46E5,#7C3AED);padding:8px 14px;font-size:10.5px;font-weight:900;color:#FFFFFF;text-transform:uppercase;letter-spacing:0.9px;">
+                    📌 &nbsp;Admin Instruction for Engineer
+                  </td>
+                </tr>
+                <tr>
+                  <td style="background:#F5F3FF;padding:12px 15px;word-break:break-word;overflow-wrap:anywhere;">
+                    ${renderedAdminNote}
+                  </td>
+                </tr>
+              </table>` : ''}
+
+              <!-- Compact 3-Step Vendor Guide -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:14px;margin:0 0 18px;">
+                <tr>
+                  <td class="fixfly-step-cell" width="33.3%" align="center" style="padding:12px 8px;border-right:1px solid #E2E8F0;">
+                    <div style="font-size:16px;margin-bottom:2px;">1️⃣</div>
+                    <div style="font-size:11px;font-weight:800;color:#0B1F3A;">Tap View Task</div>
+                    <div style="font-size:10px;color:#64748B;">Direct secure link</div>
+                  </td>
+                  <td class="fixfly-step-cell" width="33.3%" align="center" style="padding:12px 8px;border-right:1px solid #E2E8F0;">
+                    <div style="font-size:16px;margin-bottom:2px;">2️⃣</div>
+                    <div style="font-size:11px;font-weight:800;color:#0B1F3A;">Open Vendor App</div>
+                    <div style="font-size:10px;color:#64748B;">Or install in 1 tap</div>
+                  </td>
+                  <td class="fixfly-step-cell" width="33.3%" align="center" style="padding:12px 8px;">
+                    <div style="font-size:16px;margin-bottom:2px;">3️⃣</div>
+                    <div style="font-size:11px;font-weight:800;color:#0B1F3A;">Accept &amp; Close</div>
+                    <div style="font-size:10px;color:#64748B;">Update bill / proof</div>
                   </td>
                 </tr>
               </table>
+
+              <div style="text-align:center;font-size:11px;color:#64748B;line-height:1.5;">
+                Button not opening? Copy &amp; paste this direct link:<br>
+                <a href="${escapeHtml(safeUrl)}" style="color:#0879D1;font-weight:700;word-break:break-all;text-decoration:underline;">${escapeHtml(safeUrl)}</a>
+              </div>
             </td>
           </tr>
           <tr>
-            <td style="background:#0B192C;padding:18px 24px;text-align:center;color:#94A3B8;font-size:12px;line-height:1.6;">
-              <div style="color:#FFFFFF;font-weight:800;font-size:13px;margin-bottom:4px;">Fixfly Innovations Pvt. Ltd. — <span style="color:#36BDF5;">Vendor Dispatch</span></div>
-              <div>Dispatch Desk: <a href="tel:+919931354354" style="color:#E2E8F0;text-decoration:none;font-weight:700;">+91 99313 54354</a> &nbsp;•&nbsp; <a href="https://fixfly.in/vendor" style="color:#36BDF5;text-decoration:none;font-weight:700;">Open Vendor Portal</a></div>
+            <td style="background:#071629;padding:18px 24px;text-align:center;color:#94A3B8;font-size:11.5px;line-height:1.6;">
+              <div style="color:#FFFFFF;font-weight:800;font-size:13px;margin-bottom:4px;">Fixfly Innovations Pvt. Ltd. — <span style="color:#38BDF5;">Vendor Dispatch Desk</span></div>
+              <div>Support: <a href="tel:+919931354354" style="color:#E2E8F0;text-decoration:none;font-weight:700;">+91 99313 54354</a> &nbsp;•&nbsp; <a href="https://fixfly.in/vendor" style="color:#38BDF5;text-decoration:none;font-weight:700;">Vendor Portal</a></div>
+              <div style="margin-top:6px;font-size:10px;color:#64748B;">This email was sent automatically from info@fixfly.in when a task was assigned to your engineer profile.</div>
             </td>
           </tr>
         </table>

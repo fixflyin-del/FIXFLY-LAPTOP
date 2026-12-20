@@ -2651,7 +2651,7 @@ test('32. Superfast Admin tasks_bundle, zero auto-refresh polling, Firestore quo
   assert.equal(rootAdminJs.includes("document.addEventListener('visibilitychange'"), false, 'Visibilitychange auto-refresh must be disabled');
 
   const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
-  assert.ok(dbJs.includes('FIRESTORE_CACHE_TTL_MS = 60000') && dbJs.includes('FIRESTORE_QUOTA_EXCEEDED'), 'db.js must use 60s warm cache and friendly quota handling');
+  assert.ok(dbJs.includes('FIRESTORE_CACHE_TTL_MS = 180000') && dbJs.includes('FIRESTORE_QUOTA_EXCEEDED'), 'db.js must use 180s warm cache and friendly quota handling');
 
   // 5) Complete separation of User App (:app) and Standalone Admin App (:admin-app)
   const settingsGradle = fs.readFileSync(path.join(ROOT, 'settings.gradle.kts'), 'utf8');
@@ -3654,7 +3654,7 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
   });
   assert.equal(fastPingResp.status, 200);
   const pingCc = fastPingResp.headers.get('cache-control') || '';
-  assert.ok(pingCc.includes('private') && pingCc.includes('max-age=20'), `GET /api/vendor?view=ping must include private max-age=20, got: ${pingCc}`);
+  assert.ok(pingCc.includes('private') && pingCc.includes('max-age=120'), `GET /api/vendor?view=ping must include private max-age=120, got: ${pingCc}`);
   const fastPingBody = await fastPingResp.json();
   assert.equal(fastPingBody.ok, true);
   assert.equal(fastPingBody.engineerId, 'eng_jwt_fastpath_only');
@@ -3667,9 +3667,9 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
 
   // 4) Verify db.js implements tiered TTLs, subcollection caching, doc caching for all collections, zero read-after-write, and quota circuit-breaker
   const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
-  assert.ok(dbJs.includes('STATIC_CACHE_TTL_MS = 600000'), 'Static collections must use 10-min TTL');
-  assert.ok(dbJs.includes('OPERATIONAL_CACHE_TTL_MS = 180000'), 'Operational collections must use 3-min TTL');
-  assert.ok(dbJs.includes('SIGNAL_CACHE_TTL_MS = 30000'), 'Signal collection must use 30s TTL');
+  assert.ok(dbJs.includes('STATIC_CACHE_TTL_MS = 1800000'), 'Static collections must use 30-min TTL');
+  assert.ok(dbJs.includes('OPERATIONAL_CACHE_TTL_MS = 300000'), 'Operational collections must use 5-min TTL');
+  assert.ok(dbJs.includes('SIGNAL_CACHE_TTL_MS = 180000'), 'Signal collection must use 3-min TTL');
   assert.ok(dbJs.includes('QUOTA_COOLDOWN_MS') && dbJs.includes('isQuotaCooldownActive'), 'db.js must enforce quota cooldown circuit-breaker');
   assert.ok(dbJs.includes('subCollectionCache') && dbJs.includes('queryCache') && dbJs.includes('inFlightDocs'), 'db.js must cache docs, queries, and subcollections with in-flight dedupe');
   assert.ok(dbJs.includes('0 extra Firestore reads!'), 'setDoc/setSubDoc must avoid redundant read-after-write');
@@ -3678,21 +3678,21 @@ test('38. Permanent Firestore 50k/day quota drain fix: Edge CDN caching, zero-re
   const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
   assert.equal(appJs.includes('setInterval('), false, 'fixfly-app.js must NOT contain any background setInterval polling');
 
-  // 6) Verify fixfly-vendor.js skips duplicate JS polling when inside native APK, throttles browser ping to 45s visible-only, and backs off on 429
+  // 6) Verify fixfly-vendor.js skips duplicate JS polling when inside native APK, throttles browser ping to 3 min visible-only, and backs off on 429
   const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
   assert.ok(vendorJs.includes('if (getNativeBridge()) return;'), 'fixfly-vendor.js must skip duplicate JS setInterval when native Android service is active');
-  assert.ok(vendorJs.includes('WEB_PING_INTERVAL_MS = 45000') && vendorJs.includes("document.visibilityState !== 'visible'"), 'Standalone browser ping must be visibility-gated at 45s');
+  assert.ok(vendorJs.includes('WEB_PING_INTERVAL_MS = 180000') && vendorJs.includes("document.visibilityState !== 'visible'"), 'Standalone browser ping must be visibility-gated at 3 min');
   assert.ok(vendorJs.includes('PING_QUOTA_BACKOFF_MS') && vendorJs.includes('err.status === 429'), 'fixfly-vendor.js must back off on HTTP 429');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8'));
 
-  // 7) Verify Android VendorAlertMonitorService uses adaptive 45s daytime / 3-min night / 15-min 429 backoff
+  // 7) Verify Android VendorAlertMonitorService uses adaptive 5-min daytime / 15-min night / 15-min 429 backoff
   const monitorKt = fs.readFileSync(
     path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'),
     'utf8'
   );
-  assert.ok(monitorKt.includes('POLL_INTERVAL_MS = 45_000L'), 'VendorAlertMonitorService must use 45s daytime polling');
-  assert.ok(monitorKt.includes('NIGHT_POLL_INTERVAL_MS = 180_000L'), 'VendorAlertMonitorService must use 3-min quiet night polling');
+  assert.ok(monitorKt.includes('POLL_INTERVAL_MS = 300_000L'), 'VendorAlertMonitorService must use 5-min daytime polling');
+  assert.ok(monitorKt.includes('NIGHT_POLL_INTERVAL_MS = 900_000L'), 'VendorAlertMonitorService must use 15-min quiet night polling');
   assert.ok(monitorKt.includes('QUOTA_BACKOFF_MS = 900_000L') && monitorKt.includes('apiErr.statusCode == 429'), 'VendorAlertMonitorService must back off 15 min on HTTP 429');
 
   // 8) Re-verification checks: vercel.json must NOT override /api/public or /api/blogs with no-cache,
@@ -4361,7 +4361,7 @@ test('45. Vendor 4-Digit Numeric PIN Login, Continuous Ring Until Task Accepted,
 
     assert.ok(adminJs.includes('id="eng-email"') && adminJs.includes('id="engineer-assigned-popup"') && adminJs.includes('id="eng-assign-whatsapp-btn"') && adminJs.includes('function openEngineerAssignedPopup('), 'Admin JS must include Engineer email input, Email has been sent popup, and WhatsApp send button');
     assert.ok(vendorHtml.includes('vl-pin-box') && vendorJs.includes('function acceptAssignedTask(') && vendorJs.includes('id="vr-banner-accept"'), 'Vendor web portal must render 4-digit PIN boxes and Accept Task ring stop controls');
-    assert.ok(ringKt.includes('persistentUntilAccepted') && serviceKt.includes('ACTION_ACCEPT_TASK') && mainKt.includes('fun onTaskAccepted('), 'Vendor Android APK must support persistent ringtone until accepted and native Accept Task action');
+    assert.ok(ringKt.includes('MAX_RING_DURATION_MS = 15_000L') && ringKt.includes('onAutoStop') && serviceKt.includes('ACTION_ACCEPT_TASK') && mainKt.includes('fun onTaskAccepted('), 'Vendor Android APK must cap ringtone at 15 seconds with auto-stop and native Accept Task action');
 
     assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
     assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
@@ -4563,9 +4563,9 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorApi.includes('rawImages.length > 5'), 'api/vendor.js must allow up to 5 reschedule images');
 
   // 2) Portal version sync
-  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261219c'"));
-  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261219c'"));
-  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261219c'));
+  assert.ok(vendorApi.includes("VENDOR_PORTAL_VERSION = '20261220a'"));
+  assert.ok(vendorJs.includes("VENDOR_PORTAL_VERSION = '20261220a'"));
+  assert.ok(vendorHtml.includes('/fixfly-vendor.js?v=20261220a'));
 
   // 3) Vendor forms: colorful gradient banners, quick chips, camera + gallery 2-5 proof uploader
   assert.ok(vendorJs.includes('from-emerald-600 via-teal-600 to-cyan-600'), 'Vendor Complete modal must have emerald/teal gradient header');
@@ -4591,6 +4591,58 @@ test('50. Colorful Compact Complete/Reschedule/Cancel Forms, 2-5 Reschedule Proo
   assert.ok(vendorKt.includes('PickMultipleVisualMedia(5)') && vendorKt.includes('TakePicture()') && vendorKt.includes('isCaptureEnabled'), 'VendorMainActivity must support 5-photo picker and camera capture');
   assert.ok(adminKt.includes('PickMultipleVisualMedia(5)') && adminKt.includes('TakePicture()') && adminKt.includes('isCaptureEnabled'), 'AdminMainActivity must support 5-photo picker and camera capture');
   assert.ok(vendorManifest.includes('androidx.core.content.FileProvider') && adminManifest.includes('androidx.core.content.FileProvider'), 'Both manifests must register FileProvider');
+});
+
+test('51) Attractive Assignment Email, 15s Ringtone Cap, Quota Optimization, Rich Admin Note Editor & Redesigned Vendor Task Detail', async () => {
+  const notifJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'notifications.js'), 'utf8');
+  const bookingsApi = fs.readFileSync(path.join(ROOT, 'api', 'bookings.js'), 'utf8');
+  const dbJs = fs.readFileSync(path.join(ROOT, 'api', '_lib', 'db.js'), 'utf8');
+  const vendorApi = fs.readFileSync(path.join(ROOT, 'api', 'vendor.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const vendorJs = fs.readFileSync(path.join(ROOT, 'fixfly-vendor.js'), 'utf8');
+  const vendorHtml = fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8');
+  const ringKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorRingManager.kt'), 'utf8');
+  const serviceKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorAlertMonitorService.kt'), 'utf8');
+  const receiverKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'alert', 'VendorPollReceiver.kt'), 'utf8');
+  const mainKt = fs.readFileSync(path.join(ROOT, 'vendor-app', 'src', 'main', 'java', 'com', 'flixfy', 'vendor', 'VendorMainActivity.kt'), 'utf8');
+
+  // 1) Attractive assignment email with View Task button & rich note formatting
+  assert.ok(notifJs.includes('function renderRichAdminNoteEmailHtml('), 'notifications.js must format rich admin notes for email');
+  assert.ok(notifJs.includes('View Task &amp; Open App') || notifJs.includes('View Task & Open App'), 'Assignment email must feature prominent View Task CTA');
+  assert.ok(notifJs.includes('overflow-wrap:anywhere'), 'Assignment email must prevent long unbroken note overflow');
+  assert.ok(bookingsApi.includes('slice(0, 1500)'), 'bookings.js must allow up to 1500 chars for multi-line rich admin notes');
+
+  // 2) Admin rich note editor with heading/bullet/bold/newline toolbar & live preview
+  assert.ok(adminJs.includes('function renderRichAdminNoteHtml(') && adminJs.includes('function renderAdminNoteEditorHtml('), 'Admin JS must provide rich note editor and renderer');
+  assert.ok(adminJs.includes('function insertAdminNoteSnippet(') && adminJs.includes('function updateAdminNotePreview('), 'Admin JS must support toolbar insertion and live preview');
+  assert.ok(adminJs.includes("renderAdminNoteEditorHtml('td-assign-note'") && adminJs.includes("renderAdminNoteEditorHtml('reopen-assign-note'"), 'Both task assign and reopen forms must use the rich note editor');
+  assert.ok(adminJs.includes('15s Ring Alert Sent'), 'Admin UI must reflect 15s alert instead of continuous ringing');
+
+  // 3) Vendor redesigned task detail view & strict overflow protection
+  assert.ok(vendorJs.includes('function renderRichAdminNoteHtml(') && vendorJs.includes('[overflow-wrap:anywhere]'), 'Vendor JS must wrap long unbroken words safely');
+  assert.ok(vendorJs.includes('Open in Google Maps') && vendorJs.includes('from-[#0B1F3A] via-[#123A6F] to-[#087CD6]'), 'Vendor task detail must render hero gradient card and Google Maps action');
+  assert.ok(vendorJs.includes('border-l-amber-500') && vendorJs.includes('border-l-emerald-500') && vendorJs.includes('border-l-indigo-500'), 'Vendor task detail must use colorful left-accent cards for Issue, Address, and Schedule');
+
+  // 4) Strict 15-second non-repeating ringtone on Web & Android
+  assert.ok(vendorJs.includes('TASK_RING_DURATION_MS = 15000') && vendorJs.includes('lastRungWebSignalVersion'), 'Vendor web ringtone must stop after 15s and avoid re-ringing the same signal');
+  assert.ok(ringKt.includes('MAX_RING_DURATION_MS = 15_000L') && ringKt.includes('persistentUntilAccepted: Boolean = false'), 'VendorRingManager must default to non-persistent 15s ringtone');
+  assert.ok(!serviceKt.includes('persistentUntilAccepted = true') && !serviceKt.includes('!VendorRingManager.isRinging.value'), 'VendorAlertMonitorService must never loop continuously or re-ring after 15s stop');
+  assert.ok(!receiverKt.includes('|| !VendorRingManager.isRinging.value'), 'VendorPollReceiver must only ring once per fresh signalVersion');
+  assert.ok(mainKt.includes('durationMs = 15_000L'), 'VendorMainActivity testRing must use 15s duration');
+
+  // 5) Free-tier quota optimizations (100+ users/vendors safe)
+  assert.ok(dbJs.includes('STATIC_CACHE_TTL_MS = 1800000') && dbJs.includes('OPERATIONAL_CACHE_TTL_MS = 300000') && dbJs.includes('SIGNAL_CACHE_TTL_MS = 180000'), 'db.js cache TTLs must be tuned for Spark free quota');
+  assert.ok(vendorApi.includes("cacheControl: 'private, max-age=120'"), 'Ping API must cache client-side for 120s');
+  assert.ok(receiverKt.includes('POLL_INTERVAL_MS = 300_000L') && receiverKt.includes('NIGHT_POLL_INTERVAL_MS = 900_000L'), 'VendorPollReceiver must use 5m day / 15m night polling');
+  assert.ok(vendorJs.includes('WEB_PING_INTERVAL_MS = 180000') && vendorJs.includes('MIN_PING_GAP_MS = 120000'), 'Vendor web ping must use 3m interval / 2m gap');
+
+  // 6) Byte-for-byte asset sync & zero PWA wording in Vendor files
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'vendor.html'), 'utf8'), vendorHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-vendor.js'), 'utf8'), vendorJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(/\bpwa\b/i.test(vendorHtml.replace(/<!--[\s\S]*?-->/g, '')), false, 'vendor.html must not mention PWA');
+  assert.equal(/\bpwa\b/i.test(vendorJs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), false, 'fixfly-vendor.js must not mention PWA');
 });
 
 

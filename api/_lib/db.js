@@ -368,10 +368,10 @@ function newId(prefix = 'id') {
 // Warm-container Firestore collection, query, doc & subcollection cache + in-flight dedupe
 // Drastically reduces Firestore reads on Spark/Blaze tiers while invalidating
 // immediately on every write so mutations are always 100% consistent.
-const FIRESTORE_CACHE_TTL_MS = 60000;
-const STATIC_CACHE_TTL_MS = 600000;      // 10 min for settings, services, blogs, engineers
-const OPERATIONAL_CACHE_TTL_MS = 180000; // 3 min for bookings, customers, invoices, claims, earnings
-const SIGNAL_CACHE_TTL_MS = 30000;       // 30 sec for engineerAlertSignal (instantly updated on setDoc)
+const FIRESTORE_CACHE_TTL_MS = 180000;
+const STATIC_CACHE_TTL_MS = 1800000;     // 30 min for settings, services, blogs, engineers
+const OPERATIONAL_CACHE_TTL_MS = 300000; // 5 min for bookings, customers, invoices, claims, earnings
+const SIGNAL_CACHE_TTL_MS = 180000;      // 3 min for engineerAlertSignal (instantly updated on setDoc)
 const QUOTA_COOLDOWN_MS = 5 * 60 * 1000; // 5 min circuit-breaker cooldown after RESOURCE_EXHAUSTED
 
 const STATIC_COLLECTIONS = new Set([

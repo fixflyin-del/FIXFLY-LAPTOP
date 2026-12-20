@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 object VendorRingManager {
   const val ALERT_NOTIFICATION_ID = 4202
-  private const val MAX_RING_DURATION_MS = 60_000L
+  const val MAX_RING_DURATION_MS = 15_000L
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private val lock = Any()
@@ -60,11 +60,12 @@ object VendorRingManager {
     context: Context,
     signal: VendorAlertSignal,
     durationMs: Long = MAX_RING_DURATION_MS,
-    persistentUntilAccepted: Boolean = signal.ringPending && signal.reason != "test"
+    persistentUntilAccepted: Boolean = false,
+    onAutoStop: (() -> Unit)? = null
   ) {
     val appContext = context.applicationContext
-    val clampedDuration = durationMs.coerceIn(5_000L, 90_000L)
-    val wakeLockDuration = if (persistentUntilAccepted) 30 * 60_000L else (clampedDuration + 5_000L)
+    val effectiveDuration = durationMs.coerceIn(4_000L, MAX_RING_DURATION_MS)
+    val wakeLockDuration = effectiveDuration + 3_000L
     synchronized(lock) {
       stopPlaybackLocked()
       if (signal.signalVersion > lastRungSignalVersion) {
@@ -77,14 +78,13 @@ object VendorRingManager {
       startRingtoneAudioLocked(appContext)
       startVibrationLocked(appContext)
 
-      // Real assigned tasks ring continuously until engineer accepts! Only test rings auto-stop.
-      if (!persistentUntilAccepted) {
-        val stopTask = Runnable {
-          stopRinging(appContext, clearAlertBanner = false)
-        }
-        autoStopRunnable = stopTask
-        mainHandler.postDelayed(stopTask, clampedDuration)
+      // Strict 15-second max ring: ALWAYS stop audio & vibration automatically, keeping banner visible silently.
+      val stopTask = Runnable {
+        stopRinging(appContext, clearAlertBanner = false)
+        onAutoStop?.invoke()
       }
+      autoStopRunnable = stopTask
+      mainHandler.postDelayed(stopTask, effectiveDuration)
     }
   }
 
@@ -97,10 +97,12 @@ object VendorRingManager {
         _activeAlert.value = null
       }
     }
-    try {
-      val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-      nm?.cancel(ALERT_NOTIFICATION_ID)
-    } catch (_: Exception) {
+    if (clearAlertBanner) {
+      try {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(ALERT_NOTIFICATION_ID)
+      } catch (_: Exception) {
+      }
     }
   }
 

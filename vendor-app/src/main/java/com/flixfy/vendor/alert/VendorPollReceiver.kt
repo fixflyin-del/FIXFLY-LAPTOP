@@ -76,8 +76,8 @@ class VendorPollReceiver : BroadcastReceiver() {
     private const val ACTION_SILENT_POLL = "com.flixfy.vendor.action.SILENT_POLL"
     private const val REQUEST_CODE_POLL = 4301
 
-    private const val POLL_INTERVAL_MS = 45_000L
-    private const val NIGHT_POLL_INTERVAL_MS = 180_000L
+    private const val POLL_INTERVAL_MS = 300_000L
+    private const val NIGHT_POLL_INTERVAL_MS = 900_000L
     private const val QUOTA_BACKOFF_MS = 900_000L
 
     fun resolveAdaptivePollIntervalMs(): Long {
@@ -166,10 +166,8 @@ class VendorPollReceiver : BroadcastReceiver() {
           }
 
           if (signal.ringPending && signal.latestTaskId.isNotBlank()) {
-            if (isFresh || lastAck < 0L) {
-              VendorRingManager.claimSignalVersion(currentVer)
-            }
-            if (isFresh || lastAck < 0L || !VendorRingManager.isRinging.value) {
+            // Ring ONCE for a fresh signalVersion (15 seconds max) — never re-ring on subsequent polls!
+            if ((isFresh || lastAck < 0L) && VendorRingManager.claimSignalVersion(currentVer)) {
               VendorAlertMonitorService.startAlertRing(appCtx, signal)
             }
           } else if (!signal.ringPending && VendorRingManager.isRinging.value && VendorRingManager.activeAlert.value?.reason != "test") {

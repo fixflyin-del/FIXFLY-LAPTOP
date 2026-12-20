@@ -1761,7 +1761,7 @@ module.exports = async function handler(req, res) {
           patch.assignedEngineerName = String(body.assignedEngineerName || '').trim();
         }
         if (body.adminAssignmentNote !== undefined) {
-          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').trim().slice(0, 600);
+          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().slice(0, 1500);
         }
         if (body.shareEngineerPhone !== undefined) {
           patch.assignedEngineerPhoneShared = body.shareEngineerPhone ? (engPhone || body.engineerPhone || '') : '';
@@ -1892,7 +1892,7 @@ module.exports = async function handler(req, res) {
         }
 
         if (body.adminAssignmentNote !== undefined) {
-          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').trim().slice(0, 600);
+          patch.adminAssignmentNote = String(body.adminAssignmentNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().slice(0, 1500);
         }
 
         // Reverse any prior completed engineer earning contribution immediately

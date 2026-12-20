@@ -351,12 +351,12 @@ private class FixflyVendorNativeBridge(
           latestBookingCode = "TEST-RING",
           customerName = "Fixfly Ring Test",
           deviceSummary = "Incoming Task Alert Preview",
-          issueSummary = "Tap Silence Ring to stop. Background ringing is working!",
+          issueSummary = "Rings for 15 seconds then stops automatically.",
           reason = "test",
           assignedAt = "",
           signalVersion = 0L
         ),
-        durationMs = 12_000L
+        durationMs = 15_000L
       )
     }
   }

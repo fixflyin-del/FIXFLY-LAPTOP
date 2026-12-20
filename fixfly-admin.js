@@ -104,6 +104,139 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatInlineRichNote(text) {
+    return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong class="font-extrabold text-indigo-950">$1</strong>');
+  }
+
+  function renderRichAdminNoteHtml(rawNote) {
+    const normalized = String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (!normalized) return '';
+    const lines = normalized.split('\n');
+    const blocks = [];
+    let listItems = [];
+
+    const flushList = () => {
+      if (!listItems.length) return;
+      blocks.push(`<ul class="space-y-1 pl-1">${listItems.map(item => (
+        `<li class="flex items-start gap-2 text-xs text-slate-800 leading-relaxed min-w-0">` +
+        `<span class="w-1.5 h-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0"></span>` +
+        `<span class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">${formatInlineRichNote(item)}</span>` +
+        `</li>`
+      )).join('')}</ul>`);
+      listItems = [];
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushList();
+        blocks.push('<div class="h-1.5"></div>');
+        continue;
+      }
+      const hMatch = line.match(/^#{1,3}\s+(.+)$/);
+      if (hMatch) {
+        flushList();
+        blocks.push(
+          `<div class="flex items-center gap-1.5 pt-1 first:pt-0">` +
+          `<span class="w-1 h-3.5 rounded-full bg-indigo-600 shrink-0"></span>` +
+          `<h4 class="text-xs font-extrabold uppercase tracking-wide text-indigo-900 break-words [overflow-wrap:anywhere] min-w-0">${formatInlineRichNote(hMatch[1])}</h4>` +
+          `</div>`
+        );
+        continue;
+      }
+      const bMatch = line.match(/^[-*•]\s+(.+)$/);
+      if (bMatch) {
+        listItems.push(bMatch[1]);
+        continue;
+      }
+      flushList();
+      blocks.push(`<p class="text-xs font-medium text-slate-800 leading-relaxed break-words [overflow-wrap:anywhere]">${formatInlineRichNote(line)}</p>`);
+    }
+    flushList();
+    return `<div class="space-y-1.5 min-w-0 overflow-hidden break-words [overflow-wrap:anywhere]">${blocks.join('')}</div>`;
+  }
+
+  function renderAdminNoteEditorHtml(inputId, previewId, initialValue, placeholder) {
+    const val = String(initialValue || '');
+    const previewHtml = renderRichAdminNoteHtml(val);
+    const hasVal = val.trim().length > 0;
+    return `
+      <div class="rounded-2xl border border-indigo-200 bg-indigo-50/40 overflow-hidden space-y-0">
+        <div class="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2 bg-gradient-to-r from-indigo-600 to-brandBlue text-white">
+          <span class="text-[10px] font-extrabold uppercase tracking-wider flex items-center gap-1">
+            <span>📌</span><span>Engineer Note Editor</span>
+          </span>
+          <div class="flex flex-wrap items-center gap-1">
+            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','heading')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert heading">+ Heading</button>
+            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','bullet')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert bullet point">+ Bullet</button>
+            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','bold')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert bold text">B</button>
+            <button type="button" onclick="FixflyAdmin.insertAdminNoteSnippet('${esc(inputId)}','${esc(previewId)}','newline')" class="px-2 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-extrabold transition cursor-pointer" title="Insert line break">↵ Line</button>
+          </div>
+        </div>
+        <div class="p-2.5 space-y-2 bg-white">
+          <textarea id="${esc(inputId)}" rows="3" maxlength="1500" oninput="FixflyAdmin.updateAdminNotePreview('${esc(inputId)}','${esc(previewId)}')" placeholder="${esc(placeholder || '# Parts to Carry\n- Thermal paste\n- **Original charger tester**')}" class="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-indigo-400 rounded-xl px-3 py-2 text-xs leading-relaxed text-slate-800 outline-none resize-y break-words [overflow-wrap:anywhere] transition">${esc(val)}</textarea>
+          <p class="text-[10px] text-slate-500 leading-snug">Tip: Use <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700"># Heading</code>, <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700">- Bullet</code>, <code class="bg-slate-100 px-1 rounded font-mono text-indigo-700">**Bold**</code>, and Enter for new line.</p>
+          <div id="${esc(previewId)}" class="${hasVal ? '' : 'hidden '}rounded-xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200/80 border-l-4 border-l-indigo-600 p-2.5 overflow-hidden">
+            <div class="text-[9px] font-extrabold uppercase tracking-wider text-indigo-700 mb-1.5 flex items-center gap-1">
+              <span>👁 Live Vendor Preview</span>
+            </div>
+            <div class="note-preview-body min-w-0">${previewHtml}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function updateAdminNotePreview(inputId, previewId) {
+    const input = document.getElementById(inputId);
+    const preview = document.getElementById(previewId);
+    if (!input || !preview) return;
+    const html = renderRichAdminNoteHtml(input.value);
+    const body = preview.querySelector('.note-preview-body');
+    if (html && body) {
+      body.innerHTML = html;
+      preview.classList.remove('hidden');
+    } else {
+      preview.classList.add('hidden');
+      if (body) body.innerHTML = '';
+    }
+  }
+
+  function insertAdminNoteSnippet(inputId, previewId, type) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : start;
+    const before = input.value.slice(0, start);
+    const selected = input.value.slice(start, end);
+    const after = input.value.slice(end);
+    const needsLeadNewline = before.length > 0 && !before.endsWith('\n');
+
+    let insertText = '';
+    let cursorOffset = 0;
+    if (type === 'heading') {
+      insertText = (needsLeadNewline ? '\n' : '') + '# ' + (selected || 'Heading Title') + '\n';
+      cursorOffset = insertText.length;
+    } else if (type === 'bullet') {
+      insertText = (needsLeadNewline ? '\n' : '') + '- ' + (selected || 'Instruction point');
+      cursorOffset = insertText.length;
+    } else if (type === 'bold') {
+      const inner = selected || 'Important';
+      insertText = '**' + inner + '**';
+      cursorOffset = insertText.length;
+    } else {
+      insertText = '\n';
+      cursorOffset = 1;
+    }
+
+    input.value = (before + insertText + after).slice(0, 1500);
+    input.focus();
+    try {
+      const pos = Math.min(start + cursorOffset, input.value.length);
+      input.setSelectionRange(pos, pos);
+    } catch (_) {}
+    updateAdminNotePreview(inputId, previewId);
+  }
+
   function formatInr(amount) {
     const n = Number(amount || 0);
     const safe = Number.isFinite(n) ? n : 0;
@@ -2218,7 +2351,7 @@
                 b.vendorAcceptedAt
                   ? `<span class="px-2 py-0.5 rounded-full font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ ${esc(b.assignedEngineerName)} Accepted</span>`
                   : ((b.status !== 'Completed' && b.status !== 'Cancelled')
-                      ? `<span class="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">🔔 ${esc(b.assignedEngineerName)} • Ringing (Pending Accept)</span>`
+                      ? `<span class="px-2 py-0.5 rounded-full font-bold bg-amber-50 text-amber-800 border border-amber-200">🔔 ${esc(b.assignedEngineerName)} • 15s Alert Sent • Pending Accept</span>`
                       : `<span class="px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-700 border border-slate-200">👷 ${esc(b.assignedEngineerName)}</span>`)
               ) : ''}
               ${ns && ns.whatsappStatus === 'sent' ? `<span class="px-2 py-0.5 rounded-full font-bold border ${waMeta.cls}">WA: Sent</span>` : ''}
@@ -2392,9 +2525,17 @@
           ${b.customerEmail ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Email</span><strong class="text-brandNavy truncate">${esc(b.customerEmail)}</strong></div>` : ''}
           <div class="flex justify-between gap-2"><span class="text-slate-500">Device</span><strong class="text-brandBlue">${esc(deviceText)}</strong></div>
           ${b.preferredDate ? `<div class="flex justify-between gap-2"><span class="text-slate-500">Date</span><strong>${esc(formatDate(b.preferredDate))}</strong></div>` : ''}
-          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
-          <div class="pt-1 border-t border-slate-200/70"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
+          ${b.serviceAddress ? `<div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Address:</span> ${esc(b.serviceAddress)}</div>` : ''}
+          <div class="pt-1 border-t border-slate-200/70 break-words [overflow-wrap:anywhere]"><span class="text-slate-500">Issue:</span> ${esc(b.issueSummary || 'General service / inspection')}</div>
         </div>
+
+        ${b.adminAssignmentNote ? `
+          <div class="rounded-2xl bg-gradient-to-br from-indigo-50 via-blue-50/70 to-violet-50 border border-indigo-200 border-l-4 border-l-indigo-600 p-3 overflow-hidden space-y-1.5">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1">
+              <span>📌</span><span>Current Engineer Instruction</span>
+            </div>
+            ${renderRichAdminNoteHtml(b.adminAssignmentNote)}
+          </div>` : ''}
 
         ${(ns.whatsappFallbackUrl || ns.trackingUrl) ? `
           <div class="flex gap-2">
@@ -2410,23 +2551,23 @@
               <button type="button" onclick="FixflyAdmin.openCancelModal('${esc(b.id)}')" class="py-2.5 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold active:scale-95 transition">✕ Cancel</button>
             </div>
 
-            <div class="space-y-1.5 pt-1 border-t border-slate-100">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[11px] font-bold text-slate-600">Assign Engineer (Auto-Email + Phone Ring)</span>
+            <div class="space-y-2 pt-1.5 border-t border-slate-100">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-600">Assign Engineer (Auto-Email + 15s Ring)</span>
                 ${b.assignedEngineerId ? (
                   b.vendorAcceptedAt
                     ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">✓ Accepted by Engineer</span>`
-                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">🔔 Ringing Until Accepted</span>`
+                    : `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">🔔 15s Ring Alert Sent • Pending Accept</span>`
                 ) : ''}
               </div>
               <div class="flex gap-1.5">
-                <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
+                <select id="td-eng-id" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs min-w-0">
                   <option value="">Assign Engineer (Optional)</option>
                   ${engOpts}
                 </select>
-                <button type="button" id="td-assign-save-btn" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs cursor-pointer">Assign &amp; Notify</button>
+                <button type="button" id="td-assign-save-btn" onclick="FixflyAdmin.quickAssignEngineer('${esc(b.id)}')" class="px-3.5 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-bold text-xs cursor-pointer shrink-0">Assign &amp; Notify</button>
               </div>
-              <input type="text" id="td-assign-note" value="${esc(b.adminAssignmentNote || '')}" placeholder="Admin assignment note for engineer (optional)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs">
+              ${renderAdminNoteEditorHtml('td-assign-note', 'td-assign-note-preview', b.adminAssignmentNote || '', '# Parts / Instructions\n- Carry spare SSD & thermal paste\n- **Verify warranty before billing**')}
             </div>
           </div>` : ''}
 
@@ -2547,7 +2688,7 @@
 
         <div class="rounded-2xl bg-amber-50/80 border border-amber-200 px-3.5 py-2.5 text-[11px] text-amber-900 font-semibold flex items-center gap-2">
           <span>🔔</span>
-          <span>Vendor phone alert is ringing continuously until <strong>${esc(n.engineerName || 'Engineer')}</strong> accepts this task.</span>
+          <span>A 15-second ring alert was queued for <strong>${esc(n.engineerName || 'Engineer')}</strong>'s Vendor app, plus a styled email with the direct View Task button.</span>
         </div>
 
         <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/80 text-xs space-y-1 text-slate-700">
@@ -2634,7 +2775,7 @@
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Admin Assignment Note (Visible to Engineer)</label>
-            <input type="text" id="reopen-assign-note" value="${esc(b.adminAssignmentNote || '')}" placeholder="Instructions for engineer..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5">
+            ${renderAdminNoteEditorHtml('reopen-assign-note', 'reopen-assign-note-preview', b.adminAssignmentNote || '', '# Revisit Instructions\n- Check previous repair\n- **Bring replacement part if needed**')}
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">Reopen Reason</label>
@@ -5822,6 +5963,9 @@
     toggleOrTestRingAlert,
     openEngineerAssignedPopup,
     quickAssignEngineer,
+    insertAdminNoteSnippet,
+    updateAdminNotePreview,
+    renderRichAdminNoteHtml,
     triggerPwaInstall,
     openPwaInstallGuideModal,
     copyText,

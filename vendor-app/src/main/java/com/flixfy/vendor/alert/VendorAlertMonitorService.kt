@@ -72,11 +72,12 @@ class VendorAlertMonitorService : Service() {
         VendorRingManager.startRinging(
           context = applicationContext,
           signal = signal,
-          persistentUntilAccepted = signal.ringPending && signal.reason != "test"
+          durationMs = VendorRingManager.MAX_RING_DURATION_MS,
+          persistentUntilAccepted = false,
+          onAutoStop = { finishRingKeepNotificationSilent(signal) }
         )
         _isRunning.value = true
-        ensureMonitorLoopRunning()
-        return START_STICKY
+        return START_NOT_STICKY
       }
       ACTION_ACCEPT_TASK -> {
         val acceptTaskId = intent.getStringExtra(EXTRA_ACCEPT_TASK_ID).orEmpty().trim()
@@ -87,9 +88,15 @@ class VendorAlertMonitorService : Service() {
               if (!tok.isNullOrBlank()) {
                 apiClient.acceptTask(tok, acceptTaskId)
                 val updated = apiClient.fetchAlertPing(tok)
-                if (updated != null && updated.ringPending && updated.latestTaskId.isNotBlank()) {
-                  VendorRingManager.startRinging(applicationContext, updated, persistentUntilAccepted = true)
+                if (updated != null && updated.ringPending && updated.latestTaskId.isNotBlank() && VendorRingManager.claimSignalVersion(updated.signalVersion)) {
                   startForegroundForRingAlert(updated)
+                  VendorRingManager.startRinging(
+                    context = applicationContext,
+                    signal = updated,
+                    durationMs = VendorRingManager.MAX_RING_DURATION_MS,
+                    persistentUntilAccepted = false,
+                    onAutoStop = { finishRingKeepNotificationSilent(updated) }
+                  )
                 } else {
                   stopRingForegroundAndResumeSilentPoll()
                 }
@@ -142,6 +149,19 @@ class VendorAlertMonitorService : Service() {
     _isRunning.value = false
     serviceScope.cancel()
     super.onDestroy()
+  }
+
+  private fun finishRingKeepNotificationSilent(signal: VendorAlertSignal) {
+    monitorJob?.cancel()
+    monitorJob = null
+    _isRunning.value = false
+    try {
+      stopForeground(STOP_FOREGROUND_DETACH)
+      postHighPriorityTaskNotification(applicationContext, signal, ongoing = false)
+    } catch (_: Exception) {
+    }
+    VendorPollReceiver.scheduleNext(applicationContext)
+    stopSelf()
   }
 
   private fun stopRingForegroundAndResumeSilentPoll() {
@@ -210,8 +230,6 @@ class VendorAlertMonitorService : Service() {
               stopRingForegroundAndResumeSilentPoll()
               break
             }
-          } else if (signal != null && signal.ringPending && !VendorRingManager.isRinging.value) {
-            onNewTaskAssigned(signal)
           } else if (signal != null && !signal.ringPending && VendorRingManager.activeAlert.value?.reason != "test") {
             stopRingForegroundAndResumeSilentPoll()
             break
@@ -243,12 +261,14 @@ class VendorAlertMonitorService : Service() {
   }
 
   private fun onNewTaskAssigned(signal: VendorAlertSignal) {
+    startForegroundForRingAlert(signal)
     VendorRingManager.startRinging(
       context = applicationContext,
       signal = signal,
-      persistentUntilAccepted = signal.ringPending && signal.reason != "test"
+      durationMs = VendorRingManager.MAX_RING_DURATION_MS,
+      persistentUntilAccepted = false,
+      onAutoStop = { finishRingKeepNotificationSilent(signal) }
     )
-    startForegroundForRingAlert(signal)
   }
 
   private fun ensureNotificationChannels() {
@@ -280,8 +300,8 @@ class VendorAlertMonitorService : Service() {
     const val EXTRA_SIGNAL_VERSION = "extra_signal_version"
     const val EXTRA_PENDING_COUNT = "extra_signal_pending_count"
 
-    private const val POLL_INTERVAL_MS = 45_000L
-    private const val NIGHT_POLL_INTERVAL_MS = 180_000L
+    private const val POLL_INTERVAL_MS = 300_000L
+    private const val NIGHT_POLL_INTERVAL_MS = 900_000L
     private const val QUOTA_BACKOFF_MS = 900_000L
 
     private val _isRunning = MutableStateFlow(false)
@@ -324,9 +344,10 @@ class VendorAlertMonitorService : Service() {
         VendorRingManager.startRinging(
           context = appCtx,
           signal = signal,
+          durationMs = VendorRingManager.MAX_RING_DURATION_MS,
           persistentUntilAccepted = false
         )
-        postHighPriorityTaskNotification(appCtx, signal)
+        postHighPriorityTaskNotification(appCtx, signal, ongoing = false)
       }
     }
 
@@ -350,9 +371,10 @@ class VendorAlertMonitorService : Service() {
         VendorRingManager.startRinging(
           context = appCtx,
           signal = signal,
-          persistentUntilAccepted = signal.ringPending && signal.reason != "test"
+          durationMs = VendorRingManager.MAX_RING_DURATION_MS,
+          persistentUntilAccepted = false
         )
-        postHighPriorityTaskNotification(appCtx, signal)
+        postHighPriorityTaskNotification(appCtx, signal, ongoing = false)
       }
     }
 
@@ -370,7 +392,11 @@ class VendorAlertMonitorService : Service() {
       }
     }
 
-    private fun buildHighPriorityTaskNotification(context: Context, signal: VendorAlertSignal): Notification {
+    private fun buildHighPriorityTaskNotification(
+      context: Context,
+      signal: VendorAlertSignal,
+      ongoing: Boolean = true
+    ): Notification {
       ensureAlertChannelOnly(context)
 
       val isRealPending = signal.ringPending && signal.reason != "test" && signal.latestTaskId.isNotBlank()
@@ -404,11 +430,12 @@ class VendorAlertMonitorService : Service() {
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        .setPriority(NotificationCompat.PRIORITY_MAX)
-        .setCategory(NotificationCompat.CATEGORY_ALARM)
+        .setPriority(if (ongoing) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+        .setCategory(if (ongoing) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-        .setAutoCancel(!isRealPending)
-        .setOngoing(true)
+        .setAutoCancel(!ongoing || !isRealPending)
+        .setOngoing(ongoing)
+        .setSilent(!ongoing)
         .setContentIntent(openTaskPi)
 
       if (isRealPending) {
@@ -441,10 +468,10 @@ class VendorAlertMonitorService : Service() {
       return builder.build()
     }
 
-    private fun postHighPriorityTaskNotification(context: Context, signal: VendorAlertSignal) {
+    private fun postHighPriorityTaskNotification(context: Context, signal: VendorAlertSignal, ongoing: Boolean = true) {
       val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
       try {
-        nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, buildHighPriorityTaskNotification(context, signal))
+        nm.notify(VendorRingManager.ALERT_NOTIFICATION_ID, buildHighPriorityTaskNotification(context, signal, ongoing))
       } catch (_: Exception) {
       }
     }

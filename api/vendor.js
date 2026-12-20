@@ -36,7 +36,7 @@ const {
   getEngineerAssignmentSignal
 } = require('./_lib/vendorEarnings');
 
-const VENDOR_PORTAL_VERSION = '20261219c';
+const VENDOR_PORTAL_VERSION = '20261220a';
 const VENDOR_OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const VENDOR_OTP_RESEND_COOLDOWN_MS = 20 * 1000; // 20 seconds
 const VENDOR_OTP_MAX_ATTEMPTS = 5;
@@ -812,8 +812,8 @@ module.exports = async function vendorHandler(req, res) {
 
     // ==================== ULTRA-LOW-READ ASSIGNMENT PING FAST PATH ====================
     // Verifies signed vendor JWT directly (0 Firestore reads for auth!) and reads only
-    // 1 cached engineerAlertSignal doc (30s TTL, instantly refreshed when Admin assigns).
-    // Stops already-installed APKs from burning 34,000+ reads/day on /api/vendor?view=ping.
+    // 1 cached engineerAlertSignal doc (180s TTL, instantly refreshed when Admin assigns).
+    // Keeps 100+ active vendors well inside Vercel & Firebase Spark free quotas.
     if (req.method === 'GET' && String(q.view || '').trim().toLowerCase() === 'ping') {
       const pingSession = auth.getVendorSession(req);
       if (!pingSession || !pingSession.engineerId) {
@@ -825,7 +825,7 @@ module.exports = async function vendorHandler(req, res) {
         portalVersion: VENDOR_PORTAL_VERSION,
         engineerId: pingSession.engineerId,
         signal: signal || null
-      }, { cacheControl: 'private, max-age=20' });
+      }, { cacheControl: 'private, max-age=120' });
     }
 
     // ==================== AUTHENTICATED GET & PATCH ROUTES ====================
