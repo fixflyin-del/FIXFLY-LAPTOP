@@ -287,6 +287,56 @@ class VendorMainActivity : ComponentActivity() {
 /**
  * Native JS bridge exposed to `https://fixfly.in/vendor` as `window.FixflyVendorNative`.
  */
+private fun openMapsOrExternalUrl(context: Context, uri: Uri): Boolean {
+  val scheme = uri.scheme?.lowercase().orEmpty()
+  val host = uri.host?.lowercase().orEmpty()
+  val path = uri.path?.lowercase().orEmpty()
+  val isMapsUrl = scheme == "geo" ||
+    scheme == "google.navigation" ||
+    host == "maps.google.com" ||
+    host == "maps.app.goo.gl" ||
+    (host == "goo.gl" && path.startsWith("/maps")) ||
+    ((host == "google.com" || host == "www.google.com") && path.startsWith("/maps"))
+
+  if (isMapsUrl) {
+    val destination = uri.getQueryParameter("destination")?.trim().orEmpty()
+      .ifEmpty { uri.getQueryParameter("q")?.trim().orEmpty() }
+      .ifEmpty { uri.getQueryParameter("query")?.trim().orEmpty() }
+    val isDirUrl = scheme == "google.navigation" || path.startsWith("/maps/dir")
+
+    try {
+      context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+        setPackage("com.google.android.apps.maps")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      })
+      return true
+    } catch (_: Exception) {
+    }
+
+    if (isDirUrl && destination.isNotBlank()) {
+      try {
+        context.startActivity(
+          Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(destination)}&mode=d")).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        )
+        return true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  return try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    })
+    true
+  } catch (_: Exception) {
+    false
+  }
+}
+
 private class FixflyVendorNativeBridge(
   private val appContext: Context,
   private val sessionStore: VendorSessionStore,
@@ -384,6 +434,22 @@ private class FixflyVendorNativeBridge(
     try {
       CookieManager.getInstance().flush()
     } catch (_: Exception) {
+    }
+  }
+
+  @JavascriptInterface
+  fun openExternalUrl(url: String): Boolean {
+    val clean = url.trim()
+    if (clean.isEmpty()) return false
+    return try {
+      val uri = Uri.parse(clean)
+      val scheme = uri.scheme?.lowercase().orEmpty()
+      if (scheme !in setOf("https", "http", "tel", "mailto", "geo", "google.navigation", "whatsapp")) {
+        return false
+      }
+      openMapsOrExternalUrl(appContext, uri)
+    } catch (_: Exception) {
+      false
     }
   }
 
@@ -794,20 +860,11 @@ private fun FixflyVendorLiveWebViewApp(
               if (scheme == "http" || scheme == "https") {
                 val isFixflyHost = hostName == "fixfly.in" || hostName.endsWith(".fixfly.in")
                 if (isFixflyHost) return false
-                return try {
-                  ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                  true
-                } catch (_: Exception) {
-                  false
-                }
+                return openMapsOrExternalUrl(ctx, uri)
               }
 
-              return try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                true
-              } catch (_: Exception) {
-                true
-              }
+              openMapsOrExternalUrl(ctx, uri)
+              return true
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {

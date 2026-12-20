@@ -161,7 +161,58 @@ private fun appendCacheBuster(url: String): String {
   return "$url${sep}_v=${System.currentTimeMillis()}"
 }
 
+private fun openMapsOrExternalUrl(context: Context, uri: Uri): Boolean {
+  val scheme = uri.scheme?.lowercase().orEmpty()
+  val host = uri.host?.lowercase().orEmpty()
+  val path = uri.path?.lowercase().orEmpty()
+  val isMapsUrl = scheme == "geo" ||
+    scheme == "google.navigation" ||
+    host == "maps.google.com" ||
+    host == "maps.app.goo.gl" ||
+    (host == "goo.gl" && path.startsWith("/maps")) ||
+    ((host == "google.com" || host == "www.google.com") && path.startsWith("/maps"))
+
+  if (isMapsUrl) {
+    val destination = uri.getQueryParameter("destination")?.trim().orEmpty()
+      .ifEmpty { uri.getQueryParameter("q")?.trim().orEmpty() }
+      .ifEmpty { uri.getQueryParameter("query")?.trim().orEmpty() }
+    val isDirUrl = scheme == "google.navigation" || path.startsWith("/maps/dir")
+
+    try {
+      context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+        setPackage("com.google.android.apps.maps")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      })
+      return true
+    } catch (_: Exception) {
+    }
+
+    if (isDirUrl && destination.isNotBlank()) {
+      try {
+        context.startActivity(
+          Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(destination)}&mode=d")).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        )
+        return true
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  return try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    })
+    true
+  } catch (_: Exception) {
+    false
+  }
+}
+
 private class FixflyAdminNativeBridge(
+  private val appContext: Context,
   private val mainHandler: Handler,
   private val onRefreshDone: () -> Unit,
   private val onPullBlockedChanged: (Boolean) -> Unit
@@ -185,6 +236,22 @@ private class FixflyAdminNativeBridge(
       try {
         CookieManager.getInstance().flush()
       } catch (_: Exception) {}
+    }
+  }
+
+  @JavascriptInterface
+  fun openExternalUrl(url: String): Boolean {
+    val clean = url.trim()
+    if (clean.isEmpty()) return false
+    return try {
+      val uri = Uri.parse(clean)
+      val scheme = uri.scheme?.lowercase().orEmpty()
+      if (scheme !in setOf("https", "http", "tel", "mailto", "geo", "google.navigation", "whatsapp")) {
+        return false
+      }
+      openMapsOrExternalUrl(appContext, uri)
+    } catch (_: Exception) {
+      false
     }
   }
 }
@@ -503,6 +570,7 @@ fun FixflyAdminWebViewContainer(
           }
 
           val nativeBridge = FixflyAdminNativeBridge(
+            appContext = context.applicationContext,
             mainHandler = mainHandler,
             onRefreshDone = {
               isRefreshing = false
@@ -613,11 +681,11 @@ fun FixflyAdminWebViewContainer(
                   }
                 }
                 scheme == "https" || scheme == "http" -> {
-                  try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
+                  openMapsOrExternalUrl(context, uri)
                   true
                 }
                 else -> {
-                  try { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
+                  openMapsOrExternalUrl(context, uri)
                   true
                 }
               }

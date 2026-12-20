@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const VENDOR_PORTAL_VERSION = '20261220c';
+  const VENDOR_PORTAL_VERSION = '20261220d';
   const STORAGE_TOKEN_KEY = 'fixfly_vendor_token';
   const STORAGE_LOGIN_ID_KEY = 'fixfly_vendor_login_id';
   const STORAGE_LAST_SIGNAL_KEY = 'fixfly_vendor_last_signal_ver';
@@ -426,41 +426,89 @@
     return String(rawNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   }
 
-  function buildCustomerMapUrls(task) {
+  function cleanAddressForMaps(raw) {
+    return String(raw || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s,;-]+|[\s,;-]+$/g, '')
+      .trim();
+  }
+
+  function extractCoordsFromMapsUrl(rawUrl) {
+    const u = String(rawUrl || '').trim();
+    if (!u) return '';
+    const patterns = [
+      /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/i,
+      /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/i,
+      /[?&](?:q|query|destination|daddr|ll)=(-?\d+(?:\.\d+)?)(?:%2C|,)\s*(-?\d+(?:\.\d+)?)/i
+    ];
+    for (const re of patterns) {
+      const m = u.match(re);
+      if (m) {
+        const lat = Number(m[1]);
+        const lng = Number(m[2]);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+          return `${lat},${lng}`;
+        }
+      }
+    }
+    return '';
+  }
+
+  function buildCustomerDirectionUrl(task) {
     const t = task || {};
-    const rawAddr = String(t.customerAddress || t.serviceAddress || '').replace(/[\r\n]+/g, ' ').trim();
+    const isHttpsUrl = (u) => /^https:\/\/[^\s]+$/i.test(u);
+    const isGoogleMapsShortUrl = (u) => isHttpsUrl(u) && /(maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(u);
+    const rawAddr = String(t.customerAddress || t.serviceAddress || '').trim();
     const rawMapLink = String(t.customerMapUrl || t.locationUrl || t.mapUrl || '').trim();
+
     const lat = Number(t.latitude != null ? t.latitude : t.lat);
     const lng = Number(t.longitude != null ? t.longitude : t.lng);
-    const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-    const isHttpsUrl = (u) => /^https:\/\/[^\s]+$/i.test(u);
-    const addrLooksLikeMapsUrl = isHttpsUrl(rawAddr) && /(google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(rawAddr);
-
-    if (!rawAddr && !hasCoords && !isHttpsUrl(rawMapLink)) {
-      return { query: '', viewUrl: '', directionsUrl: '' };
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${lat},${lng}`)}&travelmode=driving`;
     }
 
-    const coordQuery = hasCoords ? `${lat},${lng}` : '';
-    const destination = coordQuery || rawAddr;
-    let viewUrl = '';
-    if (isHttpsUrl(rawMapLink)) {
-      viewUrl = rawMapLink;
-    } else if (addrLooksLikeMapsUrl) {
-      viewUrl = rawAddr;
-    } else if (destination) {
-      viewUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(destination)}`;
+    const linkCoords = extractCoordsFromMapsUrl(rawMapLink) || extractCoordsFromMapsUrl(rawAddr);
+    if (linkCoords) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(linkCoords)}&travelmode=driving`;
     }
 
-    const directionsUrl = destination
-      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&travelmode=driving`
-      : viewUrl;
+    if (isGoogleMapsShortUrl(rawMapLink)) return rawMapLink;
+    if (isGoogleMapsShortUrl(rawAddr)) return rawAddr;
 
-    return {
-      query: rawAddr || coordQuery,
-      viewUrl,
-      directionsUrl
-    };
+    let cleanAddr = cleanAddressForMaps(rawAddr);
+    if (!cleanAddr) return '';
+    const lowerAddr = cleanAddr.toLowerCase();
+    const extras = [t.area, t.landmark, t.city || t.customerCity, t.pincode]
+      .map(cleanAddressForMaps)
+      .filter(part => part && !lowerAddr.includes(part.toLowerCase()));
+    if (extras.length) {
+      cleanAddr = `${cleanAddr}, ${extras.join(', ')}`;
+    }
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddr)}&travelmode=driving`;
   }
+
+  function installVendorDirectionClickGuard() {
+    if (window.__fixflyVendorDirGuardInstalled) return;
+    window.__fixflyVendorDirGuardInstalled = true;
+    document.addEventListener('click', (ev) => {
+      const link = ev.target && ev.target.closest ? ev.target.closest('a[data-direction-url]') : null;
+      if (!link) return;
+      ev.stopPropagation();
+      const url = String(link.getAttribute('data-direction-url') || '').trim();
+      if (!url) return;
+      try {
+        if (window.FixflyVendorNative && typeof window.FixflyVendorNative.openExternalUrl === 'function') {
+          if (window.FixflyVendorNative.openExternalUrl(url)) {
+            ev.preventDefault();
+            return;
+          }
+        }
+      } catch (_) {}
+    }, true);
+  }
+  installVendorDirectionClickGuard();
 
   function inr(num) {
     const n = Number(num || 0);
@@ -1973,7 +2021,7 @@
           : 'border-l-brandBlue';
     const needsAccept = Boolean(t.needsAcceptance) || (!t.vendorAcceptedAt && t.status !== 'Completed' && t.status !== 'Cancelled');
     const isAccepting = state.acceptingTaskId === t.id;
-    const mapUrls = buildCustomerMapUrls(t);
+    const directionUrl = buildCustomerDirectionUrl(t);
 
     return `
       <div class="vendor-card-tap bg-white rounded-3xl border ${needsAccept ? 'border-amber-300 ring-2 ring-amber-400/20' : 'border-slate-200/90'} border-l-4 ${stripClass} shadow-[0_6px_20px_rgba(11,31,58,0.05)] hover:shadow-md hover:border-brandBlue/50 overflow-hidden">
@@ -2019,12 +2067,9 @@
               : `<span class="px-3 py-1 rounded-full bg-brandBlue text-white font-extrabold shrink-0 shadow-sm">Open Task →</span>`}
           </div>
         </button>
-        ${mapUrls.viewUrl ? `
-          <div class="px-4 pb-3 ${needsAccept ? 'pt-0' : 'pt-0'} grid grid-cols-2 gap-2">
-            <a href="${esc(mapUrls.viewUrl)}" target="_blank" rel="noopener" data-map-location-btn="1" class="vt-map-btn py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
-              <span>📍</span><span>Map Location</span>
-            </a>
-            <a href="${esc(mapUrls.directionsUrl)}" target="_blank" rel="noopener" data-map-directions-btn="1" class="vt-map-btn py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+        ${directionUrl ? `
+          <div class="px-4 pb-3">
+            <a href="${esc(directionUrl)}" data-direction-url="${esc(directionUrl)}" data-map-directions-btn="1" target="_blank" rel="noopener" class="vt-map-btn w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]">
               <span>🧭</span><span>Directions</span>
             </a>
           </div>
@@ -2455,7 +2500,7 @@
 
     const canAct = t.status !== 'Completed' && t.status !== 'Cancelled';
     const items = Array.isArray(t.items) ? t.items : [];
-    const mapUrls = buildCustomerMapUrls(t);
+    const directionUrl = buildCustomerDirectionUrl(t);
     const adminNoteText = renderPlainAdminNoteText(t.adminAssignmentNote);
     const callUrl = String(t.contactCallUrl || '').trim();
     const waUrl = String(t.contactWhatsappUrl || '').trim();
@@ -2501,20 +2546,15 @@
               <p class="font-bold text-slate-900 mt-0.5 leading-snug break-words [overflow-wrap:anywhere]">${esc(t.issueDescription || 'General service / inspection')}</p>
             </div>
 
-            <div class="py-2 min-w-0 space-y-2">
-              <div class="min-w-0">
+            <div class="py-2 min-w-0 flex items-center justify-between gap-2.5">
+              <div class="min-w-0 flex-1">
                 <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Address</span>
                 <p class="font-semibold text-slate-800 mt-0.5 leading-snug break-words [overflow-wrap:anywhere]">📍 ${esc(t.customerAddress || 'Address on dispatch sheet')}</p>
               </div>
-              ${mapUrls.viewUrl ? `
-                <div class="grid grid-cols-2 gap-2">
-                  <a href="${esc(mapUrls.viewUrl)}" target="_blank" rel="noopener" id="vt-map-location-btn" class="vendor-card-tap py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold flex items-center justify-center gap-1.5">
-                    <span>📍</span><span>View Map</span>
-                  </a>
-                  <a href="${esc(mapUrls.directionsUrl)}" target="_blank" rel="noopener" id="vt-map-directions-btn" class="vendor-card-tap py-2 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-brandBlue text-[11px] font-extrabold flex items-center justify-center gap-1.5">
-                    <span>🧭</span><span>Directions</span>
-                  </a>
-                </div>
+              ${directionUrl ? `
+                <a href="${esc(directionUrl)}" data-direction-url="${esc(directionUrl)}" id="vt-directions-btn" target="_blank" rel="noopener" class="vendor-card-tap px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#0284C7] to-[#087CD6] hover:opacity-95 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
+                  <span>🧭</span><span>Directions</span>
+                </a>
               ` : ''}
             </div>
 
