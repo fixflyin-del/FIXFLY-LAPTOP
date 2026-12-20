@@ -4866,6 +4866,48 @@ test('52) Zero Independent text, Service Image Upload & 6 SEO Fields, Live Produ
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
 });
 
+test('53. Shop keeps only live Thermal Paste product (no demo items) and My Bookings uses sleek coloured segmented tabs with left/right swipe', () => {
+  const prodsJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'amazon_products.json'), 'utf8'));
+  assert.equal(prodsJson.length, 1, 'data/amazon_products.json must contain only the single Thermal Paste product');
+  assert.equal(prodsJson[0].id, 'prod-1');
+  assert.match(prodsJson[0].title, /Thermal Compound|Thermal Paste/i);
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+
+  // Demo products removed from default arrays & sanitizer strips stale demo IDs
+  const defProdMatch = indexHtml.match(/const DefaultProducts = \[[\s\S]*?\n    \];/);
+  assert.ok(defProdMatch, 'DefaultProducts must exist in index.html');
+  assert.equal(defProdMatch[0].includes('prod-2'), false, 'DefaultProducts must not include prod-2');
+  assert.equal(defProdMatch[0].includes('prod-3'), false, 'DefaultProducts must not include prod-3');
+  assert.ok(defProdMatch[0].includes('prod-1'), 'DefaultProducts must keep prod-1 thermal paste');
+  assert.ok(indexHtml.includes("DEMO_IDS = new Set(['prod-2', 'prod-3'"), 'FixflySanitizer.products must filter out demo IDs');
+  assert.ok(indexHtml.includes("DEMO_SW_IDS = new Set(['sw-win11-pro'"), 'Shop page must exclude demo software entries');
+
+  const admDefProdMatch = adminHtml.match(/products: \[\s*\{[\s\S]*?\n      \]/);
+  assert.ok(admDefProdMatch, 'admin default products must exist');
+  assert.equal(admDefProdMatch[0].includes('prod-2'), false, 'admin.html must not re-seed prod-2');
+  assert.equal(admDefProdMatch[0].includes('prod-3'), false, 'admin.html must not re-seed prod-3');
+
+  // Sleek segmented My Bookings tabs + swipe handler + animations
+  assert.ok(appJs.includes('id="mb-slider-tabs"') && appJs.includes('id="mb-slider-pill"'), 'My Bookings must render segmented slider tabs');
+  assert.ok(appJs.includes('mb-seg-btn') && appJs.includes('id="mb-cards-panel"'), 'My Bookings must use refined segmented buttons and animated panel');
+  assert.ok(appJs.includes('function initMyBookingsSwipe()') && appJs.includes('initMyBookingsSwipe();'), 'My Bookings must initialize left/right touch swipe');
+  assert.ok(appJs.includes('mb-panel-from-right') && appJs.includes('mb-panel-from-left'), 'My Bookings swipe must animate panel transitions');
+  assert.ok(appJs.includes('Swipe left / right'), 'My Bookings must show subtle mobile swipe hint');
+
+  // Byte-for-byte sync check
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+});
+
 
 
 

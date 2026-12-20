@@ -1068,8 +1068,40 @@
     renderMyBookings();
   }
 
-  function setMyBookingsTab(tab) {
+  const MB_TAB_ORDER = ['new', 'completed', 'cancelled'];
+  let mbLastTabSwitchDir = 0;
+  let mbPrevTabIndex = 0;
+  let mbTabsStyleInjected = false;
+  let mbSwipeInitialized = false;
+
+  function ensureMyBookingsTabsStyle() {
+    if (mbTabsStyleInjected || typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById('mb-tabs-motion-style')) {
+      mbTabsStyleInjected = true;
+      return;
+    }
+    mbTabsStyleInjected = true;
+    const style = document.createElement('style');
+    style.id = 'mb-tabs-motion-style';
+    style.textContent = [
+      '@keyframes mbSlideFromRight { from { opacity: 0.35; transform: translate3d(26px,0,0); } to { opacity: 1; transform: translate3d(0,0,0); } }',
+      '@keyframes mbSlideFromLeft { from { opacity: 0.35; transform: translate3d(-26px,0,0); } to { opacity: 1; transform: translate3d(0,0,0); } }',
+      '.mb-panel-from-right { animation: mbSlideFromRight 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }',
+      '.mb-panel-from-left { animation: mbSlideFromLeft 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }',
+      '#mb-slider-pill { transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.24s ease, box-shadow 0.24s ease; will-change: transform; }',
+      '.mb-seg-btn { -webkit-tap-highlight-color: transparent; }'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
+  function setMyBookingsTab(tab, opts) {
     const normalized = (tab === 'completed' || tab === 'cancelled') ? tab : 'new';
+    const current = MB_TAB_ORDER.includes(STATE.activeTab) ? STATE.activeTab : 'new';
+    const oldIdx = MB_TAB_ORDER.indexOf(current);
+    const newIdx = MB_TAB_ORDER.indexOf(normalized);
+    if (oldIdx === newIdx && !(opts && opts.force)) return;
+    mbPrevTabIndex = oldIdx;
+    mbLastTabSwitchDir = newIdx > oldIdx ? 1 : (newIdx < oldIdx ? -1 : 0);
     STATE.activeTab = normalized;
     renderMyBookings();
   }
@@ -1481,11 +1513,15 @@
       return;
     }
 
+    ensureMyBookingsTabsStyle();
+
     const activeTab = ['new', 'completed', 'cancelled'].includes(STATE.activeTab) ? STATE.activeTab : 'new';
     const newBookings = STATE.bookings.filter(b => isNewOrActiveStatus(b.status));
     const completed = STATE.bookings.filter(b => b.status === 'Completed');
     const cancelled = STATE.bookings.filter(b => b.status === 'Cancelled');
     const tabIndex = activeTab === 'completed' ? 1 : (activeTab === 'cancelled' ? 2 : 0);
+    const startPillIndex = mbLastTabSwitchDir !== 0 ? mbPrevTabIndex : tabIndex;
+    const panelAnimClass = mbLastTabSwitchDir > 0 ? 'mb-panel-from-right' : (mbLastTabSwitchDir < 0 ? 'mb-panel-from-left' : '');
 
     let shown = newBookings.slice();
     if (activeTab === 'completed') shown = completed.slice();
@@ -1497,46 +1533,60 @@
     const avatar = '<div class="w-9 h-9 rounded-full bg-gradient-to-br from-brandBlue to-brandSky text-white font-extrabold text-xs flex items-center justify-center shrink-0 shadow-xs">' + esc((STATE.customer.name || 'C').charAt(0).toUpperCase()) + '</div>';
 
     const emptyCopy = activeTab === 'completed'
-      ? { icon: '📄', title: 'No completed bookings yet', desc: 'Your finished repairs, invoices, and warranty cards will appear here.' }
+      ? { icon: '✓', iconBg: 'bg-emerald-50 text-emerald-600 border-emerald-100', title: 'No completed bookings yet', desc: 'Your finished repairs, invoices, and warranty cards will appear here.' }
       : (activeTab === 'cancelled'
-        ? { icon: '✕', title: 'No cancelled bookings', desc: 'You do not have any cancelled service requests.' }
-        : { icon: '✨', title: 'Not booked any service yet..', desc: 'No active booking right now. Check Completed or Cancelled tabs for past visits.' });
+        ? { icon: '✕', iconBg: 'bg-rose-50 text-rose-600 border-rose-100', title: 'No cancelled bookings', desc: 'You do not have any cancelled service requests.' }
+        : { icon: '◷', iconBg: 'bg-blue-50 text-brandBlue border-blue-100', title: 'Not booked any service yet..', desc: 'No active booking right now. Swipe left to check Completed or Cancelled.' });
 
-    const activePillTheme = activeTab === 'completed'
-      ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 shadow-lg shadow-emerald-500/35 ring-1 ring-emerald-400/50'
-      : (activeTab === 'cancelled'
-        ? 'bg-gradient-to-r from-rose-600 to-rose-500 shadow-lg shadow-rose-500/35 ring-1 ring-rose-400/50'
-        : 'bg-gradient-to-r from-brandBlue to-[#1DA1F2] shadow-lg shadow-blue-500/35 ring-1 ring-sky-400/50');
+    const pillStyleMap = {
+      new: 'background:linear-gradient(135deg,#0B2545 0%,#0E5EBF 58%,#0879D1 100%);box-shadow:0 5px 14px rgba(8,121,209,0.28);',
+      completed: 'background:linear-gradient(135deg,#065F46 0%,#059669 60%,#0D9488 100%);box-shadow:0 5px 14px rgba(5,150,105,0.28);',
+      cancelled: 'background:linear-gradient(135deg,#9F1239 0%,#E11D48 100%);box-shadow:0 5px 14px rgba(225,29,72,0.26);'
+    };
+    const dotColorMap = {
+      new: 'bg-brandBlue',
+      completed: 'bg-emerald-600',
+      cancelled: 'bg-rose-600'
+    };
+    const pillCss = pillStyleMap[activeTab] || pillStyleMap.new;
 
     root.innerHTML = `
       <div class="space-y-4 max-w-2xl mx-auto">
-        <!-- 3 Highlighted Colourful Slider Tabs: New Booking | Completed | Cancelled -->
-        <div id="mb-slider-tabs" role="tablist" aria-label="Booking status filter" class="relative grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-white border border-slate-200/90 shadow-md shadow-slate-200/70">
-          <div id="mb-slider-pill" class="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 rounded-xl transition-all duration-300 ease-out ${activePillTheme}" style="width:calc((100% - 24px) / 3); transform:translateX(calc(${tabIndex * 100}% + ${tabIndex * 6}px));"></div>
+        <!-- Professional Segmented Coloured Tabs with Swipe Support -->
+        <div class="space-y-1.5" data-mb-swipe-zone="true">
+          <div id="mb-slider-tabs" role="tablist" aria-label="Booking status filter" class="relative grid grid-cols-3 p-1 rounded-2xl bg-slate-100/95 border border-slate-200/90 shadow-[inset_0_1px_2px_rgba(15,23,42,0.06),0_2px_10px_rgba(15,23,42,0.04)]">
+            <div id="mb-slider-pill" class="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl" style="width:calc((100% - 8px) / 3); transform:translate3d(${startPillIndex * 100}%,0,0); ${pillCss}"></div>
 
-          <button type="button" role="tab" aria-selected="${activeTab === 'new' ? 'true' : 'false'}" data-mb-tab="new" onclick="FixflyPlatform.setMyBookingsTab('new')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'new' ? 'text-white border-transparent' : 'bg-blue-50/75 text-brandBlue border-blue-100/90 hover:bg-blue-100/80'}">
-            <span class="inline-flex items-center justify-center gap-1.5">
-              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'new' ? 'bg-white/25 text-white border border-white/30' : 'bg-brandBlue text-white shadow-2xs'}">${newBookings.length}</span>
-            </span>
-            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">New Booking</span>
-          </button>
+            <button type="button" role="tab" aria-selected="${activeTab === 'new' ? 'true' : 'false'}" data-mb-tab="new" onclick="FixflyPlatform.setMyBookingsTab('new')" class="mb-seg-btn relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] py-1.5 px-1.5 sm:px-2.5 rounded-xl transition-colors duration-200 cursor-pointer ${activeTab === 'new' ? 'text-white' : 'text-slate-600 hover:text-brandNavy'}">
+              <span class="inline-flex items-center justify-center gap-1">
+                <svg class="w-3.5 h-3.5 shrink-0 ${activeTab === 'new' ? 'text-sky-200' : 'text-brandBlue'}" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l2.5 2.5m6-2.5a8.5 8.5 0 11-17 0 8.5 8.5 0 0117 0z"/></svg>
+                <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-extrabold leading-none ${activeTab === 'new' ? 'bg-white/20 text-white border border-white/25' : 'bg-blue-100/90 text-blue-800'}">${newBookings.length}</span>
+              </span>
+              <span class="text-[11px] sm:text-xs font-bold tracking-tight leading-tight whitespace-nowrap">New Booking</span>
+            </button>
 
-          <button type="button" role="tab" aria-selected="${activeTab === 'completed' ? 'true' : 'false'}" data-mb-tab="completed" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'completed' ? 'text-white border-transparent' : 'bg-emerald-50/75 text-emerald-700 border-emerald-100/90 hover:bg-emerald-100/80'}">
-            <span class="inline-flex items-center justify-center gap-1.5">
-              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
-              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'completed' ? 'bg-white/25 text-white border border-white/30' : 'bg-emerald-600 text-white shadow-2xs'}">${completed.length}</span>
-            </span>
-            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">Completed</span>
-          </button>
+            <button type="button" role="tab" aria-selected="${activeTab === 'completed' ? 'true' : 'false'}" data-mb-tab="completed" onclick="FixflyPlatform.setMyBookingsTab('completed')" class="mb-seg-btn relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] py-1.5 px-1.5 sm:px-2.5 rounded-xl transition-colors duration-200 cursor-pointer ${activeTab === 'completed' ? 'text-white' : 'text-slate-600 hover:text-emerald-800'}">
+              <span class="inline-flex items-center justify-center gap-1">
+                <svg class="w-3.5 h-3.5 shrink-0 ${activeTab === 'completed' ? 'text-emerald-200' : 'text-emerald-600'}" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-extrabold leading-none ${activeTab === 'completed' ? 'bg-white/20 text-white border border-white/25' : 'bg-emerald-100/90 text-emerald-800'}">${completed.length}</span>
+              </span>
+              <span class="text-[11px] sm:text-xs font-bold tracking-tight leading-tight whitespace-nowrap">Completed</span>
+            </button>
 
-          <button type="button" role="tab" aria-selected="${activeTab === 'cancelled' ? 'true' : 'false'}" data-mb-tab="cancelled" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="relative z-10 flex flex-col items-center justify-center gap-1 min-h-[62px] sm:min-h-[66px] py-2.5 px-2 rounded-xl border transition active:scale-[0.97] cursor-pointer ${activeTab === 'cancelled' ? 'text-white border-transparent' : 'bg-rose-50/75 text-rose-600 border-rose-100/90 hover:bg-rose-100/80'}">
-            <span class="inline-flex items-center justify-center gap-1.5">
-              <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
-              <span class="inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-full text-xs font-extrabold ${activeTab === 'cancelled' ? 'bg-white/25 text-white border border-white/30' : 'bg-rose-600 text-white shadow-2xs'}">${cancelled.length}</span>
-            </span>
-            <span class="text-xs sm:text-[13px] font-extrabold tracking-tight leading-tight truncate max-w-full">Cancelled</span>
-          </button>
+            <button type="button" role="tab" aria-selected="${activeTab === 'cancelled' ? 'true' : 'false'}" data-mb-tab="cancelled" onclick="FixflyPlatform.setMyBookingsTab('cancelled')" class="mb-seg-btn relative z-10 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-h-[48px] py-1.5 px-1.5 sm:px-2.5 rounded-xl transition-colors duration-200 cursor-pointer ${activeTab === 'cancelled' ? 'text-white' : 'text-slate-600 hover:text-rose-700'}">
+              <span class="inline-flex items-center justify-center gap-1">
+                <svg class="w-3.5 h-3.5 shrink-0 ${activeTab === 'cancelled' ? 'text-rose-200' : 'text-rose-600'}" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                <span class="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-extrabold leading-none ${activeTab === 'cancelled' ? 'bg-white/20 text-white border border-white/25' : 'bg-rose-100/90 text-rose-700'}">${cancelled.length}</span>
+              </span>
+              <span class="text-[11px] sm:text-xs font-bold tracking-tight leading-tight whitespace-nowrap">Cancelled</span>
+            </button>
+          </div>
+          <div class="flex items-center justify-center gap-1.5 pt-0.5" aria-hidden="true">
+            <span class="h-1 rounded-full transition-all duration-300 ${tabIndex === 0 ? 'w-5 ' + dotColorMap.new : 'w-1.5 bg-slate-300'}"></span>
+            <span class="h-1 rounded-full transition-all duration-300 ${tabIndex === 1 ? 'w-5 ' + dotColorMap.completed : 'w-1.5 bg-slate-300'}"></span>
+            <span class="h-1 rounded-full transition-all duration-300 ${tabIndex === 2 ? 'w-5 ' + dotColorMap.cancelled : 'w-1.5 bg-slate-300'}"></span>
+            <span class="text-[10px] font-medium text-slate-400 ml-1 sm:hidden">Swipe left / right</span>
+          </div>
         </div>
 
         <!-- Compact Customer Strip (No Duplicate Book Now Button) -->
@@ -1549,19 +1599,98 @@
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" onclick="FixflyPlatform.loadMyBookingsData({ fresh: true })" title="Refresh bookings" aria-label="Refresh bookings" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center transition cursor-pointer">↻</button>
-            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-2.5 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer">Switch</button>
+            <button type="button" onclick="FixflyPlatform.loadMyBookingsData({ fresh: true })" title="Refresh bookings" aria-label="Refresh bookings" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center transition cursor-pointer">↻</button>
+            <button type="button" onclick="FixflyPlatform.switchBookingLookup()" class="px-3 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer">Switch</button>
           </div>
         </div>
 
-        ${shown.length === 0
-          ? `<div class="bg-white rounded-3xl p-8 text-center border border-slate-200/80 shadow-xs space-y-2">
-               <div class="w-11 h-11 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center text-lg mx-auto">${emptyCopy.icon}</div>
-               <div class="text-sm font-extrabold text-brandNavy">${esc(emptyCopy.title)}</div>
-               <p class="text-xs text-slate-500 max-w-xs mx-auto">${esc(emptyCopy.desc)}</p>
-             </div>`
-          : `<div class="space-y-3.5">${shown.map(renderBookingCard).join('')}</div>`}
+        <div id="mb-cards-panel" class="${panelAnimClass}">
+          ${shown.length === 0
+            ? `<div class="bg-white rounded-3xl p-8 text-center border border-slate-200/80 shadow-xs space-y-2">
+                 <div class="w-11 h-11 rounded-2xl border flex items-center justify-center text-base font-bold mx-auto ${emptyCopy.iconBg}">${emptyCopy.icon}</div>
+                 <div class="text-sm font-extrabold text-brandNavy">${esc(emptyCopy.title)}</div>
+                 <p class="text-xs text-slate-500 max-w-xs mx-auto">${esc(emptyCopy.desc)}</p>
+               </div>`
+            : `<div class="space-y-3.5">${shown.map(renderBookingCard).join('')}</div>`}
+        </div>
       </div>`;
+
+    if (mbLastTabSwitchDir !== 0) {
+      mbPrevTabIndex = tabIndex;
+      mbLastTabSwitchDir = 0;
+      const pill = document.getElementById('mb-slider-pill');
+      if (pill && typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            pill.style.transform = 'translate3d(' + (tabIndex * 100) + '%,0,0)';
+          });
+        });
+      }
+    } else {
+      mbPrevTabIndex = tabIndex;
+    }
+  }
+
+  function initMyBookingsSwipe() {
+    if (mbSwipeInitialized || typeof document === 'undefined') return;
+    mbSwipeInitialized = true;
+
+    let startX = 0;
+    let startY = 0;
+    let startTs = 0;
+    let tracking = false;
+
+    function isSwipeAllowed(target) {
+      if (!STATE.customer) return false;
+      const v = document.getElementById('view-my-bookings');
+      if (!v || v.classList.contains('hidden')) return false;
+      const modalIds = ['custom-booking-modal', 'fixfly-warranty-claim-modal', 'fixfly-image-lightbox'];
+      if (modalIds.some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); })) return false;
+      if (!target || !v.contains(target)) return false;
+      if (target.closest && target.closest('input, textarea, select, [data-no-swipe]')) return false;
+      // Ignore horizontal-scroll sub-containers so we never hijack table/gallery scrolls
+      let node = target;
+      while (node && node !== v) {
+        if (node.scrollWidth > node.clientWidth + 6) {
+          const ov = window.getComputedStyle ? window.getComputedStyle(node).overflowX : '';
+          if (ov === 'auto' || ov === 'scroll') return false;
+        }
+        node = node.parentElement;
+      }
+      return true;
+    }
+
+    document.addEventListener('touchstart', function (e) {
+      tracking = false;
+      if (!e.touches || e.touches.length !== 1) return;
+      if (!isSwipeAllowed(e.target)) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startTs = Date.now();
+      tracking = true;
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', function () {
+      tracking = false;
+    }, { passive: true });
+
+    document.addEventListener('touchend', function (e) {
+      if (!tracking) return;
+      tracking = false;
+      if (!e.changedTouches || !e.changedTouches.length) return;
+      const dt = Date.now() - startTs;
+      if (dt > 750) return;
+      const dx = e.changedTouches[0].clientX - startX;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
+
+      const curIdx = MB_TAB_ORDER.indexOf(STATE.activeTab);
+      const safeIdx = curIdx === -1 ? 0 : curIdx;
+      const nextIdx = dx < 0 ? safeIdx + 1 : safeIdx - 1;
+      if (nextIdx >= 0 && nextIdx < MB_TAB_ORDER.length) {
+        setMyBookingsTab(MB_TAB_ORDER[nextIdx]);
+      }
+    }, { passive: true });
   }
 
   function toggleSection(id) {
@@ -1956,6 +2085,7 @@
     prefillBookingFormFromCustomer();
     startLiveBookingSync();
     initUserPullToRefresh();
+    initMyBookingsSwipe();
   }
 
   function openImageLightbox(url, caption) {

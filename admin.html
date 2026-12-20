@@ -1587,39 +1587,15 @@
       products: [
         {
           id: 'prod-1',
-          title: 'Fixfly Thermal Compound Syringe',
+          title: 'Fixfly High-Conductivity Thermal Compound',
           price: 'Check on Amazon.in',
-          badge: 'Cooling Supply',
+          badge: 'Thermal Paste',
           rating: 'Amazon Store',
           reviewsCount: 'Listed on Amazon.in',
           availabilityNote: 'Live stock, shipping & returns governed by Amazon.in',
           image: 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80',
           amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln',
-          description: 'Thermal compound formulated for laptop and desktop CPU/GPU heatsink servicing. Check current price, seller dispatch, and stock directly on the Fixfly Innovations Amazon Store.'
-        },
-        {
-          id: 'prod-2',
-          title: 'Fixfly Screen Cleaning Kit with Microfiber',
-          price: 'Check on Amazon.in',
-          badge: 'Display Care',
-          rating: 'Amazon Store',
-          reviewsCount: 'Listed on Amazon.in',
-          availabilityNote: 'Live stock, shipping & returns governed by Amazon.in',
-          image: 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=600&q=80',
-          amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln',
-          description: 'Alcohol-free screen cleaning spray with microfiber cloth designed for laptop displays, keyboards, and glass surfaces. View current availability and shipping terms on Amazon.in.'
-        },
-        {
-          id: 'prod-3',
-          title: 'Cooling Accessories & Thermal Pads',
-          price: 'Check on Amazon.in',
-          badge: 'Cooling Hardware',
-          rating: 'Amazon Store',
-          reviewsCount: 'Listed on Amazon.in',
-          availabilityNote: 'Live stock, shipping & returns governed by Amazon.in',
-          image: 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?auto=format&fit=crop&w=600&q=80',
-          amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln',
-          description: 'Compatible cooling accessories and thermal pads for multi-brand laptops. Visit the Fixfly Innovations Amazon Brand Store for current catalog stock and marketplace policies.'
+          description: 'Non-conductive thermal interface compound for laptop and desktop CPU/GPU heatsink servicing. Fulfilled directly via the Fixfly Innovations Amazon India Brand Store.'
         }
       ]
     };
@@ -1648,14 +1624,18 @@
       },
       products: function(items, fallback) {
         if (!Array.isArray(items) || !items.length) return fallback;
-        const stale = items.some(p => {
+        const DEMO_IDS = new Set(['prod-2', 'prod-3', 'amz-1', 'amz-2']);
+        const DEMO_TITLE_RE = /screen\s*(&|and)?\s*device?\s*cleaning kit|screen cleaning kit with microfiber|cooling accessories\s*(&|and)\s*(thermal pads|maintenance supplies)/i;
+        const filtered = items.filter(p => p && !DEMO_IDS.has(String(p.id || '').trim().toLowerCase()) && !DEMO_TITLE_RE.test(String(p.title || '')));
+        if (!filtered.length) return fallback;
+        const stale = filtered.some(p => {
           const t = String((p && p.title) || '');
           const d = String((p && p.description) || '');
           const img = String((p && p.image) || '');
           const rev = String((p && p.reviewsCount) || '');
-          return (p && (p.id === 'amz-1' || p.id === 'amz-2')) || (/kingston|ddr4/i.test(t) && /cleaner|microfiber/i.test(d + img)) || /\bcertified\b|39\+/i.test(t + ' ' + d + ' ' + rev);
+          return (/kingston|ddr4/i.test(t) && /cleaner|microfiber/i.test(d + img)) || /\bcertified\b|39\+/i.test(t + ' ' + d + ' ' + rev);
         });
-        return stale ? fallback : items;
+        return stale ? fallback : filtered;
       }
     };
 

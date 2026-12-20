@@ -3037,34 +3037,10 @@
         price: 'Check on Amazon.in',
         rating: 'Amazon Store',
         reviewsCount: 'Listed on Amazon.in',
-        badge: 'Fixfly Amazon Brand Store',
+        badge: 'Thermal Paste',
         availabilityNote: 'Check live price, stock availability & delivery timelines on Amazon.in.',
         image: 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80',
         description: 'Non-conductive thermal interface compound for laptop and desktop CPU/GPU heatsink servicing. Fulfilled directly via the Fixfly Innovations Amazon India Brand Store.',
-        amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln'
-      },
-      {
-        id: 'prod-2',
-        title: 'Fixfly Screen & Device Cleaning Kit with Microfiber',
-        price: 'Check on Amazon.in',
-        rating: 'Amazon Store',
-        reviewsCount: 'Listed on Amazon.in',
-        badge: 'Fixfly Amazon Brand Store',
-        availabilityNote: 'Check live price, stock availability & delivery timelines on Amazon.in.',
-        image: 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=600&q=80',
-        description: 'Display and keyboard cleaning solution kit with microfiber cloth listed on the Fixfly Innovations Amazon India Brand Store.',
-        amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln'
-      },
-      {
-        id: 'prod-3',
-        title: 'Laptop Cooling Accessories & Maintenance Supplies',
-        price: 'Check on Amazon.in',
-        rating: 'Amazon Store',
-        reviewsCount: 'Listed on Amazon.in',
-        badge: 'Fixfly Amazon Brand Store',
-        availabilityNote: 'Check live price, stock availability & delivery timelines on Amazon.in.',
-        image: 'https://images.unsplash.com/photo-1587202372775-e229f172b9d7?auto=format&fit=crop&w=600&q=80',
-        description: 'Browse Fixfly cooling accessories, thermal pads, and laptop maintenance essentials directly on Amazon India under Amazon marketplace shipping and return terms.',
         amazonUrl: 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln'
       }
     ];
@@ -3217,19 +3193,28 @@
       },
       products: function(items) {
         if (!Array.isArray(items) || !items.length) return JSON.parse(JSON.stringify(DefaultProducts));
-        const hasStale = items.some(p => {
+        const DEMO_IDS = new Set(['prod-2', 'prod-3', 'amz-1', 'amz-2']);
+        const DEMO_TITLE_RE = /screen\s*(&|and)?\s*device?\s*cleaning kit|screen cleaning kit with microfiber|cooling accessories\s*(&|and)\s*(thermal pads|maintenance supplies)/i;
+        const filtered = items.filter(p => {
+          if (!p) return false;
+          const id = String(p.id || '').trim().toLowerCase();
+          const t = String(p.title || '');
+          if (DEMO_IDS.has(id)) return false;
+          if (DEMO_TITLE_RE.test(t)) return false;
+          return true;
+        });
+        const hasStale = filtered.some(p => {
           const t = String((p && p.title) || '');
           const d = String((p && p.description) || '');
           const img = String((p && p.image) || '');
           const rev = String((p && p.reviewsCount) || '');
-          if (p && (p.id === 'amz-2' || p.id === 'amz-1')) return true;
           if (/kingston|ddr4/i.test(t) && /cleaner|microfiber/i.test(d + img)) return true;
           if (/\bcertified\b|100%\s*genuine|\d+\s*ratings/i.test(t + ' ' + d + ' ' + rev)) return true;
           if (/^\d+(\.\d+)?\+$/.test(rev.trim())) return true;
           return false;
         });
-        if (hasStale) return JSON.parse(JSON.stringify(DefaultProducts));
-        return items;
+        if (!filtered.length || hasStale) return JSON.parse(JSON.stringify(DefaultProducts));
+        return filtered;
       },
       services: function(items, fallback) {
         if (!Array.isArray(items) || !items.length) return fallback;
@@ -4584,8 +4569,11 @@
       const fallbackImg = 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80';
       const defaultStoreUrl = 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln';
 
+      const DEMO_SW_IDS = new Set(['sw-win11-pro', 'sw-office-2021', 'sw-acrobat-pro', 'sw-quickheal-totalsec', 'sw-coreldraw-2024', 'sw-idm-lifetime']);
       const hwItems = (Array.isArray(AppState.products) ? AppState.products : []).map(p => Object.assign({}, p, { __shopType: 'hardware' }));
-      const swItems = (Array.isArray(AppState.software) ? AppState.software : []).map(s => Object.assign({}, s, { __shopType: 'software' }));
+      const swItems = (Array.isArray(AppState.software) ? AppState.software : [])
+        .filter(s => s && !DEMO_SW_IDS.has(String(s.id || '').trim()))
+        .map(s => Object.assign({}, s, { __shopType: 'software' }));
 
       let combined = [];
       if (__activeShopFilter === 'hardware') combined = hwItems;
@@ -4593,7 +4581,7 @@
       else combined = [...hwItems, ...swItems];
 
       if (!combined.length) {
-        catalog.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm font-semibold">No products found in this category yet.</div>';
+        catalog.innerHTML = '<div class="col-span-full bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-1.5 shadow-2xs"><div class="text-sm font-extrabold text-brandNavy">No live items in this category yet</div><div class="text-xs text-slate-500">New products added from Admin Panel will appear here automatically.</div></div>';
         return;
       }
 
@@ -6514,6 +6502,6 @@
       } catch (e) {}
     })();
   </script>
-  <script src="/fixfly-app.js?v=20261209e"></script>
+  <script src="/fixfly-app.js?v=20261221a"></script>
 </body>
 </html>

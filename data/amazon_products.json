@@ -1,38 +1,14 @@
 [
   {
     "id": "prod-1",
-    "title": "Fixfly Thermal Compound Syringe",
+    "title": "Fixfly High-Conductivity Thermal Compound",
     "price": "Check on Amazon.in",
-    "badge": "Cooling Supply",
+    "badge": "Thermal Paste",
     "rating": "Amazon Store",
     "reviewsCount": "Listed on Amazon.in",
     "availabilityNote": "Live stock, shipping & returns governed by Amazon.in",
     "image": "https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80",
-    "description": "Thermal compound formulated for laptop and desktop CPU/GPU heatsink servicing. Check current price, seller dispatch, and stock directly on the Fixfly Innovations Amazon Store.",
-    "amazonUrl": "https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln"
-  },
-  {
-    "id": "prod-2",
-    "title": "Fixfly Screen Cleaning Kit with Microfiber",
-    "price": "Check on Amazon.in",
-    "badge": "Display Care",
-    "rating": "Amazon Store",
-    "reviewsCount": "Listed on Amazon.in",
-    "availabilityNote": "Live stock, shipping & returns governed by Amazon.in",
-    "image": "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=600&q=80",
-    "description": "Alcohol-free screen cleaning spray with microfiber cloth designed for laptop displays, keyboards, and glass surfaces. View current availability and shipping terms on Amazon.in.",
-    "amazonUrl": "https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln"
-  },
-  {
-    "id": "prod-3",
-    "title": "Cooling Accessories & Thermal Pads",
-    "price": "Check on Amazon.in",
-    "badge": "Cooling Hardware",
-    "rating": "Amazon Store",
-    "reviewsCount": "Listed on Amazon.in",
-    "availabilityNote": "Live stock, shipping & returns governed by Amazon.in",
-    "image": "https://images.unsplash.com/photo-1587202372775-e229f172b9d7?auto=format&fit=crop&w=600&q=80",
-    "description": "Compatible cooling accessories and thermal pads for multi-brand laptops. Visit the Fixfly Innovations Amazon Brand Store for current catalog stock and marketplace policies.",
+    "description": "Non-conductive thermal interface compound for laptop and desktop CPU/GPU heatsink servicing. Fulfilled directly via the Fixfly Innovations Amazon India Brand Store.",
     "amazonUrl": "https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln"
   }
 ]
