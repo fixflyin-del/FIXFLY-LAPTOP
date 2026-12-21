@@ -922,7 +922,24 @@
                       <input type="email" id="hero-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
                     </div>
 
-                    <input type="text" id="hero-cust-area" placeholder="Full Doorstep Address &amp; City (One Line) *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+                    <!-- Auto-Detected GPS Address, City & Pincode -->
+                    <div class="space-y-1.5">
+                      <div class="flex items-center justify-between gap-2 px-1">
+                        <span id="hero-geo-status" class="text-[10px] font-semibold text-slate-500 flex items-center gap-1 truncate">
+                          <span>📍</span><span>Enter address or detect GPS</span>
+                        </span>
+                        <button type="button" id="hero-geo-btn" onclick="window.FixflyPlatform && FixflyPlatform.autoDetectBookingLocation('hero', { force: true })" class="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 hover:bg-blue-100 text-brandBlue border border-blue-200 text-[10px] font-extrabold cursor-pointer transition">
+                          <span>◎</span><span>Detect GPS</span>
+                        </button>
+                      </div>
+                      <input type="hidden" id="hero-cust-lat">
+                      <input type="hidden" id="hero-cust-lng">
+                      <input type="text" id="hero-cust-area" placeholder="Full Doorstep Address &amp; Landmark (One Line) *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+                      <div class="grid grid-cols-2 gap-2">
+                        <input type="text" id="hero-cust-city" placeholder="City / Area" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
+                        <input type="text" id="hero-cust-pincode" inputmode="numeric" maxlength="6" placeholder="Pincode" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
+                      </div>
+                    </div>
                     <input type="text" id="hero-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
 
                     <!-- Single Optional Issue Input -->
@@ -2150,10 +2167,21 @@
         <span class="text-xs font-bold uppercase tracking-wider text-brandBlue bg-blue-50 px-3.5 py-1 rounded-full border border-blue-200">Fixfly Store • Hardware &amp; Software</span>
         <h1 class="text-3xl sm:text-4xl font-extrabold text-brandNavy mt-2 font-heading">Fixfly Shop — Accessories &amp; Software</h1>
         <p class="text-slate-600 text-sm">Browse all Fixfly hardware supplies, cooling accessories, and software packages. Choose <strong>Amazon.in</strong> or <strong>Direct Buy</strong> on any item.</p>
-        <div class="flex flex-wrap items-center justify-center gap-2 pt-2" id="shop-filter-pills">
-          <button type="button" data-shop-filter="all" onclick="setShopFilter('all')" class="px-4 py-2 rounded-full text-xs font-extrabold bg-brandNavy text-white shadow cursor-pointer transition">All Items</button>
-          <button type="button" data-shop-filter="hardware" onclick="setShopFilter('hardware')" class="px-4 py-2 rounded-full text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer transition">Hardware &amp; Accessories</button>
-          <button type="button" data-shop-filter="software" onclick="setShopFilter('software')" class="px-4 py-2 rounded-full text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer transition">Software</button>
+        <div class="pt-2 flex justify-center">
+          <div class="w-full max-w-md grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100/95 border border-slate-200/90 shadow-inner" id="shop-filter-pills">
+            <button type="button" data-shop-filter="all" onclick="setShopFilter('all')" class="min-h-[44px] px-2 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#0A2540] to-blue-800 text-white shadow-sm cursor-pointer transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+              <span>All</span>
+            </button>
+            <button type="button" data-shop-filter="hardware" onclick="setShopFilter('hardware')" class="min-h-[44px] px-2 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-brandNavy hover:bg-white/70 cursor-pointer transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <svg class="w-3.5 h-3.5 shrink-0 text-amber-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+              <span>Hardware</span>
+            </button>
+            <button type="button" data-shop-filter="software" onclick="setShopFilter('software')" class="min-h-[44px] px-2 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-indigo-800 hover:bg-white/70 cursor-pointer transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+              <svg class="w-3.5 h-3.5 shrink-0 text-indigo-600" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+              <span>Software</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2625,8 +2653,22 @@
               <input type="tel" id="modal-cust-phone" placeholder="10-Digit WhatsApp Number *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
               <input type="email" id="modal-cust-email" placeholder="Email Address *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
             </div>
-            <div id="modal-identity-fields" class="space-y-2.5">
-              <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; City (One Line) *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+            <div id="modal-identity-fields" class="space-y-2">
+              <div class="flex items-center justify-between gap-2 px-1">
+                <span id="modal-geo-status" class="text-[10px] font-semibold text-slate-500 flex items-center gap-1 truncate">
+                  <span>📍</span><span>Detecting your location...</span>
+                </span>
+                <button type="button" id="modal-geo-btn" onclick="window.FixflyPlatform && FixflyPlatform.autoDetectBookingLocation('modal', { force: true })" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-brandBlue border border-blue-200 text-[10px] font-extrabold cursor-pointer transition">
+                  <span>◎</span><span>Re-detect GPS</span>
+                </button>
+              </div>
+              <input type="hidden" id="modal-cust-lat">
+              <input type="hidden" id="modal-cust-lng">
+              <input type="text" id="modal-cust-area" placeholder="Full Doorstep Address &amp; Landmark (One Line) *" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition" required>
+              <div class="grid grid-cols-2 gap-2">
+                <input type="text" id="modal-cust-city" placeholder="City / Area" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
+                <input type="text" id="modal-cust-pincode" inputmode="numeric" maxlength="6" placeholder="Pincode" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
+              </div>
               <input type="text" id="modal-cust-name" placeholder="Your Name (Optional)" class="w-full text-xs bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white focus:ring-2 focus:ring-brandBlue/15 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder:text-slate-400 focus:outline-none transition">
             </div>
           </div>
@@ -4554,10 +4596,20 @@
     function setShopFilter(filterKey) {
       __activeShopFilter = ['all', 'hardware', 'software'].includes(filterKey) ? filterKey : 'all';
       document.querySelectorAll('[data-shop-filter]').forEach(btn => {
-        const active = btn.getAttribute('data-shop-filter') === __activeShopFilter;
+        const key = btn.getAttribute('data-shop-filter');
+        const active = key === __activeShopFilter;
+        const activeGrad = key === 'software'
+          ? 'from-indigo-600 to-blue-600'
+          : (key === 'hardware' ? 'from-amber-500 to-orange-500' : 'from-[#0A2540] to-blue-800');
         btn.className = active
-          ? 'px-4 py-2 rounded-full text-xs font-extrabold bg-brandNavy text-white shadow cursor-pointer transition'
-          : 'px-4 py-2 rounded-full text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer transition';
+          ? `min-h-[44px] px-2 py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r ${activeGrad} text-white shadow-sm cursor-pointer transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap`
+          : 'min-h-[44px] px-2 py-2 rounded-xl text-xs font-bold text-slate-700 hover:text-brandNavy hover:bg-white/70 cursor-pointer transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap';
+        const svg = btn.querySelector('svg');
+        if (svg) {
+          svg.classList.toggle('text-white', active);
+          svg.classList.toggle('text-amber-600', !active && key === 'hardware');
+          svg.classList.toggle('text-indigo-600', !active && key === 'software');
+        }
       });
       renderProductsCatalog();
     }
@@ -4566,7 +4618,7 @@
       const catalog = document.getElementById('products-catalog-grid');
       if (!catalog) return;
 
-      const fallbackImg = 'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=600&q=80';
+      const neutralPlaceholderSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect fill="#f1f5f9" width="600" height="400"/><g transform="translate(260,150)" fill="none" stroke="#94a3b8" stroke-width="4"><rect x="4" y="10" width="72" height="56" rx="10"/><path d="M22 66l18-22 14 16 10-12 12 18"/></g><text x="300" y="255" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="700" fill="#64748b">Fixfly Product</text></svg>');
       const defaultStoreUrl = 'https://www.amazon.in/stores/FixflyInnovationsPvtLtd/page/8A60FF0E-808E-4C96-92A7-18C0A1889096?lp_asin=B0GVGRM4Z1&ref_=ast_bln';
 
       const DEMO_SW_IDS = new Set(['sw-win11-pro', 'sw-office-2021', 'sw-acrobat-pro', 'sw-quickheal-totalsec', 'sw-coreldraw-2024', 'sw-idm-lifetime']);
@@ -4598,15 +4650,18 @@
         const typePill = isSw
           ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">💿 Software</span>'
           : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-200">🛠️ Hardware</span>';
-        const safeTitle = String(p.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safeTitle = String(p.title || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const safeDesc = String(p.description || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const rawImg = String(p.image || p.imageUrl || '').trim();
+        const optImg = rawImg ? optimizeImgUrl(rawImg) : neutralPlaceholderSvg;
+        const rawEsc = rawImg.replace(/"/g, '&quot;');
 
         return `
         <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm hover:shadow-xl transition flex flex-col justify-between group">
           <div>
-            <div class="h-48 bg-slate-100 rounded-2xl overflow-hidden mb-3.5 relative border border-slate-100">
-              <img src="${optimizeImgUrl(p.image || fallbackImg)}" alt="${safeTitle}" onerror="this.onerror=null; this.src='${fallbackImg}';" class="w-full h-full object-cover group-hover:scale-105 transition duration-500">
-              <span class="absolute top-3 left-3 text-[10px] font-extrabold text-slate-900 bg-white/95 px-2.5 py-0.5 rounded-full shadow-sm">${badgeText}</span>
+            <div class="h-52 bg-slate-50 rounded-2xl overflow-hidden mb-3.5 relative border border-slate-100 flex items-center justify-center">
+              <img src="${optImg.replace(/"/g, '&quot;')}" data-raw-src="${rawEsc}" alt="${safeTitle}" onerror="if(this.dataset.retried!=='1' && this.dataset.rawSrc && this.src!==this.dataset.rawSrc){this.dataset.retried='1';this.src=this.dataset.rawSrc;}else{this.onerror=null;this.src='${neutralPlaceholderSvg}';}" class="w-full h-full object-contain p-2 group-hover:scale-105 transition duration-500">
+              <span class="absolute top-3 left-3 text-[10px] font-extrabold text-slate-900 bg-white/95 px-2.5 py-0.5 rounded-full shadow-sm border border-slate-200/80">${badgeText}</span>
             </div>
             <div class="flex items-center justify-between gap-2 text-xs text-slate-500 font-semibold">
               ${typePill}
@@ -6502,6 +6557,6 @@
       } catch (e) {}
     })();
   </script>
-  <script src="/fixfly-app.js?v=20261221a"></script>
+  <script src="/fixfly-app.js?v=20261221b"></script>
 </body>
 </html>

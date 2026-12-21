@@ -583,6 +583,197 @@
     warmEdgeSessionSilently();
 
     modal.classList.remove('hidden');
+
+    // Automatically fetch exact GPS address, city & pincode whenever user clicks Book Now
+    autoDetectBookingLocation('modal', { force: false });
+  }
+
+  function setGeoStatus(scope, text, tone) {
+    const el = document.getElementById(scope + '-geo-status');
+    if (!el) return;
+    const colorCls = tone === 'ok'
+      ? 'text-emerald-700'
+      : (tone === 'err' ? 'text-amber-700' : (tone === 'loading' ? 'text-brandBlue' : 'text-slate-500'));
+    el.className = 'text-[10px] font-semibold flex items-center gap-1 truncate ' + colorCls;
+    const icon = tone === 'ok' ? '✓' : (tone === 'err' ? '!' : (tone === 'loading' ? '◌' : '📍'));
+    el.innerHTML = '<span>' + icon + '</span><span class="truncate">' + esc(text) + '</span>';
+  }
+
+  function bindAddressEditGuards(scope) {
+    ['area', 'city', 'pincode'].forEach(suffix => {
+      const el = document.getElementById(scope + '-cust-' + suffix);
+      if (!el || el.dataset.editGuardBound === '1') return;
+      el.dataset.editGuardBound = '1';
+      el.addEventListener('input', () => {
+        el.dataset.userEdited = el.value.trim() ? '1' : '';
+        el.dataset.autoFilled = '';
+      });
+    });
+  }
+
+  function requestGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        return reject(new Error('GPS not supported on this device.'));
+      }
+      const onFallbackErr = (err2) => reject(err2 || new Error('Unable to detect location.'));
+      const onHighErr = (err1) => {
+        // Permission denied — don't retry needlessly
+        if (err1 && err1.code === 1) return reject(err1);
+        navigator.geolocation.getCurrentPosition(resolve, onFallbackErr, {
+          enableHighAccuracy: false,
+          timeout: 8000,
+          maximumAge: 120000
+        });
+      };
+      navigator.geolocation.getCurrentPosition(resolve, onHighErr, {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 30000
+      });
+    });
+  }
+
+  async function reverseGeocodeCoords(lat, lng) {
+    let addressLine = '';
+    let city = '';
+    let pincode = '';
+
+    // 1. Primary: OpenStreetMap Nominatim (detailed Indian street/building/locality/postcode)
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+      const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng) + '&addressdetails=1&zoom=18&accept-language=en';
+      const resp = await fetch(url, { signal: ctrl ? ctrl.signal : undefined });
+      if (timer) clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json();
+        const a = (data && data.address) || {};
+        const rawPin = String(a.postcode || '').replace(/\D/g, '');
+        if (/^\d{6}$/.test(rawPin)) pincode = rawPin;
+        city = String(a.city || a.town || a.village || a.city_district || a.state_district || a.county || '').trim();
+        const parts = [];
+        const pushUnique = (val) => {
+          const clean = String(val || '').trim();
+          if (!clean) return;
+          const lower = clean.toLowerCase();
+          if (parts.some(p => p.toLowerCase() === lower || p.toLowerCase().includes(lower))) return;
+          parts.push(clean);
+        };
+        pushUnique([a.house_number, a.building || a.amenity || a.shop || a.office].filter(Boolean).join(' '));
+        pushUnique(a.road || a.street || a.residential || a.pedestrian);
+        pushUnique(a.neighbourhood || a.suburb || a.quarter || a.locality);
+        pushUnique(city);
+        pushUnique(a.state);
+        if (pincode) pushUnique(pincode);
+        addressLine = parts.join(', ');
+        if (!addressLine && data && data.display_name) {
+          addressLine = String(data.display_name).replace(/,\s*India$/i, '').trim();
+        }
+      }
+    } catch (e) {}
+
+    // 2. Fallback / Supplement: BigDataCloud (fast client-side reverse geocode, fills missing city/pincode)
+    if (!addressLine || !city || !pincode) {
+      try {
+        const ctrl2 = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer2 = ctrl2 ? setTimeout(() => ctrl2.abort(), 6000) : null;
+        const bdcUrl = 'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=' + encodeURIComponent(lat) + '&longitude=' + encodeURIComponent(lng) + '&localityLanguage=en';
+        const resp2 = await fetch(bdcUrl, { signal: ctrl2 ? ctrl2.signal : undefined });
+        if (timer2) clearTimeout(timer2);
+        if (resp2.ok) {
+          const bdc = await resp2.json();
+          const bdcPin = String(bdc.postcode || '').replace(/\D/g, '');
+          if (!pincode && /^\d{6}$/.test(bdcPin)) pincode = bdcPin;
+          if (!city) city = String(bdc.city || bdc.locality || bdc.principalSubdivision || '').trim();
+          if (!addressLine) {
+            const parts2 = [];
+            const add2 = (v) => {
+              const s = String(v || '').trim();
+              if (s && !parts2.some(x => x.toLowerCase() === s.toLowerCase())) parts2.push(s);
+            };
+            add2(bdc.locality);
+            add2(bdc.city);
+            add2(bdc.principalSubdivision);
+            if (pincode) add2(pincode);
+            addressLine = parts2.join(', ');
+          } else if (pincode && !addressLine.includes(pincode)) {
+            addressLine = addressLine + ' - ' + pincode;
+          }
+        }
+      } catch (e) {}
+    }
+
+    return { addressLine: addressLine.replace(/[\r\n]+/g, ' ').trim(), city, pincode };
+  }
+
+  let geoDetectRunning = {};
+  async function autoDetectBookingLocation(scope, opts) {
+    const p = scope === 'hero' ? 'hero' : 'modal';
+    const force = Boolean(opts && opts.force);
+    bindAddressEditGuards(p);
+
+    const areaEl = document.getElementById(p + '-cust-area');
+    const cityEl = document.getElementById(p + '-cust-city');
+    const pinEl = document.getElementById(p + '-cust-pincode');
+    const latEl = document.getElementById(p + '-cust-lat');
+    const lngEl = document.getElementById(p + '-cust-lng');
+    const btnEl = document.getElementById(p + '-geo-btn');
+
+    if (!areaEl) return;
+    if (!force && areaEl.dataset.userEdited === '1' && areaEl.value.trim()) {
+      return;
+    }
+    if (geoDetectRunning[p]) return;
+    geoDetectRunning[p] = true;
+
+    setGeoStatus(p, 'Detecting exact GPS location...', 'loading');
+    if (btnEl) { btnEl.disabled = true; btnEl.style.opacity = '0.65'; }
+
+    try {
+      const pos = await requestGpsPosition();
+      const lat = pos && pos.coords ? pos.coords.latitude : null;
+      const lng = pos && pos.coords ? pos.coords.longitude : null;
+      if (lat == null || lng == null) throw new Error('GPS coordinates unavailable.');
+
+      if (latEl) latEl.value = String(lat);
+      if (lngEl) lngEl.value = String(lng);
+
+      const resolved = await reverseGeocodeCoords(lat, lng);
+      if (resolved.addressLine && (force || areaEl.dataset.userEdited !== '1')) {
+        areaEl.value = resolved.addressLine;
+        areaEl.dataset.autoFilled = '1';
+        areaEl.dataset.userEdited = '';
+      }
+      if (cityEl && resolved.city && (force || cityEl.dataset.userEdited !== '1')) {
+        cityEl.value = resolved.city;
+        cityEl.dataset.autoFilled = '1';
+        cityEl.dataset.userEdited = '';
+      }
+      if (pinEl && resolved.pincode && (force || pinEl.dataset.userEdited !== '1')) {
+        pinEl.value = resolved.pincode;
+        pinEl.dataset.autoFilled = '1';
+        pinEl.dataset.userEdited = '';
+      }
+
+      const acc = pos.coords && pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null;
+      if (resolved.addressLine) {
+        const badge = [resolved.city, resolved.pincode].filter(Boolean).join(' • ');
+        setGeoStatus(p, 'Location auto-filled' + (badge ? ' (' + badge + ')' : (acc ? ' (±' + acc + 'm)' : '')), 'ok');
+      } else {
+        setGeoStatus(p, 'GPS pinned — please confirm address', 'err');
+      }
+    } catch (err) {
+      const code = err && err.code;
+      if (code === 1) {
+        setGeoStatus(p, 'Allow location permission to auto-fill', 'err');
+      } else {
+        setGeoStatus(p, 'Could not auto-detect — tap Re-detect GPS', 'err');
+      }
+    } finally {
+      geoDetectRunning[p] = false;
+      if (btnEl) { btnEl.disabled = false; btnEl.style.opacity = '1'; }
+    }
   }
 
   let bookingInFlight = false;
@@ -607,6 +798,20 @@
     else if (activeDateMode === 'tomorrow') preferredDate = getTomorrowYmd();
     else if (activeDateMode === 'custom') preferredDate = ((document.getElementById(p + '-preferred-date') || {}).value || '').trim();
 
+    const rawArea = ((document.getElementById(p + '-cust-area') || {}).value || '').replace(/[\r\n]+/g, ' ').trim();
+    const rawCity = ((document.getElementById(p + '-cust-city') || {}).value || '').trim();
+    const rawPin = ((document.getElementById(p + '-cust-pincode') || {}).value || '').replace(/\D/g, '').slice(0, 6);
+    const rawLat = ((document.getElementById(p + '-cust-lat') || {}).value || '').trim();
+    const rawLng = ((document.getElementById(p + '-cust-lng') || {}).value || '').trim();
+
+    let combinedAddress = rawArea;
+    if (rawCity && combinedAddress && !combinedAddress.toLowerCase().includes(rawCity.toLowerCase())) {
+      combinedAddress += ', ' + rawCity;
+    }
+    if (rawPin && combinedAddress && !combinedAddress.includes(rawPin)) {
+      combinedAddress += ' - ' + rawPin;
+    }
+
     const payload = {
       action: 'create',
       source: 'customer_web',
@@ -618,7 +823,11 @@
       deviceCategory: (document.getElementById(p + '-device-category') || {}).value || (p === 'hero' ? STATE.heroSelectedDevice : STATE.selectedDevice) || 'Laptop',
       preferredDate: preferredDate,
       preferredTime: preferredDate ? 'Flexible Slot' : 'Earliest Available',
-      serviceAddress: ((document.getElementById(p + '-cust-area') || {}).value || '').replace(/[\r\n]+/g, ' ').trim(),
+      serviceAddress: combinedAddress,
+      city: rawCity,
+      pincode: rawPin,
+      locationLat: rawLat ? Number(rawLat) : undefined,
+      locationLng: rawLng ? Number(rawLng) : undefined,
       issueSummary: combinedIssue,
       whatsappOptIn: Boolean((document.getElementById(p + '-wa-optin') || { checked: true }).checked)
     };
@@ -2116,6 +2325,7 @@
 
   window.FixflyPlatform = {
     openBookingModal,
+    autoDetectBookingLocation,
     selectBookingDevice,
     toggleBookingIssue,
     selectBookingDateMode,

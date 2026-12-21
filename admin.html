@@ -1232,7 +1232,7 @@
     async function postAdminCatalogAction(payload) {
       const headers = { 'Content-Type': 'application/json' };
       try {
-        const tok = localStorage.getItem('fixfly_admin_token');
+        const tok = sessionStorage.getItem('fixfly_admin_token') || localStorage.getItem('fixfly_admin_token');
         if (tok) headers['Authorization'] = 'Bearer ' + tok;
       } catch (e) {}
       const resp = await fetch('/api/admin', {
@@ -2069,8 +2069,8 @@
         const storeLabel = p.rating || 'Amazon Store';
         return `
         <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
-          <div class="h-28 bg-white rounded-xl overflow-hidden border border-slate-200">
-            <img src="${p.image}" alt="${p.title}" class="w-full h-full object-contain p-2">
+          <div class="h-28 bg-white rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center">
+            <img src="${String(p.image || p.imageUrl || '').replace(/"/g, '&quot;')}" alt="${String(p.title || '').replace(/"/g, '&quot;')}" class="w-full h-full object-contain p-2">
           </div>
           <div>
             <h4 class="font-bold text-xs text-brandNavy line-clamp-2">${p.title}</h4>
@@ -2128,17 +2128,26 @@
       cancelProductEdit();
 
       let cloudOk = false;
+      let cloudErr = '';
+      let savedProduct = prodPayload;
       try {
-        await postAdminCatalogAction(Object.assign({ action: 'save_product' }, prodPayload));
+        const saveRes = await postAdminCatalogAction(Object.assign({ action: 'save_product' }, prodPayload));
+        if (saveRes && saveRes.product) savedProduct = Object.assign({}, prodPayload, saveRes.product);
         cloudOk = true;
       } catch (err) {
+        cloudErr = (err && err.message) || 'Unknown error';
         console.warn('Firestore save_product error:', err);
       }
+      // Update local state with authoritative saved object
+      const sIdx = AdminState.products.findIndex(p => p.id === savedProduct.id);
+      if (sIdx !== -1) AdminState.products[sIdx] = savedProduct;
+      localStorage.setItem('fixfly_products', JSON.stringify(AdminState.products));
+      renderAdminProductsList();
       await pushToCloudSync('amazon_products', AdminState.products);
 
       alert(cloudOk
-        ? '✓ Product saved to Cloud Firestore & LIVE on User Shop Page!'
-        : '✓ Product saved locally & queued for cloud sync.');
+        ? '✓ Product & Image saved to Cloud Firestore — LIVE on User Shop Page!'
+        : ('⚠️ Saved locally only. Cloud sync failed: ' + cloudErr + '\nPlease check your Admin login session and try updating again.'));
     }
 
     async function handleDeleteProduct(id) {

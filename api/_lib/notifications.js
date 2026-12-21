@@ -271,19 +271,30 @@ async function getResolvedNotificationConfig() {
   const resendWebhookSecret = String(process.env.RESEND_WEBHOOK_SECRET || saved.resendWebhookSecret || '').trim();
   const resendInboundWebhookUrl = String(saved.resendInboundWebhookUrl || '').trim();
   const resendOutboundWebhookUrl = String(saved.resendOutboundWebhookUrl || '').trim();
-  const defaultSignature = {
-    enabled: true,
-    layout: 'side-by-side',
-    accentColor: '#0879D1',
-    logoUrl: '/fixfly-logo-transparent.png',
-    businessName: 'Fixfly Innovations Pvt. Ltd.',
-    roleTagline: 'We Fix – You Fly',
-    phone: '+91 9931354354',
-    email: 'info@fixfly.in',
-    website: 'fixfly.in',
-    address: 'Mumbai, Maharashtra'
+  const publicSettings = await db.getPublicSettings().catch(() => DEFAULT_PUBLIC_SETTINGS);
+  const biz = Object.assign({}, DEFAULT_PUBLIC_SETTINGS, publicSettings && typeof publicSettings === 'object' ? publicSettings : {});
+  const defaultSignature = buildDefaultEmailSignature(biz);
+  const savedSig = saved.emailSignature && typeof saved.emailSignature === 'object' ? saved.emailSignature : {};
+  const pickSigVal = (key) => {
+    const val = savedSig[key];
+    return (val !== undefined && val !== null && String(val).trim() !== '') ? String(val).trim() : defaultSignature[key];
   };
-  const emailSignature = Object.assign({}, defaultSignature, saved.emailSignature && typeof saved.emailSignature === 'object' ? saved.emailSignature : {});
+  const logoRemoved = Boolean(savedSig.logoRemoved);
+  const emailSignature = {
+    enabled: savedSig.enabled !== false,
+    layout: ['side-by-side', 'stacked', 'minimal'].includes(savedSig.layout) ? savedSig.layout : defaultSignature.layout,
+    accentColor: /^#[0-9a-fA-F]{3,8}$/.test(String(savedSig.accentColor || '')) ? String(savedSig.accentColor) : defaultSignature.accentColor,
+    logoRemoved,
+    logoUrl: logoRemoved ? '' : pickSigVal('logoUrl'),
+    businessName: pickSigVal('businessName'),
+    roleTagline: pickSigVal('roleTagline'),
+    phone: pickSigVal('phone'),
+    supportPhone: pickSigVal('supportPhone'),
+    email: pickSigVal('email'),
+    website: pickSigVal('website'),
+    city: pickSigVal('city'),
+    address: pickSigVal('address')
+  };
 
   return {
     resendApiKey,
@@ -309,6 +320,36 @@ async function getResolvedNotificationConfig() {
   };
 }
 
+function extractCityFromAddress(addr) {
+  const raw = String(addr || '').trim();
+  if (!raw) return 'Mumbai, Maharashtra';
+  if (/\bmumbai\b/i.test(raw)) return 'Mumbai, Maharashtra';
+  if (/\bnavi\s*mumbai\b/i.test(raw)) return 'Navi Mumbai, Maharashtra';
+  if (/\bthane\b/i.test(raw)) return 'Thane, Maharashtra';
+  const parts = raw.split(',').map(p => p.replace(/[–-]\s*\d{6}\b/g, '').replace(/\b\d{6}\b/g, '').trim()).filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join(', ') : (parts[0] || '');
+}
+
+function buildDefaultEmailSignature(publicSettings) {
+  const s = Object.assign({}, DEFAULT_PUBLIC_SETTINGS, publicSettings && typeof publicSettings === 'object' ? publicSettings : {});
+  const address = String(s.registeredAddress || '').trim();
+  return {
+    enabled: true,
+    layout: 'side-by-side',
+    accentColor: '#0879D1',
+    logoRemoved: false,
+    logoUrl: '/fixfly-logo-transparent.png',
+    businessName: String(s.businessName || 'Fixfly Innovations Pvt. Ltd.').trim(),
+    roleTagline: 'We Fix – You Fly',
+    phone: String(s.helplinePhone || '+91 9931354354').trim(),
+    supportPhone: String(s.landlinePhone || '022-6964-7030').trim(),
+    email: String(s.supportEmail || 'info@fixfly.in').trim(),
+    website: 'fixfly.in',
+    city: extractCityFromAddress(address),
+    address
+  };
+}
+
 function escapeSigHtml(v) {
   return String(v == null ? '' : v)
     .replace(/&/g, '&amp;')
@@ -322,20 +363,31 @@ function buildEmailSignatureHtml(sig, baseUrl = 'https://fixfly.in') {
   if (!sig || sig.enabled === false) return '';
   const layout = ['side-by-side', 'stacked', 'minimal'].includes(sig.layout) ? sig.layout : 'side-by-side';
   const color = /^#[0-9a-fA-F]{3,8}$/.test(String(sig.accentColor || '')) ? sig.accentColor : '#0879D1';
-  const rawLogo = String(sig.logoUrl || '').trim();
+  const rawLogo = sig.logoRemoved ? '' : String(sig.logoUrl || '').trim();
   const logoSrc = rawLogo
     ? (/^https?:\/\//i.test(rawLogo) || rawLogo.startsWith('data:') ? rawLogo : `${String(baseUrl || 'https://fixfly.in').replace(/\/+$/, '')}${rawLogo.startsWith('/') ? '' : '/'}${rawLogo}`)
     : '';
   const name = escapeSigHtml(sig.businessName || 'Fixfly Innovations Pvt. Ltd.');
   const role = escapeSigHtml(sig.roleTagline || '');
   const phone = escapeSigHtml(sig.phone || '');
+  const supportPhoneRaw = String(sig.supportPhone || '').trim();
+  const supportPhone = (supportPhoneRaw && supportPhoneRaw !== String(sig.phone || '').trim()) ? escapeSigHtml(supportPhoneRaw) : '';
   const email = escapeSigHtml(sig.email || '');
   const website = escapeSigHtml(sig.website || '');
   const websiteHref = sig.website ? (/^https?:\/\//i.test(sig.website) ? sig.website : `https://${sig.website}`) : '';
-  const address = escapeSigHtml(sig.address || '');
+  const cityRaw = String(sig.city || '').trim();
+  const addrRaw = String(sig.address || '').trim();
+  let locText = addrRaw;
+  if (cityRaw) {
+    const cityToken = cityRaw.split(',')[0].trim();
+    if (!locText) locText = cityRaw;
+    else if (cityToken && !locText.toLowerCase().includes(cityToken.toLowerCase())) locText = `${locText}, ${cityRaw}`;
+  }
+  const address = escapeSigHtml(locText);
 
   const contactBits = [];
   if (phone) contactBits.push(`<span style="color:#334155;">📞 ${phone}</span>`);
+  if (supportPhone) contactBits.push(`<span style="color:#334155;">☎️ Support: ${supportPhone}</span>`);
   if (email) contactBits.push(`<a href="mailto:${email}" style="color:${color};text-decoration:none;">${email}</a>`);
   if (website) contactBits.push(`<a href="${escapeSigHtml(websiteHref)}" style="color:${color};text-decoration:none;">${website}</a>`);
   const contactLine = contactBits.length ? `<div style="font-size:12px;color:#475569;margin-top:4px;line-height:1.5;">${contactBits.join(' &nbsp;|&nbsp; ')}</div>` : '';

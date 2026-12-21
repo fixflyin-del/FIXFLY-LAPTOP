@@ -19,9 +19,13 @@ function readRawBody(req) {
   });
 }
 
+function isUrlLikeSecret(val) {
+  return /^https?:\/\//i.test(String(val || '').trim());
+}
+
 function verifySvixSignature(rawBody, headers, signingSecret) {
   const secretRaw = String(signingSecret || '').trim();
-  if (!secretRaw) return true; // Optional when admin hasn't saved a signing secret yet
+  if (!secretRaw || isUrlLikeSecret(secretRaw)) return true; // Skip when unset or accidentally pasted as a URL
   const svixId = String(headers['svix-id'] || headers['webhook-id'] || '').trim();
   const svixTimestamp = String(headers['svix-timestamp'] || headers['webhook-timestamp'] || '').trim();
   const svixSignature = String(headers['svix-signature'] || headers['webhook-signature'] || '').trim();
@@ -76,8 +80,9 @@ async function fetchFullResendReceivedEmail(emailId, apiKey) {
       headers: { 'Authorization': `Bearer ${apiKey}` }
     });
     if (!resp.ok) return null;
-    const data = await resp.json().catch(() => null);
-    return data && typeof data === 'object' ? data : null;
+    const raw = await resp.json().catch(() => null);
+    if (!raw || typeof raw !== 'object') return null;
+    return (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) ? raw.data : raw;
   } catch (e) {
     return null;
   }
@@ -109,9 +114,13 @@ module.exports = async function handler(req, res) {
 
     const cfg = await getResolvedNotificationConfig();
     if (cfg.resendWebhookSecret) {
-      const valid = verifySvixSignature(rawBody, req.headers || {}, cfg.resendWebhookSecret);
-      if (!valid) {
-        return sendError(res, 401, 'Invalid webhook signature.');
+      if (isUrlLikeSecret(cfg.resendWebhookSecret)) {
+        console.warn('[Fixfly Email Webhook] Ignoring invalid URL stored in resendWebhookSecret. Paste the whsec_... signing secret from Resend Webhooks.');
+      } else {
+        const valid = verifySvixSignature(rawBody, req.headers || {}, cfg.resendWebhookSecret);
+        if (!valid) {
+          return sendError(res, 401, 'Invalid webhook signature.');
+        }
       }
     }
 

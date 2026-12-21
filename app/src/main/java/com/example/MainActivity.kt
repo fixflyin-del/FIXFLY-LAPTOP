@@ -1,14 +1,18 @@
 package com.example
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import androidx.core.content.ContextCompat
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -230,7 +234,19 @@ fun FixflyUserWebViewContainer(
   var webViewInstance by remember { mutableStateOf<WebView?>(null) }
   var canGoBack by remember { mutableStateOf(false) }
   var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+  var pendingGeoOrigin by remember { mutableStateOf<String?>(null) }
+  var pendingGeoCallback by remember { mutableStateOf<GeolocationPermissions.Callback?>(null) }
   var lastLoadedUrl by remember { mutableStateOf("") }
+
+  val locationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions()
+  ) { grants ->
+    val allowed = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    pendingGeoCallback?.invoke(pendingGeoOrigin, allowed, false)
+    pendingGeoOrigin = null
+    pendingGeoCallback = null
+  }
 
   // Zero-permission Android Photo Picker (up to 2 images for warranty claims)
   val singlePhotoPickerLauncher = rememberLauncherForActivityResult(
@@ -327,9 +343,22 @@ fun FixflyUserWebViewContainer(
         webChromeClient = object : WebChromeClient() {
           override fun onGeolocationPermissionsShowPrompt(
             origin: String?,
-            callback: android.webkit.GeolocationPermissions.Callback?
+            callback: GeolocationPermissions.Callback?
           ) {
-            callback?.invoke(origin, true, false)
+            val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (hasFine || hasCoarse) {
+              callback?.invoke(origin, true, false)
+            } else {
+              pendingGeoOrigin = origin
+              pendingGeoCallback = callback
+              locationPermissionLauncher.launch(
+                arrayOf(
+                  Manifest.permission.ACCESS_FINE_LOCATION,
+                  Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+              )
+            }
           }
 
           override fun onShowFileChooser(

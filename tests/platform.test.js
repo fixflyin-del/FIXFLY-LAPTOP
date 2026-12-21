@@ -4908,10 +4908,92 @@ test('53. Shop keeps only live Thermal Paste product (no demo items) and My Book
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
 });
 
+test('54. Minimal Email Settings (1 unified webhook + URL-secret guard), merged Products & Software tab, single-line Shop tabs with icons & GPS auto-fill on Book Now', async () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const webhookJs = fs.readFileSync(path.join(ROOT, 'api', 'email-webhook.js'), 'utf8');
+  const mainKt = fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'java', 'com', 'example', 'MainActivity.kt'), 'utf8');
 
+  // 1) Minimal Email Settings + single Resend webhook + reject URL pasted as signing secret
+  assert.ok(adminJs.includes('Single Resend Webhook URL') && adminJs.includes('int-single-webhook'), 'Email Settings must show one unified webhook URL');
+  assert.equal(adminJs.includes('int-outbound-webhook'), false, 'Duplicate outbound webhook input must be removed from minimal Email Settings');
+  assert.equal(adminJs.includes('int-smtp-host'), false, 'Cluttered SMTP fallback card must be removed from minimal Email Settings');
+  assert.ok(adminJs.includes('clearInvalidWebhookSecret') && webhookJs.includes('isUrlLikeSecret'), 'URL-in-secret guard & 1-click clear must exist');
 
+  const badSecretRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_integrations', integrations: { resendWebhookSecret: 'https://fixfly.in/api/email-webhook' } }
+  });
+  assert.equal(badSecretRes.status, 400, 'Saving a URL as resendWebhookSecret must be rejected with 400');
 
+  const sGet = await reqJson('/api/admin?view=settings', { token: adminToken });
+  assert.equal(sGet.status, 200);
+  assert.ok(sGet.data.integrationConfig.resendWebhookUrl.includes('/api/email-webhook'), 'Settings must return unified resendWebhookUrl');
 
+  // 2) Merged Products & Software sidebar tab + safe 2-step Cloudinary image retry (no Ryzen fallback overwrite)
+  assert.ok(adminJs.includes("label: 'Products & Software'") && !adminJs.includes("id: 'cms:software'"), 'Products & Software must be merged into one sidebar tab');
+  assert.ok(adminHtml.includes("sessionStorage.getItem('fixfly_admin_token') || localStorage.getItem('fixfly_admin_token')"), 'admin.html must check both sessionStorage & localStorage for admin token');
+  assert.ok(indexHtml.includes('data-raw-src=') && indexHtml.includes('neutralPlaceholderSvg'), 'Shop product cards must retry raw image URL and never overwrite with Ryzen CPU photo');
 
+  // 3) Shop single-line 3-column category tabs with icons
+  assert.ok(indexHtml.includes('grid grid-cols-3') && indexHtml.includes('id="shop-filter-pills"'), 'Shop filter pills must use 3-column single-line grid');
+  assert.ok(indexHtml.includes('<span>All</span>') && indexHtml.includes('<span>Hardware</span>') && indexHtml.includes('<span>Software</span>'), 'Shop tabs must use concise single-line labels with icons');
 
+  // 4) Book Now GPS auto-fetch for Address, City, Pincode + Android runtime location permissions
+  assert.ok(indexHtml.includes('id="modal-cust-city"') && indexHtml.includes('id="modal-cust-pincode"') && indexHtml.includes('id="hero-cust-city"') && indexHtml.includes('id="hero-cust-pincode"'), 'Booking forms must include City and Pincode fields');
+  assert.ok(appJs.includes('async function autoDetectBookingLocation(') && appJs.includes("autoDetectBookingLocation('modal', { force: false })"), 'openBookingModal must auto-fetch exact GPS location');
+  assert.ok(appJs.includes('nominatim.openstreetmap.org/reverse') && appJs.includes('api.bigdatacloud.net/data/reverse-geocode-client'), 'Reverse geocoding must include dual-provider fallback');
+  assert.ok(mainKt.includes('locationPermissionLauncher') && mainKt.includes('Manifest.permission.ACCESS_FINE_LOCATION'), 'Android WebView must request runtime location permissions');
+});test('55. Email Signature auto-fills tagline, city, full address, support number, phone, email, website & logo from Business Information and stays editable', async () => {
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminJs.includes('buildDefaultSignatureFromBusinessInfo') && adminJs.includes('resetSigFromBusinessInfo'), 'Admin UI must include Business Info auto-fill helpers and reset button');
+  assert.ok(adminJs.includes('id="sig-field-supportPhone"') && adminJs.includes('id="sig-field-city"') && adminJs.includes('id="sig-field-address"'), 'Email Signature form must include Support Number, City & Full Address inputs');
 
+  // Save a signature with blank fields — backend must auto-fill from Business Information
+  const blankSave = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_email_signature',
+      signature: { enabled: true, layout: 'side-by-side', businessName: '', roleTagline: '', phone: '', supportPhone: '', email: '', website: '', city: '', address: '', logoUrl: '', logoRemoved: false }
+    }
+  });
+  assert.equal(blankSave.status, 200);
+  const sig = blankSave.data.emailSignature;
+  assert.equal(sig.businessName, 'Fixfly Innovations Pvt. Ltd.');
+  assert.equal(sig.roleTagline, 'We Fix – You Fly');
+  assert.equal(sig.phone, '+91 9931354354');
+  assert.equal(sig.supportPhone, '022-6964-7030');
+  assert.equal(sig.email, 'info@fixfly.in');
+  assert.equal(sig.website, 'fixfly.in');
+  assert.ok(sig.city.includes('Mumbai'), 'City must auto-derive from Business Address');
+  assert.ok(sig.address.includes('Antop Hill') || sig.address.includes('Mumbai'), 'Full address must auto-fill from Business Settings');
+  assert.equal(sig.logoUrl, '/fixfly-logo-transparent.png');
+
+  // Admin edits custom values — overrides must stick while untouched fields keep defaults
+  const editSave = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_email_signature',
+      signature: { enabled: true, layout: 'stacked', roleTagline: 'Fast Doorstep IT Support', supportPhone: '022-9999-8888', logoRemoved: true }
+    }
+  });
+  assert.equal(editSave.status, 200);
+  const edited = editSave.data.emailSignature;
+  assert.equal(edited.roleTagline, 'Fast Doorstep IT Support');
+  assert.equal(edited.supportPhone, '022-9999-8888');
+  assert.equal(edited.logoRemoved, true);
+  assert.equal(edited.logoUrl, '');
+  assert.equal(edited.businessName, 'Fixfly Innovations Pvt. Ltd.');
+
+  // Reset back to default Business Info
+  await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_email_signature', signature: { enabled: true, layout: 'side-by-side', logoRemoved: false } }
+  });
+});

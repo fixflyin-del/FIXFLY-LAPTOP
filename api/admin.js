@@ -562,7 +562,12 @@ module.exports = async function handler(req, res) {
             resendApiKeySource: resendFromEnv ? 'env' : (savedSecrets && savedSecrets.resendApiKey ? 'firestore' : ''),
             hasResendWebhookSecret: Boolean(cfg.resendWebhookSecret),
             resendWebhookSecretMasked: maskSecretPreview(cfg.resendWebhookSecret),
+            resendWebhookSecretInvalid: /^https?:\/\//i.test(String(cfg.resendWebhookSecret || '').trim()),
             resendWebhookSecretSource: resendWebhookFromEnv ? 'env' : (savedSecrets && savedSecrets.resendWebhookSecret ? 'firestore' : ''),
+            resendWebhookUrl: cfg.resendInboundWebhookUrl && !/\?type=/.test(cfg.resendInboundWebhookUrl)
+              ? cfg.resendInboundWebhookUrl
+              : `${baseOrigin}/api/email-webhook`,
+            defaultWebhookUrl: `${baseOrigin}/api/email-webhook`,
             resendInboundWebhookUrl: cfg.resendInboundWebhookUrl || `${baseOrigin}/api/email-webhook?type=inbound`,
             resendOutboundWebhookUrl: cfg.resendOutboundWebhookUrl || `${baseOrigin}/api/email-webhook?type=outbound`,
             defaultInboundWebhookUrl: `${baseOrigin}/api/email-webhook?type=inbound`,
@@ -1130,8 +1135,21 @@ module.exports = async function handler(req, res) {
             if (val) patch[key] = val;
           }
         };
+        if (incoming.resendWebhookSecret !== undefined && incoming.resendWebhookSecret !== null) {
+          const whVal = String(incoming.resendWebhookSecret).trim();
+          if (whVal && /^https?:\/\//i.test(whVal)) {
+            return sendError(res, 400, 'Invalid Webhook Signing Secret: paste the whsec_... key from Resend → Webhooks, not a URL.');
+          }
+          if (whVal) patch.resendWebhookSecret = whVal;
+        }
         setSecret('resendApiKey');
-        setSecret('resendWebhookSecret');
+        if (incoming.resendWebhookUrl !== undefined && incoming.resendWebhookUrl !== null) {
+          const u = String(incoming.resendWebhookUrl).trim();
+          if (u) {
+            patch.resendInboundWebhookUrl = u;
+            patch.resendOutboundWebhookUrl = u;
+          }
+        }
         setStr('resendInboundWebhookUrl');
         setStr('resendOutboundWebhookUrl');
         setStr('smtpHost');
@@ -1155,13 +1173,16 @@ module.exports = async function handler(req, res) {
             enabled: s.enabled !== false,
             layout: ['side-by-side', 'stacked', 'minimal'].includes(s.layout) ? s.layout : 'side-by-side',
             accentColor: /^#[0-9a-fA-F]{3,8}$/.test(String(s.accentColor || '')) ? String(s.accentColor) : '#0879D1',
-            logoUrl: String(s.logoUrl || '').trim().slice(0, 500),
+            logoRemoved: Boolean(s.logoRemoved),
+            logoUrl: s.logoRemoved ? '' : String(s.logoUrl || '').trim().slice(0, 500),
             businessName: String(s.businessName || '').trim().slice(0, 120),
             roleTagline: String(s.roleTagline || '').trim().slice(0, 120),
             phone: String(s.phone || '').trim().slice(0, 60),
+            supportPhone: String(s.supportPhone || '').trim().slice(0, 60),
             email: String(s.email || '').trim().slice(0, 120),
             website: String(s.website || '').trim().slice(0, 120),
-            address: String(s.address || '').trim().slice(0, 160)
+            city: String(s.city || '').trim().slice(0, 100),
+            address: String(s.address || '').trim().slice(0, 260)
           };
         }
 
@@ -1189,6 +1210,7 @@ module.exports = async function handler(req, res) {
           resendApiKeyMasked: maskSecretPreview(cfg.resendApiKey),
           hasResendWebhookSecret: Boolean(cfg.resendWebhookSecret),
           resendWebhookSecretMasked: maskSecretPreview(cfg.resendWebhookSecret),
+          resendWebhookSecretInvalid: /^https?:\/\//i.test(String(cfg.resendWebhookSecret || '').trim()),
           emailSignature: cfg.emailSignature,
           hasSmtpPass: Boolean(cfg.smtpPass),
           smtpPassMasked: maskSecretPreview(cfg.smtpPass),
@@ -1201,22 +1223,31 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      if (action === 'clear_invalid_webhook_secret') {
+        await db.saveIntegrationSecrets({ resendWebhookSecret: '' });
+        return sendJson(res, 200, { ok: true });
+      }
+
       if (action === 'save_email_signature') {
         const s = body.signature && typeof body.signature === 'object' ? body.signature : body;
         const emailSignature = {
           enabled: s.enabled !== false,
           layout: ['side-by-side', 'stacked', 'minimal'].includes(s.layout) ? s.layout : 'side-by-side',
           accentColor: /^#[0-9a-fA-F]{3,8}$/.test(String(s.accentColor || '')) ? String(s.accentColor) : '#0879D1',
-          logoUrl: String(s.logoUrl || '').trim().slice(0, 500),
+          logoRemoved: Boolean(s.logoRemoved),
+          logoUrl: s.logoRemoved ? '' : String(s.logoUrl || '').trim().slice(0, 500),
           businessName: String(s.businessName || '').trim().slice(0, 120),
           roleTagline: String(s.roleTagline || '').trim().slice(0, 120),
           phone: String(s.phone || '').trim().slice(0, 60),
+          supportPhone: String(s.supportPhone || '').trim().slice(0, 60),
           email: String(s.email || '').trim().slice(0, 120),
           website: String(s.website || '').trim().slice(0, 120),
-          address: String(s.address || '').trim().slice(0, 160)
+          city: String(s.city || '').trim().slice(0, 100),
+          address: String(s.address || '').trim().slice(0, 260)
         };
         await db.saveIntegrationSecrets({ emailSignature });
-        return sendJson(res, 200, { ok: true, emailSignature });
+        const resolved = await getResolvedNotificationConfig();
+        return sendJson(res, 200, { ok: true, emailSignature: resolved.emailSignature });
       }
 
       if (action === 'send_email') {
@@ -1342,12 +1373,14 @@ module.exports = async function handler(req, res) {
         }
         let importedSent = 0;
         let importedReceived = 0;
+        let sentError = '';
+        let inboundError = '';
         const headers = { 'Authorization': `Bearer ${cfg.resendApiKey}` };
 
         try {
           const sentResp = await fetch('https://api.resend.com/emails?limit=50', { headers });
+          const sentData = await sentResp.json().catch(() => ({}));
           if (sentResp.ok) {
-            const sentData = await sentResp.json().catch(() => ({}));
             const list = Array.isArray(sentData.data) ? sentData.data : [];
             for (const item of list) {
               if (!item || !item.id) continue;
@@ -1371,20 +1404,41 @@ module.exports = async function handler(req, res) {
               }, true);
               importedSent += 1;
             }
+          } else {
+            sentError = String(sentData.message || sentData.error || (`Resend Sent HTTP ${sentResp.status}`));
           }
-        } catch (e) {}
+        } catch (e) {
+          sentError = String((e && e.message) || 'Failed to reach Resend sent API');
+        }
 
         try {
           const recResp = await fetch('https://api.resend.com/emails/receiving?limit=50', { headers });
+          const recData = await recResp.json().catch(() => ({}));
           if (recResp.ok) {
-            const recData = await recResp.json().catch(() => ({}));
             const list = Array.isArray(recData.data) ? recData.data : [];
             for (const item of list) {
               if (!item || !item.id) continue;
               const docId = `in_${String(item.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
               const existing = await db.getDoc('mailMessages', docId);
-              if (existing) continue;
-              const fromRaw = Array.isArray(item.from) ? item.from[0] : String(item.from || '');
+              if (existing && (existing.html || existing.text)) continue;
+
+              let fullItem = item;
+              if (!fullItem.html && !fullItem.text) {
+                try {
+                  const detailResp = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(item.id)}`, { headers });
+                  if (detailResp.ok) {
+                    const detailRaw = await detailResp.json().catch(() => null);
+                    const detail = (detailRaw && detailRaw.data && typeof detailRaw.data === 'object') ? detailRaw.data : detailRaw;
+                    if (detail && typeof detail === 'object') fullItem = Object.assign({}, item, detail);
+                  }
+                } catch (e) {}
+              }
+
+              const fromRaw = Array.isArray(fullItem.from) ? fullItem.from[0] : String(fullItem.from || '');
+              const textBody = String(fullItem.text || '').trim();
+              const htmlBody = String(fullItem.html || '').trim();
+              const plainSnippet = (textBody || htmlBody.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 180);
+
               await db.setDoc('mailMessages', docId, {
                 id: docId,
                 providerMessageId: item.id,
@@ -1393,25 +1447,29 @@ module.exports = async function handler(req, res) {
                 from: fromRaw,
                 fromName: fromRaw.split('<')[0].replace(/"/g, '').trim() || fromRaw.split('@')[0] || 'Sender',
                 fromEmail: (fromRaw.match(/<([^>]+)>/) || [null, fromRaw])[1] || fromRaw,
-                to: Array.isArray(item.to) ? item.to.join(', ') : String(item.to || 'info@fixfly.in'),
-                subject: String(item.subject || '(No Subject)'),
-                snippet: 'Open email to view full content',
-                text: String(item.text || ''),
-                html: String(item.html || ''),
-                read: false,
-                starred: false,
+                to: Array.isArray(fullItem.to) ? fullItem.to.join(', ') : String(fullItem.to || 'info@fixfly.in'),
+                subject: String(fullItem.subject || '(No Subject)'),
+                snippet: plainSnippet || 'Open email to view full content',
+                text: textBody,
+                html: htmlBody,
+                read: existing ? Boolean(existing.read) : false,
+                starred: existing ? Boolean(existing.starred) : false,
                 deliveryStatus: 'received',
-                receivedAt: item.created_at || now,
-                createdAt: item.created_at || now,
+                receivedAt: fullItem.created_at || now,
+                createdAt: fullItem.created_at || now,
                 updatedAt: now
               }, true);
               importedReceived += 1;
             }
+          } else {
+            inboundError = String(recData.message || recData.error || (`Resend Receiving HTTP ${recResp.status} (use a Full Access API key)`));
           }
-        } catch (e) {}
+        } catch (e) {
+          inboundError = String((e && e.message) || 'Failed to reach Resend receiving API');
+        }
 
         if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
-        return sendJson(res, 200, { ok: true, importedSent, importedReceived });
+        return sendJson(res, 200, { ok: true, importedSent, importedReceived, sentError, inboundError });
       }
 
       if (action === 'test_firestore') {
