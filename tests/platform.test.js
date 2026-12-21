@@ -1819,8 +1819,8 @@ test('27. Admin permanent delete (task, payment, user), one-time 9090 PIN lock &
   assert.ok(adminJs.includes("action: 'delete_booking'") && adminJs.includes("action: 'delete_payment'") && adminJs.includes("action: 'delete_customer'"), 'fixfly-admin.js must wire permanent delete for tasks, payments, and customers');
 
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
-  assert.ok(adminHtml.includes('id="admin-pin-gate"') && adminHtml.includes("REQUIRED_PIN = '9090'"), 'admin.html must enforce one-time 9090 PIN lock');
-  assert.ok(adminHtml.includes('fixfly_admin_pin_verified_v1') && adminHtml.includes('max-age=315360000'), 'admin.html PIN unlock must persist permanently via localStorage and 10-year cookie');
+  assert.ok(adminHtml.includes('id="admin-pin-gate"') && adminHtml.includes("REQUIRED_PIN = '9090'"), 'admin.html must enforce 9090 PIN lock');
+  assert.ok(adminHtml.includes('fixfly_admin_pin_session_v2') && adminHtml.includes('clearLegacyPermanentUnlock'), 'admin.html PIN unlock must use sessionStorage and purge legacy permanent bypass');
 
   // 3) Transparent Fixfly logo PNG exists with RGBA alpha channel across Web, public/, and Android APK assets
   for (const relLogo of ['fixfly-logo-transparent.png', path.join('public', 'fixfly-logo-transparent.png'), path.join('app', 'src', 'main', 'assets', 'fixfly-logo-transparent.png')]) {
@@ -5058,6 +5058,11 @@ test('56. Admin Login PIN (default 9090), server-side verification, Settings Sec
     body: { action: 'change_admin_pin', currentPin: '482912', newPin: '9090', confirmPin: '9090' }
   });
   assert.equal(reset.status, 200);
+
+  // 5) Verify header Lock button, sidebar Lock item & session-scoped PIN gate in synced admin assets
+  assert.ok(adminHtml.includes('id="admin-header-lock-btn"'), 'Admin header must expose a visible Lock button');
+  assert.ok(adminHtml.includes('fixfly_admin_pin_session_v2') && adminHtml.includes('clearLegacyPermanentUnlock'), 'Admin PIN gate must show on new sessions and clear legacy permanent bypass');
+  assert.ok(adminJs.includes("id: 'lock-panel'") && adminJs.includes('Lock Panel (PIN)'), 'Admin sidebar/drawer must include Lock Panel (PIN)');
 });
 
 test('57. Google Maps API Key in Admin Settings, secure server-side reverse_geocode proxy & accurate Indian address/pincode parsing', async () => {

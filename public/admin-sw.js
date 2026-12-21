@@ -1,5 +1,5 @@
 /* Fixfly Admin Desktop PWA & Background Notification Service Worker */
-const ADMIN_SHELL_CACHE = 'fixfly-admin-shell-v2';
+const ADMIN_SHELL_CACHE = 'fixfly-admin-shell-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

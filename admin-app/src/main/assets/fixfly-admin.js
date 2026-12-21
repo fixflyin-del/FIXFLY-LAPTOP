@@ -1705,6 +1705,12 @@
           label: 'Settings',
           action: "FixflyAdmin.switchOpsTab('settings')",
           icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>'
+        },
+        {
+          id: 'lock-panel',
+          label: 'Lock Panel (PIN)',
+          action: "FixflyAdmin.lockAdminPanel()",
+          icon: '<svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>'
         }
       ]
     }
@@ -6093,6 +6099,7 @@
       window.lockAdminPanel();
       return;
     }
+    try { sessionStorage.removeItem('fixfly_admin_pin_session_v2'); } catch (e) {}
     try { localStorage.removeItem('fixfly_admin_pin_verified_v1'); } catch (e) {}
     try { document.cookie = 'fixfly_admin_pin_ok=; path=/; max-age=0; SameSite=Lax'; } catch (e) {}
     window.location.reload();

@@ -158,42 +158,50 @@
   </div>
   <script>
     (function() {
-      var PIN_KEY = 'fixfly_admin_pin_verified_v1';
+      var SESSION_PIN_KEY = 'fixfly_admin_pin_session_v2';
+      var LEGACY_PIN_KEY = 'fixfly_admin_pin_verified_v1';
       var PIN_VER_KEY = 'fixfly_admin_pin_ver';
       var PIN_LEN_KEY = 'fixfly_admin_pin_len';
-      var COOKIE_NAME = 'fixfly_admin_pin_ok';
+      var LEGACY_COOKIE_NAME = 'fixfly_admin_pin_ok';
       var REQUIRED_PIN = '9090';
       var gate = document.getElementById('admin-pin-gate');
 
+      function clearLegacyPermanentUnlock() {
+        try { if (window.localStorage) localStorage.removeItem(LEGACY_PIN_KEY); } catch (e) {}
+        try { document.cookie = LEGACY_COOKIE_NAME + '=; path=/; max-age=0; SameSite=Lax'; } catch (e) {}
+      }
+
       window.lockAdminPanel = function() {
-        try { if (window.localStorage) localStorage.removeItem(PIN_KEY); } catch (e) {}
-        try { document.cookie = COOKIE_NAME + '=; path=/; max-age=0; SameSite=Lax'; } catch (e) {}
+        try { if (window.sessionStorage) sessionStorage.removeItem(SESSION_PIN_KEY); } catch (e) {}
+        clearLegacyPermanentUnlock();
         try { window.location.reload(); } catch (e) {}
       };
 
+      // Always purge old permanent 10-year unlock bypass so Admin PIN login is actually shown
+      clearLegacyPermanentUnlock();
+
       if (!gate) return;
 
-      function hasUnlockCookie() {
-        try { return /(?:^|;\s*)fixfly_admin_pin_ok=1(?:;|$)/.test(document.cookie || ''); } catch (e) { return false; }
+      function hasSessionUnlock() {
+        try { return window.sessionStorage && sessionStorage.getItem(SESSION_PIN_KEY) === 'true'; } catch (e) { return false; }
       }
-      function hasUnlockStorage() {
-        try { return window.localStorage && localStorage.getItem(PIN_KEY) === 'true'; } catch (e) { return false; }
-      }
-      function persistPermanentUnlock(meta) {
+      function persistSessionUnlock(meta) {
+        try {
+          if (window.sessionStorage) {
+            sessionStorage.setItem(SESSION_PIN_KEY, 'true');
+            if (meta && meta.token) sessionStorage.setItem('fixfly_admin_token', String(meta.token));
+          }
+        } catch (e) {}
         try {
           if (window.localStorage) {
-            localStorage.setItem(PIN_KEY, 'true');
             if (meta && meta.pinVersion) localStorage.setItem(PIN_VER_KEY, String(meta.pinVersion));
             if (meta && meta.pinLength) localStorage.setItem(PIN_LEN_KEY, String(meta.pinLength));
             if (meta && meta.token) localStorage.setItem('fixfly_admin_token', String(meta.token));
           }
         } catch (e) {}
-        try { if (meta && meta.token && window.sessionStorage) sessionStorage.setItem('fixfly_admin_token', String(meta.token)); } catch (e) {}
-        try { document.cookie = COOKIE_NAME + '=1; path=/; max-age=315360000; SameSite=Lax'; } catch (e) {}
       }
 
-      if (hasUnlockStorage() || hasUnlockCookie()) {
-        persistPermanentUnlock();
+      if (hasSessionUnlock()) {
         gate.style.display = 'none';
         if (gate.parentNode) gate.parentNode.removeChild(gate);
         return;
@@ -229,7 +237,7 @@
       }
 
       function unlockAndHide(meta) {
-        persistPermanentUnlock(meta);
+        persistSessionUnlock(meta);
         if (errEl) errEl.classList.add('hidden');
         gate.style.opacity = '0';
         gate.style.pointerEvents = 'none';
@@ -251,6 +259,7 @@
 
         fetch('/api/auth', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json', 'X-Fixfly-Admin': '1' },
           body: JSON.stringify({ action: 'admin_verify_pin', pin: digits })
         })
@@ -293,10 +302,12 @@
         });
       }
       if (input) {
+        var hasExplicitSavedLen = false;
+        try { hasExplicitSavedLen = Boolean(localStorage.getItem(PIN_LEN_KEY)); } catch (e) {}
         input.addEventListener('input', function() {
           this.value = this.value.replace(/\D/g, '').slice(0, 6);
           if (errEl) errEl.classList.add('hidden');
-          if (this.value.length === savedLen && !busy) {
+          if (hasExplicitSavedLen && this.value.length === savedLen && !busy) {
             tryUnlock();
           }
         });
@@ -337,6 +348,11 @@
         <button type="button" id="admin-header-pwa-btn" onclick="FixflyAdmin.triggerPwaInstall()" title="Install PC Desktop Software (PWA)" class="hidden md:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-100 hover:text-white text-xs font-extrabold transition active:scale-95 cursor-pointer flex-shrink-0">
           <svg class="w-4 h-4 text-brandSky flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
           <span id="admin-header-pwa-label">Install PC App</span>
+        </button>
+
+        <button type="button" id="admin-header-lock-btn" onclick="window.lockAdminPanel && window.lockAdminPanel()" title="Lock Admin Panel (PIN Login)" aria-label="Lock Admin Panel" class="h-10 px-2.5 sm:px-3 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-100 hover:text-white rounded-2xl transition active:scale-95 cursor-pointer inline-flex items-center gap-1.5 flex-shrink-0">
+          <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.1" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+          <span class="hidden sm:inline text-xs font-extrabold">Lock</span>
         </button>
 
         <button type="button" id="admin-header-earning-btn" onclick="FixflyAdmin.switchOpsTab('payment')" title="Earning Wallet (All Completed Tasks minus Expenses) — Tap to open Payments & Profit" class="h-10 px-3 sm:px-3.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-white rounded-2xl transition active:scale-95 cursor-pointer inline-flex items-center gap-2 flex-shrink-0">
