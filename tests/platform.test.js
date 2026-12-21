@@ -5115,4 +5115,75 @@ test('57. Google Maps API Key in Admin Settings, secure server-side reverse_geoc
   assert.equal(cleared.status, 200);
 });
 
+test('58. Individual service SEO URLs (/services/<seoSlug>) work for static and dynamic services, SSR, sitemap, and admin', async () => {
+  // 1) Static core service SSR
+  const res1 = await fetch(`${baseUrl}/services/laptop-repair`);
+  assert.equal(res1.status, 200);
+  const html1 = await res1.text();
+  assert.ok(html1.includes('Laptop Repair &amp; Diagnostics'), 'SSR body must include service title');
+  assert.ok(html1.includes('<link rel="canonical" href="https://fixfly.in/services/laptop-repair">'), 'Canonical URL must match service SEO URL');
+  assert.ok(html1.includes('<meta name="robots" content="index, follow">'), 'Service page must be indexable');
+  assert.ok(html1.includes('"@type":"Service"') && html1.includes('"@type":"BreadcrumbList"'), 'JSON-LD must include Service and BreadcrumbList');
+  assert.ok(html1.includes('id="view-service-detail" class="spa-view block'), 'Service detail view must be visible in SSR HTML');
 
+  // 2) Dynamic service saved in DB via Admin API immediately gets working SEO URL
+  const customSlug = 'laptop-screen-replacement-test';
+  const saved = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'save_service',
+      title: 'Laptop Screen Replacement Test',
+      category: 'laptop',
+      rate: '₹2,999',
+      description: 'Doorstep laptop LCD and LED display replacement.',
+      inclusions: ['Display testing', 'Same-day visit'],
+      imageUrl: 'https://example.com/screen.jpg',
+      imageAlt: 'Laptop screen replacement doorstep technician',
+      seoTitle: 'Laptop Screen Replacement in Mumbai',
+      seoSlug: customSlug,
+      metaTitle: 'Laptop Screen Replacement Mumbai | Fixfly',
+      metaDescription: 'Fast doorstep laptop screen replacement with warranty in Mumbai.',
+      seoUrl: `https://fixfly.in/services/${customSlug}`,
+      active: true
+    }
+  });
+  assert.equal(saved.status, 200);
+  const createdId = saved.data.service.id;
+
+  const dynRes = await fetch(`${baseUrl}/services/${customSlug}`);
+  assert.equal(dynRes.status, 200);
+  const dynHtml = await dynRes.text();
+  assert.ok(dynHtml.includes('<title>Laptop Screen Replacement Mumbai | Fixfly</title>'), 'Dynamic service must serve custom metaTitle');
+  assert.ok(dynHtml.includes('Fast doorstep laptop screen replacement with warranty in Mumbai.'), 'Dynamic service must serve custom metaDescription');
+  assert.ok(dynHtml.includes(`https://fixfly.in/services/${customSlug}`), 'Dynamic service must include canonical seoUrl');
+  assert.ok(dynHtml.includes('alt="Laptop screen replacement doorstep technician"'), 'Dynamic service must render custom imageAlt');
+  assert.ok(dynHtml.includes('content="https://example.com/screen.jpg"'), 'Dynamic service must set og:image');
+
+  // 3) Unknown service returns 404 with noindex
+  const missing = await fetch(`${baseUrl}/services/non-existent-service-xyz-999`);
+  assert.equal(missing.status, 404);
+  const missingHtml = await missing.text();
+  assert.ok(missingHtml.includes('noindex, follow'));
+
+  // Cleanup created dynamic test service
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_service', id: createdId } });
+
+  // 4) Config, sitemap, pre-rendered HTML, client router & admin checks
+  const sitemapXml = fs.readFileSync(path.join(process.cwd(), 'sitemap.xml'), 'utf8');
+  assert.ok(sitemapXml.includes('<loc>https://fixfly.in/services/laptop-repair</loc>'));
+  assert.ok(sitemapXml.includes('<loc>https://fixfly.in/services/macbook-repair</loc>'));
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'services', 'laptop-repair.html')));
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'services', 'laptop-repair', 'index.html')));
+
+  const vercelJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'vercel.json'), 'utf8'));
+  assert.ok(vercelJson.functions['api/*.js'].includeFiles.includes('index.html'));
+  assert.ok(vercelJson.rewrites.some(r => r.source === '/services/:slug' && r.destination.includes('service-page')));
+
+  const indexHtml = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('function openServicePage('));
+  assert.ok(indexHtml.includes("pathLower.startsWith('services/')"));
+
+  const adminJs = fs.readFileSync(path.join(process.cwd(), 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminJs.includes('Open live service SEO page') && adminJs.includes('FixflyAdmin.copyText'));
+});

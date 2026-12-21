@@ -4350,7 +4350,16 @@
                         <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-200 text-slate-600">${esc(s.category)}</span>
                         ${hasSeo ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">SEO ✓</span>` : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800">SEO Pending</span>`}
                       </div>
-                      <div class="text-[10px] text-slate-400 font-mono truncate mt-0.5">${esc(s.seoUrl || ('/services/' + (s.seoSlug || s.id)))}</div>
+                      ${(() => {
+                        const rawSlug = String(s.seoSlug || s.id || '').trim().replace(/^\/+|\/+$/g, '');
+                        const fullUrl = s.seoUrl && /^https?:\/\//i.test(String(s.seoUrl).trim())
+                          ? String(s.seoUrl).trim()
+                          : ('https://fixfly.in/services/' + rawSlug);
+                        return `<div class="flex items-center gap-1.5 mt-1 min-w-0">
+                          <a href="${esc(fullUrl)}" target="_blank" rel="noopener" class="text-[10px] text-brandBlue hover:underline font-mono truncate flex-1" title="Open live service SEO page">${esc(fullUrl)} ↗</a>
+                          <button type="button" onclick="event.stopPropagation(); FixflyAdmin.copyText('${esc(fullUrl)}')" class="px-1.5 py-0.5 rounded bg-white hover:bg-blue-50 border border-slate-200 text-[9px] font-bold text-slate-600 cursor-pointer flex-shrink-0">Copy</button>
+                        </div>`;
+                      })()}
                     </div>
                   </div>
                   <div class="flex items-center gap-1.5 pt-2 border-t border-slate-200/80">

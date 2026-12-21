@@ -6,7 +6,7 @@
   "functions": {
     "api/*.js": {
       "maxDuration": 30,
-      "includeFiles": "{data/**,migrated_blogs.json}"
+      "includeFiles": "{data/**,migrated_blogs.json,index.html}"
     }
   },
   "rewrites": [
@@ -51,6 +51,8 @@
     { "source": "/v/:code", "destination": "/api/router?__route=vendor-track&code=:code" },
     { "source": "/v/:code/(.*)", "destination": "/api/router?__route=vendor-track&code=:code" },
     { "source": "/v", "destination": "/vendor.html" },
+    { "source": "/services/:slug", "destination": "/api/router?__route=service-page&slug=:slug" },
+    { "source": "/services/:slug/", "destination": "/api/router?__route=service-page&slug=:slug" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
@@ -109,6 +111,7 @@
     { "source": "/my-bookings", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/my-bookings.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
     { "source": "/t/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
-    { "source": "/v/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] }
+    { "source": "/v/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }] },
+    { "source": "/services/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, s-maxage=60, stale-while-revalidate=300" }] }
   ]
 }

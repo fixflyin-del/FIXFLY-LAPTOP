@@ -465,6 +465,17 @@ function handleRequest(req, res) {
     });
   }
 
+  // Dedicated dynamic SSR pages for every service SEO URL (/services/<slug>)
+  if (req.method === 'GET' && /^\/services\/[^/?#]+/i.test(urlPath) && !/\.(js|css|json|png|jpe?g|svg|webp|ico|xml|txt)$/i.test(urlPath)) {
+    const servicePageHandler = require('./api/service-page');
+    return Promise.resolve(servicePageHandler(req, res)).catch(err => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Internal Server Error');
+      }
+    });
+  }
+
   // Clean static route aliases
   if (urlPath === '/' || urlPath === '') urlPath = '/index.html';
   if (urlPath === '/admin' || urlPath === '/admin/') urlPath = '/admin.html';

@@ -75,6 +75,7 @@ const HANDLERS = {
   'email-webhook': require('./email-webhook'),
   blogs: require('./blogs'),
   vendor: require('./vendor'),
+  'service-page': require('./service-page'),
   track: handleShortTrackRedirect,
   'vendor-track': handleShortVendorTrackRedirect
 };
@@ -92,6 +93,7 @@ module.exports = async function routerHandler(req, res) {
     const pathname = String(req.url || '/').split('?')[0].toLowerCase();
     if (pathname.startsWith('/t/')) routeKey = 'track';
     else if (pathname.startsWith('/v/')) routeKey = 'vendor-track';
+    else if (pathname.startsWith('/services/')) routeKey = 'service-page';
     else if (pathname.startsWith('/api/blogs')) routeKey = 'blogs';
     else {
       const m = pathname.match(/^\/api\/([a-z0-9-]+)/);
