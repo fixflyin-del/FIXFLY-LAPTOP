@@ -6,6 +6,7 @@ const storage = require('./_lib/storage');
 const { WARRANTY_OPTIONS, normalizePhone, normalizeEmail, getFirebaseWebConfig } = require('./_lib/config');
 const { sendJson, sendError, readJsonBody, parseQuery } = require('./_lib/http');
 const { dispatchEmail } = require('./_lib/notifications');
+const { reverseGeocodeWithGoogleMaps } = require('./_lib/google-maps');
 
 module.exports = async function handler(req, res) {
   try {
@@ -47,6 +48,11 @@ module.exports = async function handler(req, res) {
         folder,
         signature
       });
+    }
+
+    if (req.method === 'GET' && String(q.view || '').toLowerCase() === 'reverse_geocode') {
+      const result = await reverseGeocodeWithGoogleMaps(q.lat, q.lng);
+      return sendJson(res, 200, result, { cacheControl: 'no-store' });
     }
 
     if (req.method === 'GET') {

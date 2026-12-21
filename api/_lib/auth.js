@@ -640,6 +640,62 @@ async function verifyFirebaseIdToken(idToken) {
   return authAdmin.verifyIdToken(raw, true);
 }
 
+const DEFAULT_ADMIN_LOGIN_PIN = '9090';
+
+async function getAdminPinMeta() {
+  const saved = await db.getIntegrationSecrets().catch(() => ({}));
+  const hasCustomPin = Boolean(saved && saved.adminLoginPinHash);
+  const pinLength = Math.max(4, Math.min(6, Number((saved && saved.adminLoginPinLength) || 4) || 4));
+  const pinVersion = String((saved && saved.adminLoginPinVersion) || (hasCustomPin ? 'custom_1' : 'default_9090'));
+  const updatedAt = String((saved && saved.adminLoginPinUpdatedAt) || '');
+  return { hasCustomPin, defaultPinActive: !hasCustomPin, pinLength, pinVersion, updatedAt };
+}
+
+async function verifyAdminLoginPin(pin) {
+  const digits = String(pin || '').replace(/\D/g, '');
+  if (!/^\d{4,6}$/.test(digits)) {
+    return { valid: false, error: 'Please enter a valid 4 to 6 digit Admin PIN.' };
+  }
+  const saved = await db.getIntegrationSecrets().catch(() => ({}));
+  const hash = saved && saved.adminLoginPinHash ? String(saved.adminLoginPinHash) : '';
+  const meta = await getAdminPinMeta();
+  if (hash) {
+    const ok = verifyPassword(digits, hash);
+    return ok ? { valid: true, ...meta } : { valid: false, error: 'Incorrect Admin PIN. Please try again.' };
+  }
+  const a = Buffer.from(digits);
+  const b = Buffer.from(DEFAULT_ADMIN_LOGIN_PIN);
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  return ok ? { valid: true, ...meta } : { valid: false, error: 'Incorrect Admin PIN. Please try again.' };
+}
+
+async function updateAdminLoginPin({ currentPin, newPin }) {
+  const check = await verifyAdminLoginPin(currentPin);
+  if (!check.valid) {
+    throw new Error('Current Admin PIN is incorrect.');
+  }
+  const nextDigits = String(newPin || '').replace(/\D/g, '');
+  if (!/^\d{4,6}$/.test(nextDigits)) {
+    throw new Error('New PIN must be 4 to 6 digits (numbers only).');
+  }
+  const pinVersion = String(Date.now());
+  const updatedAt = new Date().toISOString();
+  await db.saveIntegrationSecrets({
+    adminLoginPinHash: hashPassword(nextDigits),
+    adminLoginPinLength: nextDigits.length,
+    adminLoginPinVersion: pinVersion,
+    adminLoginPinUpdatedAt: updatedAt
+  });
+  return {
+    hasCustomPin: true,
+    defaultPinActive: false,
+    pinLength: nextDigits.length,
+    pinVersion,
+    updatedAt,
+    persistedToCloud: db.isFirestoreActive()
+  };
+}
+
 module.exports = {
   ADMIN_COOKIE_NAME,
   CUSTOMER_COOKIE_NAME,
@@ -674,5 +730,9 @@ module.exports = {
   createDirectBookingTrackLink,
   verifyDirectTrackToken,
   createCustomerAccessLink,
-  redeemCustomerAccessLink
+  redeemCustomerAccessLink,
+  DEFAULT_ADMIN_LOGIN_PIN,
+  getAdminPinMeta,
+  verifyAdminLoginPin,
+  updateAdminLoginPin
 };

@@ -638,42 +638,67 @@
     let addressLine = '';
     let city = '';
     let pincode = '';
+    let provider = '';
 
-    // 1. Primary: OpenStreetMap Nominatim (detailed Indian street/building/locality/postcode)
+    // 1. Primary: Google Maps Geocoding API via secure server proxy (when configured in Admin Settings → Google Maps)
     try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
-      const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng) + '&addressdetails=1&zoom=18&accept-language=en';
-      const resp = await fetch(url, { signal: ctrl ? ctrl.signal : undefined });
-      if (timer) clearTimeout(timer);
-      if (resp.ok) {
-        const data = await resp.json();
-        const a = (data && data.address) || {};
-        const rawPin = String(a.postcode || '').replace(/\D/g, '');
-        if (/^\d{6}$/.test(rawPin)) pincode = rawPin;
-        city = String(a.city || a.town || a.village || a.city_district || a.state_district || a.county || '').trim();
-        const parts = [];
-        const pushUnique = (val) => {
-          const clean = String(val || '').trim();
-          if (!clean) return;
-          const lower = clean.toLowerCase();
-          if (parts.some(p => p.toLowerCase() === lower || p.toLowerCase().includes(lower))) return;
-          parts.push(clean);
-        };
-        pushUnique([a.house_number, a.building || a.amenity || a.shop || a.office].filter(Boolean).join(' '));
-        pushUnique(a.road || a.street || a.residential || a.pedestrian);
-        pushUnique(a.neighbourhood || a.suburb || a.quarter || a.locality);
-        pushUnique(city);
-        pushUnique(a.state);
-        if (pincode) pushUnique(pincode);
-        addressLine = parts.join(', ');
-        if (!addressLine && data && data.display_name) {
-          addressLine = String(data.display_name).replace(/,\s*India$/i, '').trim();
+      const ctrl0 = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer0 = ctrl0 ? setTimeout(() => ctrl0.abort(), 7000) : null;
+      const gmUrl = resolveApiUrl('/api/public?view=reverse_geocode&lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng));
+      const resp0 = await fetch(gmUrl, { signal: ctrl0 ? ctrl0.signal : undefined, credentials: 'omit' });
+      if (timer0) clearTimeout(timer0);
+      if (resp0.ok) {
+        const gm = await resp0.json();
+        if (gm && gm.ok && gm.provider === 'google_maps') {
+          addressLine = String(gm.addressLine || '').trim();
+          city = String(gm.city || '').trim();
+          const gmPin = String(gm.pincode || '').replace(/\D/g, '');
+          if (/^\d{6}$/.test(gmPin)) pincode = gmPin;
+          if (addressLine || city || pincode) provider = 'google_maps';
         }
       }
     } catch (e) {}
 
-    // 2. Fallback / Supplement: BigDataCloud (fast client-side reverse geocode, fills missing city/pincode)
+    // 2. Fallback / Supplement: OpenStreetMap Nominatim (detailed Indian street/building/locality/postcode)
+    if (!addressLine || !city || !pincode) {
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+        const url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=' + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lng) + '&addressdetails=1&zoom=18&accept-language=en';
+        const resp = await fetch(url, { signal: ctrl ? ctrl.signal : undefined });
+        if (timer) clearTimeout(timer);
+        if (resp.ok) {
+          const data = await resp.json();
+          const a = (data && data.address) || {};
+          const rawPin = String(a.postcode || '').replace(/\D/g, '');
+          if (!pincode && /^\d{6}$/.test(rawPin)) pincode = rawPin;
+          const osmCity = String(a.city || a.town || a.village || a.city_district || a.state_district || a.county || '').trim();
+          if (!city) city = osmCity;
+          if (!addressLine) {
+            const parts = [];
+            const pushUnique = (val) => {
+              const clean = String(val || '').trim();
+              if (!clean) return;
+              const lower = clean.toLowerCase();
+              if (parts.some(p => p.toLowerCase() === lower || p.toLowerCase().includes(lower))) return;
+              parts.push(clean);
+            };
+            pushUnique([a.house_number, a.building || a.amenity || a.shop || a.office].filter(Boolean).join(' '));
+            pushUnique(a.road || a.street || a.residential || a.pedestrian);
+            pushUnique(a.neighbourhood || a.suburb || a.quarter || a.locality);
+            pushUnique(osmCity);
+            pushUnique(a.state);
+            if (pincode) pushUnique(pincode);
+            addressLine = parts.join(', ');
+            if (!addressLine && data && data.display_name) {
+              addressLine = String(data.display_name).replace(/,\s*India$/i, '').trim();
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 3. Fallback / Supplement: BigDataCloud (fast client-side reverse geocode, fills missing city/pincode)
     if (!addressLine || !city || !pincode) {
       try {
         const ctrl2 = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -704,7 +729,7 @@
       } catch (e) {}
     }
 
-    return { addressLine: addressLine.replace(/[\r\n]+/g, ' ').trim(), city, pincode };
+    return { addressLine: addressLine.replace(/[\r\n]+/g, ' ').trim(), city, pincode, provider };
   }
 
   let geoDetectRunning = {};

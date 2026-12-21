@@ -145,6 +145,33 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 200, { ok: true, admin, token });
       }
 
+      if (action === 'admin_verify_pin') {
+        const result = await auth.verifyAdminLoginPin(body.pin);
+        if (!result.valid) {
+          return sendError(res, 401, result.error || 'Incorrect Admin PIN.');
+        }
+        let token = null;
+        if (auth.isPasswordlessAdminEnabled()) {
+          const admin = auth.getDirectAdminIdentity();
+          token = auth.signSessionToken({
+            scope: 'admin',
+            adminId: admin.id,
+            email: admin.email,
+            name: admin.name,
+            role: admin.role
+          });
+          auth.setSessionCookie(res, auth.ADMIN_COOKIE_NAME, token, req);
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          valid: true,
+          pinLength: result.pinLength,
+          pinVersion: result.pinVersion,
+          hasCustomPin: result.hasCustomPin,
+          token
+        });
+      }
+
       if (action === 'request_link') {
         const phone = normalizePhone(body.phone);
         const email = normalizeEmail(body.email);

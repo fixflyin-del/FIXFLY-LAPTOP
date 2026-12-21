@@ -117,47 +117,60 @@
 </head>
 <body class="bg-[#F4F7FB] text-slate-800 antialiased min-h-screen flex flex-col">
 
-  <!-- ONE-TIME DEVICE PIN LOCK (PIN: 9090 — Permanently unlocked after first verification) -->
+  <!-- ADMIN LOGIN PIN GATE (Default PIN: 9090 — Changeable inside Settings → Security & PIN) -->
   <div id="admin-pin-gate" role="dialog" aria-modal="true" aria-labelledby="admin-pin-title" class="fixed inset-0 z-[9999] bg-gradient-to-br from-[#0B192C] via-[#10243E] to-[#083B66] flex items-center justify-center p-4 transition-opacity duration-300">
     <div id="admin-pin-card" class="w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-200/80 p-6 sm:p-7 text-center space-y-5">
       <div class="flex flex-col items-center gap-2">
         <img src="/fixfly-logo-transparent.png" onerror="this.onerror=null; this.src='/fixfly-logo.png';" alt="Fixfly Logo" class="h-14 w-auto object-contain">
         <span class="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-brandBlue bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
-          <span>🔒</span> One-Time Admin Verification
+          <span>🔒</span> Admin PIN Login
         </span>
       </div>
       <div>
         <h2 id="admin-pin-title" class="text-xl font-extrabold text-brandNavy font-heading">Enter Admin PIN</h2>
-        <p class="text-xs text-slate-500 mt-1">Verify once on this device. You will not be asked for the PIN again.</p>
+        <p class="text-xs text-slate-500 mt-1">Enter your 4 to 6 digit Admin PIN to unlock the dashboard.</p>
       </div>
       <form id="admin-pin-verify-form" class="space-y-3" autocomplete="off">
-        <input
-          id="admin-pin-input"
-          type="tel"
-          inputmode="numeric"
-          pattern="[0-9]*"
-          maxlength="4"
-          placeholder="• • • •"
-          aria-label="4-digit Admin PIN"
-          autocomplete="one-time-code"
-          class="w-full text-center text-2xl font-extrabold font-mono tracking-[0.55em] bg-slate-50 border-2 border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-4 py-3.5 text-brandNavy focus:outline-none transition"
-          required
-        >
-        <div id="admin-pin-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
-          Incorrect PIN. Please enter the 4-digit Admin PIN.
+        <div class="relative">
+          <input
+            id="admin-pin-input"
+            type="password"
+            inputmode="numeric"
+            pattern="[0-9]*"
+            maxlength="6"
+            placeholder="• • • •"
+            aria-label="Admin Login PIN"
+            autocomplete="one-time-code"
+            class="w-full text-center text-2xl font-extrabold font-mono tracking-[0.45em] bg-slate-50 border-2 border-slate-200 focus:border-brandBlue focus:bg-white rounded-2xl px-12 py-3.5 text-brandNavy focus:outline-none transition"
+            required
+          >
+          <button type="button" id="admin-pin-eye" aria-label="Show or hide PIN" class="absolute right-2.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-brandNavy hover:bg-slate-200/60 transition cursor-pointer">👁</button>
         </div>
-        <button id="admin-pin-submit" type="submit" class="w-full py-3.5 rounded-2xl bg-brandBlue hover:bg-[#0665af] text-white font-extrabold text-sm shadow-lg shadow-blue-500/25 transition active:scale-[0.98] cursor-pointer">
-          Unlock Admin Panel Permanently
+        <div id="admin-pin-error" class="hidden text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+          Incorrect PIN. Please enter the correct Admin PIN.
+        </div>
+        <button id="admin-pin-submit" type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#0A2540] to-brandBlue hover:opacity-95 text-white font-extrabold text-sm shadow-lg shadow-blue-500/25 transition active:scale-[0.98] cursor-pointer">
+          Unlock Admin Panel
         </button>
       </form>
+      <p class="text-[11px] text-slate-400">You can change your login PIN anytime from <strong class="text-slate-600">Settings → Security &amp; PIN</strong>.</p>
     </div>
   </div>
   <script>
     (function() {
       var PIN_KEY = 'fixfly_admin_pin_verified_v1';
+      var PIN_VER_KEY = 'fixfly_admin_pin_ver';
+      var PIN_LEN_KEY = 'fixfly_admin_pin_len';
       var COOKIE_NAME = 'fixfly_admin_pin_ok';
       var REQUIRED_PIN = '9090';
       var gate = document.getElementById('admin-pin-gate');
+
+      window.lockAdminPanel = function() {
+        try { if (window.localStorage) localStorage.removeItem(PIN_KEY); } catch (e) {}
+        try { document.cookie = COOKIE_NAME + '=; path=/; max-age=0; SameSite=Lax'; } catch (e) {}
+        try { window.location.reload(); } catch (e) {}
+      };
+
       if (!gate) return;
 
       function hasUnlockCookie() {
@@ -166,8 +179,16 @@
       function hasUnlockStorage() {
         try { return window.localStorage && localStorage.getItem(PIN_KEY) === 'true'; } catch (e) { return false; }
       }
-      function persistPermanentUnlock() {
-        try { if (window.localStorage) localStorage.setItem(PIN_KEY, 'true'); } catch (e) {}
+      function persistPermanentUnlock(meta) {
+        try {
+          if (window.localStorage) {
+            localStorage.setItem(PIN_KEY, 'true');
+            if (meta && meta.pinVersion) localStorage.setItem(PIN_VER_KEY, String(meta.pinVersion));
+            if (meta && meta.pinLength) localStorage.setItem(PIN_LEN_KEY, String(meta.pinLength));
+            if (meta && meta.token) localStorage.setItem('fixfly_admin_token', String(meta.token));
+          }
+        } catch (e) {}
+        try { if (meta && meta.token && window.sessionStorage) sessionStorage.setItem('fixfly_admin_token', String(meta.token)); } catch (e) {}
         try { document.cookie = COOKIE_NAME + '=1; path=/; max-age=315360000; SameSite=Lax'; } catch (e) {}
       }
 
@@ -180,23 +201,22 @@
 
       var form = document.getElementById('admin-pin-verify-form');
       var input = document.getElementById('admin-pin-input');
+      var eyeBtn = document.getElementById('admin-pin-eye');
+      var submitBtn = document.getElementById('admin-pin-submit');
       var errEl = document.getElementById('admin-pin-error');
       var card = document.getElementById('admin-pin-card');
+      var busy = false;
+      var savedLen = 4;
+      try {
+        var parsedLen = Number(localStorage.getItem(PIN_LEN_KEY) || 4);
+        if (parsedLen >= 4 && parsedLen <= 6) savedLen = parsedLen;
+      } catch (e) {}
 
-      function tryUnlock() {
-        var digits = String((input && input.value) || '').replace(/\D/g, '');
-        if (digits === REQUIRED_PIN) {
-          persistPermanentUnlock();
-          if (errEl) errEl.classList.add('hidden');
-          gate.style.opacity = '0';
-          gate.style.pointerEvents = 'none';
-          setTimeout(function() {
-            gate.style.display = 'none';
-            if (gate.parentNode) gate.parentNode.removeChild(gate);
-          }, 260);
-          return true;
+      function showErr(msg) {
+        if (errEl) {
+          errEl.textContent = msg || 'Incorrect PIN. Please enter the correct Admin PIN.';
+          errEl.classList.remove('hidden');
         }
-        if (errEl) errEl.classList.remove('hidden');
         if (card) {
           card.classList.remove('pin-shake');
           void card.offsetWidth;
@@ -206,14 +226,79 @@
           input.value = '';
           input.focus();
         }
-        return false;
       }
 
+      function unlockAndHide(meta) {
+        persistPermanentUnlock(meta);
+        if (errEl) errEl.classList.add('hidden');
+        gate.style.opacity = '0';
+        gate.style.pointerEvents = 'none';
+        setTimeout(function() {
+          gate.style.display = 'none';
+          if (gate.parentNode) gate.parentNode.removeChild(gate);
+        }, 260);
+      }
+
+      function tryUnlock() {
+        if (busy) return false;
+        var digits = String((input && input.value) || '').replace(/\D/g, '');
+        if (digits.length < 4 || digits.length > 6) {
+          showErr('Please enter your 4 to 6 digit Admin PIN.');
+          return false;
+        }
+        busy = true;
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Verifying...'; }
+
+        fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Fixfly-Admin': '1' },
+          body: JSON.stringify({ action: 'admin_verify_pin', pin: digits })
+        })
+          .then(function(r) {
+            return r.json().catch(function() { return {}; }).then(function(data) { return { status: r.status, ok: r.ok, data: data }; });
+          })
+          .then(function(res) {
+            if (res.ok && res.data && res.data.valid) {
+              unlockAndHide(res.data);
+              return;
+            }
+            if (res.status === 401 || res.status === 400) {
+              showErr((res.data && res.data.error) || 'Incorrect PIN. Please try again.');
+              return;
+            }
+            var hasCustomVer = false;
+            try { var v = localStorage.getItem(PIN_VER_KEY); hasCustomVer = Boolean(v && v !== 'default_9090'); } catch (e) {}
+            if (!hasCustomVer && digits === REQUIRED_PIN) unlockAndHide({ pinVersion: 'default_9090', pinLength: 4 });
+            else showErr((res.data && res.data.error) || 'Unable to verify PIN right now. Please try again.');
+          })
+          .catch(function() {
+            var hasCustomVer = false;
+            try { var v = localStorage.getItem(PIN_VER_KEY); hasCustomVer = Boolean(v && v !== 'default_9090'); } catch (e) {}
+            if (!hasCustomVer && digits === REQUIRED_PIN) unlockAndHide({ pinVersion: 'default_9090', pinLength: 4 });
+            else showErr('Network error verifying PIN. Please check your connection and retry.');
+          })
+          .finally(function() {
+            busy = false;
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Unlock Admin Panel'; }
+          });
+        return true;
+      }
+
+      if (eyeBtn && input) {
+        eyeBtn.addEventListener('click', function() {
+          var showing = input.type === 'text';
+          input.type = showing ? 'password' : 'text';
+          eyeBtn.textContent = showing ? '👁' : '🙈';
+          try { input.focus(); } catch (e) {}
+        });
+      }
       if (input) {
         input.addEventListener('input', function() {
-          this.value = this.value.replace(/\D/g, '').slice(0, 4);
+          this.value = this.value.replace(/\D/g, '').slice(0, 6);
           if (errEl) errEl.classList.add('hidden');
-          if (this.value.length === 4) tryUnlock();
+          if (this.value.length === savedLen && !busy) {
+            tryUnlock();
+          }
         });
         setTimeout(function() { try { input.focus(); } catch (e) {} }, 120);
       }

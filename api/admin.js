@@ -3,6 +3,7 @@
 const db = require('./_lib/db');
 const auth = require('./_lib/auth');
 const { retryNotificationLog, getResolvedNotificationConfig, sendTestNotification, sanitizeTemplateMappingInput, buildEmailSignatureHtml, sendEmailViaProvider } = require('./_lib/notifications');
+const { getResolvedGoogleMapsKey, reverseGeocodeWithGoogleMaps } = require('./_lib/google-maps');
 const {
   OPEN_STATUSES,
   AMC_STATUSES,
@@ -543,6 +544,11 @@ module.exports = async function handler(req, res) {
           readiness.firebaseAdmin = { status: 'configured', mode: 'firestore', databaseId: firestoreDiag.databaseId };
         }
         const savedSecrets = await db.getIntegrationSecrets();
+        const mapsMeta = await getResolvedGoogleMapsKey();
+        readiness.googleMaps = {
+          status: mapsMeta.hasKey ? 'configured' : 'pending_config',
+          provider: 'google_maps'
+        };
         const resendFromEnv = Boolean(String(process.env.RESEND_API_KEY || '').trim());
         const resendWebhookFromEnv = Boolean(String(process.env.RESEND_WEBHOOK_SECRET || '').trim());
         const fast2smsFromEnv = Boolean(String(process.env.FAST2SMS_API_KEY || '').trim());
@@ -593,8 +599,13 @@ module.exports = async function handler(req, res) {
             whatsappTemplates: cfg.whatsappTemplatesList,
             whatsappButtonUrlParamOptions: WHATSAPP_BUTTON_URL_PARAM_OPTIONS,
             availableTemplateVariables: WHATSAPP_SUPPORTED_VARIABLES,
-            adminAlertEmails: cfg.adminAlertEmails
-          }
+            adminAlertEmails: cfg.adminAlertEmails,
+            hasGoogleMapsApiKey: mapsMeta.hasKey,
+            googleMapsApiKeyMasked: maskSecretPreview(mapsMeta.apiKey),
+            googleMapsApiKeySource: mapsMeta.source,
+            googleMapsSavedInFirestore: mapsMeta.savedInFirestore
+          },
+          securityConfig: await auth.getAdminPinMeta()
         });
       }
 
@@ -1166,6 +1177,7 @@ module.exports = async function handler(req, res) {
         setStr('fast2smsVendorOtpTemplateId');
         setStr('whatsappAdminRecipients');
         setStr('adminAlertEmails');
+        setSecret('googleMapsApiKey');
 
         if (incoming.emailSignature && typeof incoming.emailSignature === 'object' && !Array.isArray(incoming.emailSignature)) {
           const s = incoming.emailSignature;
@@ -1226,6 +1238,34 @@ module.exports = async function handler(req, res) {
       if (action === 'clear_invalid_webhook_secret') {
         await db.saveIntegrationSecrets({ resendWebhookSecret: '' });
         return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'clear_google_maps_key') {
+        await db.saveIntegrationSecrets({ googleMapsApiKey: '' });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'test_google_maps') {
+        const lat = body.lat !== undefined ? body.lat : 19.0368;
+        const lng = body.lng !== undefined ? body.lng : 72.8632;
+        const explicitKey = String(body.googleMapsApiKey || '').trim();
+        const result = await reverseGeocodeWithGoogleMaps(lat, lng, explicitKey);
+        return sendJson(res, 200, { ok: Boolean(result.ok), result });
+      }
+
+      if (action === 'change_admin_pin') {
+        const currentPin = String(body.currentPin || '').trim();
+        const newPin = String(body.newPin || '').trim();
+        const confirmPin = body.confirmPin !== undefined ? String(body.confirmPin || '').trim() : newPin;
+        if (!currentPin) return sendError(res, 400, 'Please enter your current Admin PIN.');
+        if (!/^\d{4,6}$/.test(newPin)) return sendError(res, 400, 'New PIN must be 4 to 6 digits (numbers only).');
+        if (newPin !== confirmPin) return sendError(res, 400, 'New PIN and Confirm PIN do not match.');
+        try {
+          const updated = await auth.updateAdminLoginPin({ currentPin, newPin });
+          return sendJson(res, 200, { ok: true, securityConfig: updated });
+        } catch (err) {
+          return sendError(res, 400, err.message || 'Unable to update Admin PIN.');
+        }
       }
 
       if (action === 'save_email_signature') {

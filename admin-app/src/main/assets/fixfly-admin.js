@@ -104,6 +104,7 @@
     mailSenderFrom: 'Fixfly Innovations <info@fixfly.in>',
     mailResendConfigured: false,
     emailSignatureDraft: null,
+    securityConfig: null,
     settingsDraft: {}
   };
 
@@ -2279,6 +2280,7 @@
         STATE.settings = res.settings || {};
         STATE.readiness = res.readiness || {};
         STATE.integrationConfig = res.integrationConfig || {};
+        STATE.securityConfig = res.securityConfig || { hasCustomPin: false, defaultPinActive: true, pinLength: 4 };
         STATE.waTemplatesDraft = null;
         STATE.emailSignatureDraft = mergeSignatureWithDefaults(STATE.integrationConfig.emailSignature, STATE.settings);
         renderSettingsTab();
@@ -5523,7 +5525,7 @@
       return d.enabled !== false && String(d.messageId || '').trim();
     }).length;
 
-    const validTabs = ['general', 'announcement', 'email', 'whatsapp', 'cloud'];
+    const validTabs = ['general', 'announcement', 'email', 'whatsapp', 'maps', 'security', 'cloud'];
     const activeTab = validTabs.includes(STATE.activeSettingsTab) ? STATE.activeSettingsTab : 'general';
     STATE.activeSettingsTab = activeTab;
 
@@ -5532,6 +5534,8 @@
       { id: 'announcement', label: 'Announcement', icon: '📢', activeCls: 'from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/25' },
       { id: 'email', label: 'Email & Resend', icon: '✉️', activeCls: 'from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-500/25' },
       { id: 'whatsapp', label: 'WhatsApp API', icon: '💬', activeCls: 'from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-500/25' },
+      { id: 'maps', label: 'Google Maps', icon: '📍', activeCls: 'from-sky-600 to-cyan-600 text-white shadow-md shadow-sky-500/25' },
+      { id: 'security', label: 'Security & PIN', icon: '🔐', activeCls: 'from-rose-600 to-pink-600 text-white shadow-md shadow-rose-500/25' },
       { id: 'cloud', label: 'Cloud & Status', icon: '☁️', activeCls: 'from-slate-800 to-slate-600 text-white shadow-md shadow-slate-700/25' }
     ];
 
@@ -5899,6 +5903,102 @@
             </div>
           </div>
         </div>`;
+    } else if (activeTab === 'maps') {
+      panelHtml = `
+        <div class="space-y-4 text-xs">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-sky-200 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-sky-100">
+              <div>
+                <h2 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Google Maps Geocoding API</h2>
+                <p class="text-[11px] text-slate-500">Power real-time exact customer address, city &amp; 6-digit pincode auto-fill on Book Now.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">${buildSavedSecretPillHtml(ic.hasGoogleMapsApiKey, ic.googleMapsApiKeyMasked, ic.googleMapsApiKeySource)}</div>
+            </div>
+
+            <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-3" autocomplete="off">
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Google Maps API Key</label>
+                <div class="relative">
+                  <input
+                    type="password"
+                    id="int-google-maps-key"
+                    placeholder="${ic.hasGoogleMapsApiKey ? `Saved: ${esc(ic.googleMapsApiKeyMasked || 'AIza••••••')} (leave blank to keep saved)` : 'AIzaSy...'}"
+                    class="w-full bg-slate-50 focus:bg-white border border-sky-300 focus:border-sky-600 rounded-xl px-3 pr-10 py-2.5 font-mono text-xs outline-none"
+                  >
+                  <button type="button" onclick="FixflyAdmin.togglePinInputVisibility('int-google-maps-key', this)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-brandNavy cursor-pointer" aria-label="Toggle API key visibility">👁</button>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                  Enable <strong>Geocoding API</strong> in Google Cloud Console. Your key stays hidden safely on the server — customers never see it in the browser. If no key is set, Fixfly falls back to OpenStreetMap automatically.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" id="maps-test-btn" onclick="FixflyAdmin.testGoogleMapsKey()" class="px-4 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 font-extrabold cursor-pointer transition">📍 Test Live Location</button>
+                  ${ic.googleMapsSavedInFirestore ? `<button type="button" onclick="FixflyAdmin.clearGoogleMapsKey()" class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold cursor-pointer transition">Remove Key</button>` : ''}
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 to-cyan-600 hover:opacity-95 text-white font-extrabold shadow-md shadow-sky-500/25 cursor-pointer transition">💾 Save Google Maps Key</button>
+              </div>
+            </form>
+
+            <div id="maps-test-result-box"></div>
+          </div>
+        </div>`;
+    } else if (activeTab === 'security') {
+      const sec = STATE.securityConfig || { hasCustomPin: false, defaultPinActive: true, pinLength: 4 };
+      const isCustom = Boolean(sec.hasCustomPin);
+      const updatedLabel = sec.updatedAt ? new Date(sec.updatedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      panelHtml = `
+        <div class="space-y-4 text-xs">
+          <div class="bg-white rounded-3xl p-4 sm:p-5 border border-rose-200 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-rose-100">
+              <div>
+                <h2 class="text-sm sm:text-base font-extrabold text-brandNavy font-heading">Admin Login PIN</h2>
+                <p class="text-[11px] text-slate-500">Protect Admin Panel login with a 4 to 6 digit numeric PIN stored securely in Cloud Firestore.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${isCustom
+                  ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-600 text-white shadow-sm">Custom PIN Active ✓ (${esc(String(sec.pinLength || 4))} digits)</span>`
+                  : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-200">Default PIN Active (9090)</span>`}
+              </div>
+            </div>
+
+            <form onsubmit="FixflyAdmin.changeAdminPin(event)" class="space-y-3" autocomplete="off">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Current PIN</label>
+                  <div class="relative">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" id="pin-current-input" placeholder="${isCustom ? 'Current PIN' : 'Default: 9090'}" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,6)" required class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-rose-500 rounded-xl px-3 pr-10 py-2.5 font-mono text-sm tracking-[0.3em] outline-none">
+                    <button type="button" onclick="FixflyAdmin.togglePinInputVisibility('pin-current-input', this)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-brandNavy cursor-pointer" aria-label="Toggle PIN visibility">👁</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">New PIN (4–6 digits)</label>
+                  <div class="relative">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" id="pin-new-input" placeholder="e.g. 4829" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,6)" required class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-rose-500 rounded-xl px-3 pr-10 py-2.5 font-mono text-sm tracking-[0.3em] outline-none">
+                    <button type="button" onclick="FixflyAdmin.togglePinInputVisibility('pin-new-input', this)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-brandNavy cursor-pointer" aria-label="Toggle PIN visibility">👁</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block font-bold text-slate-700 mb-1">Confirm New PIN</label>
+                  <div class="relative">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" id="pin-confirm-input" placeholder="Re-enter PIN" oninput="this.value=this.value.replace(/\\D/g,'').slice(0,6)" required class="w-full bg-slate-50 focus:bg-white border border-slate-300 focus:border-rose-500 rounded-xl px-3 pr-10 py-2.5 font-mono text-sm tracking-[0.3em] outline-none">
+                    <button type="button" onclick="FixflyAdmin.togglePinInputVisibility('pin-confirm-input', this)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-brandNavy cursor-pointer" aria-label="Toggle PIN visibility">👁</button>
+                  </div>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="text-[11px] text-slate-500">
+                  ${updatedLabel ? `Last updated: <strong class="text-slate-700">${esc(updatedLabel)}</strong>` : 'Your PIN is encrypted (never stored as plain text).'}
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" onclick="FixflyAdmin.lockAdminPanel()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 font-extrabold cursor-pointer transition">🔒 Lock Panel Now</button>
+                  <button type="submit" id="pin-save-btn" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:opacity-95 text-white font-extrabold shadow-md shadow-rose-500/25 cursor-pointer transition">🔐 Update Admin Login PIN</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>`;
     } else {
       panelHtml = `
         <div class="bg-white rounded-3xl p-4 sm:p-5 border border-slate-200 shadow-sm space-y-3.5 text-xs">
@@ -5928,6 +6028,7 @@
               'Email (Resend / SMTP)': r.email,
               'WhatsApp (Fast2SMS)': r.whatsapp,
               'WhatsApp Admin Alerts': r.whatsappAdminAlerts,
+              'Google Maps Geocoding': r.googleMaps,
               'Session Security': r.sessionSecurity
             }).map(([label, obj]) => `
               <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
@@ -5969,6 +6070,117 @@
     } catch (e) { showToast(e.message, true); }
   }
 
+  function togglePinInputVisibility(inputId, btn) {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    const isPassword = el.type === 'password';
+    el.type = isPassword ? 'text' : 'password';
+    if (btn) btn.textContent = isPassword ? '🙈' : '👁';
+    try { el.focus(); } catch (e) {}
+  }
+
+  function lockAdminPanel() {
+    if (typeof window.lockAdminPanel === 'function') {
+      window.lockAdminPanel();
+      return;
+    }
+    try { localStorage.removeItem('fixfly_admin_pin_verified_v1'); } catch (e) {}
+    try { document.cookie = 'fixfly_admin_pin_ok=; path=/; max-age=0; SameSite=Lax'; } catch (e) {}
+    window.location.reload();
+  }
+
+  async function changeAdminPin(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    const curEl = document.getElementById('pin-current-input');
+    const newEl = document.getElementById('pin-new-input');
+    const cfmEl = document.getElementById('pin-confirm-input');
+    const btn = document.getElementById('pin-save-btn');
+    const currentPin = String((curEl && curEl.value) || '').replace(/\D/g, '');
+    const newPin = String((newEl && newEl.value) || '').replace(/\D/g, '');
+    const confirmPin = String((cfmEl && cfmEl.value) || '').replace(/\D/g, '');
+    if (!currentPin) return showToast('Enter your current Admin PIN.', true);
+    if (!/^\d{4,6}$/.test(newPin)) return showToast('New PIN must be 4 to 6 digits (numbers only).', true);
+    if (newPin !== confirmPin) return showToast('New PIN and Confirm PIN do not match.', true);
+    try {
+      if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'change_admin_pin', currentPin, newPin, confirmPin })
+      });
+      const sec = res.securityConfig || { hasCustomPin: true, defaultPinActive: false, pinLength: newPin.length };
+      STATE.securityConfig = sec;
+      try {
+        if (sec.pinVersion) localStorage.setItem('fixfly_admin_pin_ver', String(sec.pinVersion));
+        if (sec.pinLength) localStorage.setItem('fixfly_admin_pin_len', String(sec.pinLength));
+      } catch (e) {}
+      if (curEl) curEl.value = '';
+      if (newEl) newEl.value = '';
+      if (cfmEl) cfmEl.value = '';
+      showToast('Admin Login PIN updated successfully ✓');
+      renderSettingsTab();
+    } catch (e) {
+      showToast((e && e.message) || 'Failed to update Admin PIN.', true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔐 Update Admin Login PIN'; }
+    }
+  }
+
+  async function testGoogleMapsKey() {
+    const box = document.getElementById('maps-test-result-box');
+    const btn = document.getElementById('maps-test-btn');
+    const keyInput = document.getElementById('int-google-maps-key');
+    const overrideKey = keyInput ? String(keyInput.value || '').trim() : '';
+    try {
+      if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'test_google_maps',
+          lat: 19.0368,
+          lng: 72.8632,
+          googleMapsApiKey: overrideKey || undefined
+        })
+      });
+      const r = (res && res.result) || {};
+      if (r.ok && r.addressLine) {
+        if (box) {
+          box.innerHTML = `<div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+            <div class="font-extrabold">✓ Google Maps Geocoding Working Live!</div>
+            <div><strong>Address:</strong> ${esc(r.addressLine)}</div>
+            <div class="flex flex-wrap gap-3 text-[11px]"><span><strong>City:</strong> ${esc(r.city || '-')}</span><span><strong>Pincode:</strong> ${esc(r.pincode || '-')}</span><span><strong>State:</strong> ${esc(r.state || '-')}</span></div>
+          </div>`;
+        }
+        showToast('Google Maps API key verified ✓ Exact address & pincode fetched.');
+      } else {
+        const msg = r.error || 'Google Maps key is not configured or Geocoding API is disabled.';
+        if (box) {
+          box.innerHTML = `<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 font-semibold">⚠️ ${esc(msg)}</div>`;
+        }
+        showToast(msg, true);
+      }
+    } catch (e) {
+      if (box) {
+        box.innerHTML = `<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 font-semibold">⚠️ ${esc((e && e.message) || 'Test failed.')}</div>`;
+      }
+      showToast((e && e.message) || 'Test failed.', true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '📍 Test Live Location'; }
+    }
+  }
+
+  async function clearGoogleMapsKey() {
+    try {
+      await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'clear_google_maps_key' })
+      });
+      showToast('Google Maps API Key removed. Using OpenStreetMap fallback.');
+      await switchOpsTab('settings', { fresh: true });
+    } catch (e) {
+      showToast((e && e.message) || 'Failed to remove key.', true);
+    }
+  }
+
   async function saveIntegrations(event) {
     if (event && event.preventDefault) event.preventDefault();
     syncWaTemplatesDraftFromDom();
@@ -5999,6 +6211,7 @@
     addIfPresent('fast2smsPhoneNumberId', 'int-fast2sms-phone-id');
     addIfPresent('fast2smsVendorOtpTemplateId', 'int-fast2sms-vendor-otp-tpl');
     addIfPresent('whatsappAdminRecipients', 'int-wa-admin');
+    addIfPresent('googleMapsApiKey', 'int-google-maps-key');
     if (STATE.waTemplatesDraft && Object.keys(STATE.waTemplatesDraft).length) {
       integrations.whatsappTemplates = STATE.waTemplatesDraft;
     }
@@ -7592,6 +7805,11 @@
     moveWaTemplateVar,
     resetWaTemplateVars,
     testFirestore,
+    changeAdminPin,
+    lockAdminPanel,
+    togglePinInputVisibility,
+    testGoogleMapsKey,
+    clearGoogleMapsKey,
     sendTestNotif,
     toggleAlertsDropdown,
     markAllAlertsRead,

@@ -4997,3 +4997,122 @@ test('54. Minimal Email Settings (1 unified webhook + URL-secret guard), merged 
     body: { action: 'save_email_signature', signature: { enabled: true, layout: 'side-by-side', logoRemoved: false } }
   });
 });
+
+test('56. Admin Login PIN (default 9090), server-side verification, Settings Security & PIN change flow & Lock Panel control', async () => {
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  assert.ok(adminHtml.includes("action: 'admin_verify_pin'") && adminHtml.includes('id="admin-pin-eye"') && adminHtml.includes('window.lockAdminPanel'), 'admin.html must verify PIN via backend, support Show/Hide toggle, and expose lockAdminPanel');
+  assert.ok(adminJs.includes("id: 'security', label: 'Security & PIN'") && adminJs.includes('changeAdminPin') && adminJs.includes('lockAdminPanel'), 'Admin Settings must include Security & PIN tab with change & lock actions');
+
+  // 1) Default PIN 9090 works, wrong PIN returns 401
+  const wrongDefault = await reqJson('/api/auth', { method: 'POST', body: { action: 'admin_verify_pin', pin: '1234' } });
+  assert.equal(wrongDefault.status, 401);
+
+  const okDefault = await reqJson('/api/auth', { method: 'POST', body: { action: 'admin_verify_pin', pin: '9090' } });
+  assert.equal(okDefault.status, 200);
+  assert.equal(okDefault.data.valid, true);
+
+  // 2) Settings reports default PIN active
+  const sBefore = await reqJson('/api/admin?view=settings', { token: adminToken });
+  assert.equal(sBefore.status, 200);
+  assert.equal(sBefore.data.securityConfig.defaultPinActive, true);
+  assert.equal(sBefore.data.securityConfig.hasCustomPin, false);
+
+  // 3) Reject changing PIN with wrong currentPin or mismatched confirmPin
+  const badCur = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'change_admin_pin', currentPin: '0000', newPin: '4829', confirmPin: '4829' }
+  });
+  assert.equal(badCur.status, 400);
+
+  const badMatch = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'change_admin_pin', currentPin: '9090', newPin: '4829', confirmPin: '4820' }
+  });
+  assert.equal(badMatch.status, 400);
+
+  // 4) Change PIN 9090 -> 482912 (6 digits)
+  const changed = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'change_admin_pin', currentPin: '9090', newPin: '482912', confirmPin: '482912' }
+  });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.data.securityConfig.hasCustomPin, true);
+  assert.equal(changed.data.securityConfig.pinLength, 6);
+
+  // Old PIN rejected, new PIN accepted
+  const oldCheck = await reqJson('/api/auth', { method: 'POST', body: { action: 'admin_verify_pin', pin: '9090' } });
+  assert.equal(oldCheck.status, 401);
+  const newCheck = await reqJson('/api/auth', { method: 'POST', body: { action: 'admin_verify_pin', pin: '482912' } });
+  assert.equal(newCheck.status, 200);
+  assert.equal(newCheck.data.valid, true);
+  assert.equal(newCheck.data.pinLength, 6);
+
+  // Reset PIN back to 9090 so default state remains 9090
+  const reset = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'change_admin_pin', currentPin: '482912', newPin: '9090', confirmPin: '9090' }
+  });
+  assert.equal(reset.status, 200);
+});
+
+test('57. Google Maps API Key in Admin Settings, secure server-side reverse_geocode proxy & accurate Indian address/pincode parsing', async () => {
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+  const { parseGoogleGeocodeResults } = require('../api/_lib/google-maps');
+
+  assert.ok(adminJs.includes("id: 'maps', label: 'Google Maps'") && adminJs.includes('testGoogleMapsKey') && adminJs.includes('clearGoogleMapsKey'), 'Admin Settings must include Google Maps tab with test & remove controls');
+  assert.ok(appJs.includes('/api/public?view=reverse_geocode'), 'Book Now GPS auto-fill must prioritize server-side Google Maps proxy');
+
+  // 1) Unit test Indian Google Geocoding parser (postal_code on secondary result)
+  const parsed = parseGoogleGeocodeResults([
+    {
+      formatted_address: 'Gala No. 1, Vishwakarma Apartment, Antop Hill, Sion, Mumbai, Maharashtra, India',
+      address_components: [
+        { long_name: 'Antop Hill', types: ['sublocality_level_1', 'sublocality'] },
+        { long_name: 'Mumbai', types: ['locality'] },
+        { long_name: 'Maharashtra', types: ['administrative_area_level_1'] }
+      ]
+    },
+    {
+      formatted_address: 'Sion, Mumbai, Maharashtra 400022, India',
+      address_components: [
+        { long_name: '400022', types: ['postal_code'] }
+      ]
+    }
+  ]);
+  assert.equal(parsed.city, 'Mumbai');
+  assert.equal(parsed.pincode, '400022');
+  assert.equal(parsed.state, 'Maharashtra');
+  assert.ok(parsed.addressLine.includes('400022') && !parsed.addressLine.endsWith('India'));
+
+  // 2) Public reverse_geocode proxy when no key set returns unconfigured cleanly
+  const unconf = await reqJson('/api/public?view=reverse_geocode&lat=19.0368&lng=72.8632');
+  assert.equal(unconf.status, 200);
+  assert.equal(unconf.data.configured, false);
+
+  // 3) Save key in Admin Settings -> masked preview returned, raw key never leaked
+  const saveKey = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_integrations', integrations: { googleMapsApiKey: 'AIzaTestFakeKey1234567890' } }
+  });
+  assert.equal(saveKey.status, 200);
+
+  const sAfter = await reqJson('/api/admin?view=settings', { token: adminToken });
+  assert.equal(sAfter.status, 200);
+  assert.equal(sAfter.data.integrationConfig.hasGoogleMapsApiKey, true);
+  assert.ok(sAfter.data.integrationConfig.googleMapsApiKeyMasked.includes('AIz') && sAfter.data.integrationConfig.googleMapsApiKeyMasked.includes('7890'));
+  assert.equal(JSON.stringify(sAfter.data).includes('AIzaTestFakeKey1234567890'), false, 'Raw Google Maps API key must never be exposed in GET settings response');
+  assert.equal(sAfter.data.readiness.googleMaps.status, 'configured');
+
+  // 4) Clear test key cleanly
+  const cleared = await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'clear_google_maps_key' } });
+  assert.equal(cleared.status, 200);
+});
+
+
