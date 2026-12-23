@@ -244,9 +244,12 @@ function buildNativeCorporateInvoicePdf({ invoice, booking, items = [], settings
     drawText(col.label, col.x + 4, y + 8, { font: 'F2', size: 8, color: navyColor, align: col.align, width: col.w - 8 });
   });
 
+  const effectiveItems = (Array.isArray(items) && items.length > 0)
+    ? items
+    : (Array.isArray(invoice && invoice.items) ? invoice.items : []);
   const tableRows = [];
   let totalQty = 0;
-  for (const it of items) {
+  for (const it of effectiveItems) {
     const q = Math.max(1, Number(it.quantity || 1));
     totalQty += q;
     const wLine1 = it.warrantyLabel || 'No Warranty';
@@ -255,10 +258,11 @@ function buildNativeCorporateInvoicePdf({ invoice, booking, items = [], settings
       : '';
     tableRows.push({ desc: it.partName, qty: String(q), unit: formatInr(it.unitPrice), w1: wLine1, w2: wLine2, total: formatInr(it.lineTotal) });
   }
-  if (Number(invoice.serviceCharge || 0) > 0 || tableRows.length === 0) {
+  const hasServiceWarrantyNative = Boolean(invoice.serviceWarrantyCode && invoice.serviceWarrantyCode !== 'none');
+  if (Number(invoice.serviceCharge || 0) > 0 || hasServiceWarrantyNative || tableRows.length === 0) {
     totalQty += 1;
     const sw1 = invoice.serviceWarrantyLabel || 'No Warranty';
-    const sw2 = invoice.serviceWarrantyCode && invoice.serviceWarrantyCode !== 'none' && invoice.serviceWarrantyExpiry
+    const sw2 = hasServiceWarrantyNative && invoice.serviceWarrantyExpiry
       ? `${formatDisplayDate(invoice.serviceWarrantyStart)} - ${formatDisplayDate(invoice.serviceWarrantyExpiry)}`
       : '';
     tableRows.push({ desc: 'Doorstep Service / Labour Charge', qty: '1', unit: formatInr(invoice.serviceCharge || 0), w1: sw1, w2: sw2, total: formatInr(invoice.serviceCharge || 0) });
@@ -277,7 +281,7 @@ function buildNativeCorporateInvoicePdf({ invoice, booking, items = [], settings
   let rowY = bodyStartY;
   tableRows.forEach((r, idx) => {
     drawText(String(idx + 1), cols[0].x + 3, rowY + 6, { size: 8.2, align: 'center', width: cols[0].w - 6 });
-    drawText(String(r.desc || '').slice(0, 38), cols[1].x + 5, rowY + 6, { font: 'F2', size: 8.2 });
+    drawText(String(r.desc || '').slice(0, 44), cols[1].x + 5, rowY + 6, { font: 'F2', size: 8.2 });
     drawText(r.qty, cols[2].x + 3, rowY + 6, { size: 8.2, align: 'center', width: cols[2].w - 6 });
     drawText(r.unit, cols[3].x + 4, rowY + 6, { size: 8.2, align: 'right', width: cols[3].w - 8 });
     drawText(r.w1, cols[4].x + 5, rowY + 5, { size: 7.5, color: '#334155' });
@@ -549,9 +553,12 @@ function generateStandardInvoicePdfBuffer({ invoice, booking, items = [], settin
       const tableBodyStartY = y + tableHeaderH;
       y = tableBodyStartY;
 
+      const effectiveItems = (Array.isArray(items) && items.length > 0)
+        ? items
+        : (Array.isArray(invoice && invoice.items) ? invoice.items : []);
       const tableRows = [];
       let totalQty = 0;
-      for (const it of items) {
+      for (const it of effectiveItems) {
         const q = Math.max(1, Number(it.quantity || 1));
         totalQty += q;
         const wInfo = it.warrantyCode && it.warrantyCode !== 'none' && it.warrantyExpiry
@@ -566,9 +573,10 @@ function generateStandardInvoicePdfBuffer({ invoice, booking, items = [], settin
         });
       }
 
-      if (Number(invoice.serviceCharge || 0) > 0 || tableRows.length === 0) {
+      const hasServiceWarranty = Boolean(invoice.serviceWarrantyCode && invoice.serviceWarrantyCode !== 'none');
+      if (Number(invoice.serviceCharge || 0) > 0 || hasServiceWarranty || tableRows.length === 0) {
         totalQty += 1;
-        const swInfo = invoice.serviceWarrantyCode && invoice.serviceWarrantyCode !== 'none' && invoice.serviceWarrantyExpiry
+        const swInfo = hasServiceWarranty && invoice.serviceWarrantyExpiry
           ? `${invoice.serviceWarrantyLabel}\n${formatDisplayDate(invoice.serviceWarrantyStart)} - ${formatDisplayDate(invoice.serviceWarrantyExpiry)}`
           : (invoice.serviceWarrantyLabel || 'No Warranty');
         tableRows.push({

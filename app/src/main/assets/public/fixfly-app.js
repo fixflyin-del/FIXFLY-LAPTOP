@@ -156,7 +156,11 @@
   }
 
   function getAuthHeaders(extra, options) {
-    const headers = Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, extra || {});
+    const omitContentType = Boolean(options && options.omitContentType);
+    const headers = Object.assign(
+      omitContentType ? { 'Accept': 'application/json' } : { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      extra || {}
+    );
     const skipAuth = options && options.skipAuth;
     if (!skipAuth) {
       const rawTok = readCustomerToken();
@@ -290,9 +294,11 @@
     const baseOpts = Object.assign({ credentials: 'include', cache: 'no-store' }, options || {});
     const timeoutMs = Number(baseOpts.timeoutMs || 18000);
     const skipAuth = Boolean(baseOpts.skipAuth);
+    const omitContentType = Boolean(baseOpts.omitContentType);
     const maxAttempts = Number(baseOpts.maxAttempts || 2);
     delete baseOpts.timeoutMs;
     delete baseOpts.skipAuth;
+    delete baseOpts.omitContentType;
     delete baseOpts.maxAttempts;
 
     const fullUrl = resolveApiUrl(url);
@@ -300,7 +306,7 @@
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const opts = Object.assign({}, baseOpts);
-      opts.headers = getAuthHeaders(baseOpts.headers, { skipAuth });
+      opts.headers = getAuthHeaders(baseOpts.headers, { skipAuth, omitContentType });
 
       let controller = null;
       let timer = null;
@@ -622,16 +628,21 @@
         if (err1 && err1.code === 1) return reject(err1);
         navigator.geolocation.getCurrentPosition(resolve, onFallbackErr, {
           enableHighAccuracy: false,
-          timeout: 8000,
-          maximumAge: 120000
+          timeout: 7000,
+          maximumAge: 60000
         });
       };
       navigator.geolocation.getCurrentPosition(resolve, onHighErr, {
         enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 30000
+        timeout: 6000,
+        maximumAge: 15000
       });
     });
+  }
+
+  function extractIndianPincode(text) {
+    const m = String(text || '').match(/\b([1-9]\d{5})\b/);
+    return m ? m[1] : '';
   }
 
   async function reverseGeocodeCoords(lat, lng) {
@@ -639,25 +650,40 @@
     let city = '';
     let pincode = '';
     let provider = '';
+    let googleError = '';
 
-    // 1. Primary: Google Maps Geocoding API via secure server proxy (when configured in Admin Settings → Google Maps)
+    // 1. Primary: Google Maps Geocoding API via secure server proxy (uses apiFetch so Vercel clearance cookies & 403 challenge retry work seamlessly)
     try {
-      const ctrl0 = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer0 = ctrl0 ? setTimeout(() => ctrl0.abort(), 7000) : null;
-      const gmUrl = resolveApiUrl('/api/public?view=reverse_geocode&lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng));
-      const resp0 = await fetch(gmUrl, { signal: ctrl0 ? ctrl0.signal : undefined, credentials: 'omit' });
-      if (timer0) clearTimeout(timer0);
-      if (resp0.ok) {
-        const gm = await resp0.json();
-        if (gm && gm.ok && gm.provider === 'google_maps') {
-          addressLine = String(gm.addressLine || '').trim();
-          city = String(gm.city || '').trim();
-          const gmPin = String(gm.pincode || '').replace(/\D/g, '');
-          if (/^\d{6}$/.test(gmPin)) pincode = gmPin;
-          if (addressLine || city || pincode) provider = 'google_maps';
+      const gmPath = '/api/public?view=reverse_geocode&lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng);
+      const gm = await apiFetch(gmPath, {
+        method: 'GET',
+        skipAuth: true,
+        omitContentType: true,
+        timeoutMs: 9500,
+        maxAttempts: 2
+      });
+      if (gm && gm.ok && gm.provider === 'google_maps') {
+        addressLine = String(gm.addressLine || gm.formattedAddress || '').trim();
+        city = String(gm.city || '').trim();
+        const gmPin = String(gm.pincode || '').replace(/\D/g, '');
+        if (/^[1-9]\d{5}$/.test(gmPin)) {
+          pincode = gmPin;
+        } else {
+          pincode = extractIndianPincode(addressLine);
+        }
+        if (addressLine || city || pincode) provider = 'google_maps';
+      } else if (gm && gm.configured && gm.error) {
+        googleError = String(gm.error);
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[Fixfly GPS] Google Maps reverse_geocode failed:', gm.status || '', googleError);
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      googleError = (e && e.message) ? String(e.message) : '';
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('[Fixfly GPS] Google Maps proxy error:', googleError);
+      }
+    }
 
     // 2. Fallback / Supplement: OpenStreetMap Nominatim (detailed Indian street/building/locality/postcode)
     if (!addressLine || !city || !pincode) {
@@ -729,7 +755,14 @@
       } catch (e) {}
     }
 
-    return { addressLine: addressLine.replace(/[\r\n]+/g, ' ').trim(), city, pincode, provider };
+    if (!pincode && addressLine) {
+      pincode = extractIndianPincode(addressLine);
+    }
+    if (pincode && addressLine && !addressLine.includes(pincode)) {
+      addressLine = addressLine + ' - ' + pincode;
+    }
+
+    return { addressLine: addressLine.replace(/[\r\n]+/g, ' ').trim(), city, pincode, provider, googleError };
   }
 
   let geoDetectRunning = {};
@@ -746,7 +779,10 @@
     const btnEl = document.getElementById(p + '-geo-btn');
 
     if (!areaEl) return;
-    if (!force && areaEl.dataset.userEdited === '1' && areaEl.value.trim()) {
+    const allAlreadyFilledByUser = areaEl.dataset.userEdited === '1' && areaEl.value.trim()
+      && (!cityEl || cityEl.value.trim())
+      && (!pinEl || pinEl.value.trim());
+    if (!force && allAlreadyFilledByUser) {
       return;
     }
     if (geoDetectRunning[p]) return;
@@ -765,26 +801,29 @@
       if (lngEl) lngEl.value = String(lng);
 
       const resolved = await reverseGeocodeCoords(lat, lng);
-      if (resolved.addressLine && (force || areaEl.dataset.userEdited !== '1')) {
+      if (resolved.addressLine && (force || areaEl.dataset.userEdited !== '1' || !areaEl.value.trim())) {
         areaEl.value = resolved.addressLine;
         areaEl.dataset.autoFilled = '1';
         areaEl.dataset.userEdited = '';
       }
-      if (cityEl && resolved.city && (force || cityEl.dataset.userEdited !== '1')) {
+      if (cityEl && resolved.city && (force || cityEl.dataset.userEdited !== '1' || !cityEl.value.trim())) {
         cityEl.value = resolved.city;
         cityEl.dataset.autoFilled = '1';
         cityEl.dataset.userEdited = '';
       }
-      if (pinEl && resolved.pincode && (force || pinEl.dataset.userEdited !== '1')) {
+      if (pinEl && resolved.pincode && (force || pinEl.dataset.userEdited !== '1' || !pinEl.value.trim())) {
         pinEl.value = resolved.pincode;
         pinEl.dataset.autoFilled = '1';
         pinEl.dataset.userEdited = '';
       }
 
       const acc = pos.coords && pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null;
-      if (resolved.addressLine) {
+      if (resolved.addressLine || resolved.city || resolved.pincode) {
         const badge = [resolved.city, resolved.pincode].filter(Boolean).join(' • ');
-        setGeoStatus(p, 'Location auto-filled' + (badge ? ' (' + badge + ')' : (acc ? ' (±' + acc + 'm)' : '')), 'ok');
+        const srcTag = resolved.provider === 'google_maps' ? ' via Google Maps' : '';
+        setGeoStatus(p, 'Location auto-filled' + srcTag + (badge ? ' (' + badge + ')' : (acc ? ' (±' + acc + 'm)' : '')), 'ok');
+      } else if (resolved.googleError) {
+        setGeoStatus(p, 'GPS found — ' + resolved.googleError.slice(0, 56), 'err');
       } else {
         setGeoStatus(p, 'GPS pinned — please confirm address', 'err');
       }
@@ -792,6 +831,10 @@
       const code = err && err.code;
       if (code === 1) {
         setGeoStatus(p, 'Allow location permission to auto-fill', 'err');
+      } else if (code === 2) {
+        setGeoStatus(p, 'Turn on device GPS & tap Re-detect GPS', 'err');
+      } else if (code === 3) {
+        setGeoStatus(p, 'GPS timed out — tap Re-detect GPS', 'err');
       } else {
         setGeoStatus(p, 'Could not auto-detect — tap Re-detect GPS', 'err');
       }

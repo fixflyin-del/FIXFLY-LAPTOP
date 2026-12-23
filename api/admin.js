@@ -1142,7 +1142,7 @@ module.exports = async function handler(req, res) {
         };
         const setSecret = (key) => {
           if (incoming[key] !== undefined && incoming[key] !== null) {
-            const val = String(incoming[key]).trim();
+            const val = String(incoming[key]).trim().replace(/^["']+|["']+$/g, '').trim();
             if (val) patch[key] = val;
           }
         };

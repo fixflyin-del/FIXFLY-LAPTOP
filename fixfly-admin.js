@@ -3573,26 +3573,47 @@
       updateQuickLiveSummary();
       return;
     }
-    container.innerHTML = STATE.quickSpares.map((row, idx) => `
-      <div class="grid grid-cols-12 gap-1.5 items-center bg-slate-50 p-2 rounded-xl border border-slate-200">
-        <input type="text" placeholder="Part name (e.g. SSD / Battery)" value="${esc(row.partName)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'partName', this.value)" class="col-span-5 text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5">
-        <input type="number" min="0" step="1" placeholder="Price ₹" value="${esc(row.unitCost)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'unitCost', this.value)" class="col-span-3 text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5">
-        <select onchange="FixflyAdmin.updateQuickSpare(${idx}, 'warrantyCode', this.value)" class="col-span-3 text-[11px] bg-white border border-slate-300 rounded-lg px-1.5 py-1.5">
-          ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${row.warrantyCode === o.code ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
-        </select>
-        <button type="button" onclick="FixflyAdmin.removeQuickSpare(${idx})" aria-label="Remove spare" class="col-span-1 text-rose-500 font-extrabold text-sm cursor-pointer">✕</button>
-      </div>`).join('');
+    container.innerHTML = STATE.quickSpares.map((row, idx) => {
+      const unitVal = row.unitPrice !== undefined ? row.unitPrice : (row.unitCost !== undefined ? row.unitCost : '');
+      const qtyVal = row.quantity !== undefined && row.quantity !== '' ? row.quantity : 1;
+      const wCode = row.warrantyCode || 'none';
+      return `
+      <div class="grid grid-cols-12 gap-1.5 items-end bg-slate-50 p-2 rounded-xl border border-slate-200">
+        <div class="col-span-12 sm:col-span-4">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Part Name</label>
+          <input type="text" placeholder="e.g. 512GB SSD / Battery" value="${esc(row.partName)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'partName', this.value)" class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div class="col-span-3 sm:col-span-2">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Qty</label>
+          <input type="number" min="1" step="1" placeholder="1" value="${esc(qtyVal)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'quantity', this.value)" class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div class="col-span-4 sm:col-span-2">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Unit (₹)</label>
+          <input type="number" min="0" step="0.01" placeholder="Price ₹" value="${esc(unitVal)}" oninput="FixflyAdmin.updateQuickSpare(${idx}, 'unitPrice', this.value)" class="w-full text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold focus:border-emerald-500 focus:outline-none">
+        </div>
+        <div class="col-span-4 sm:col-span-3">
+          <label class="block text-[9.5px] font-bold text-slate-500 mb-0.5">Warranty</label>
+          <select onchange="FixflyAdmin.updateQuickSpare(${idx}, 'warrantyCode', this.value)" class="w-full text-[11px] bg-white border border-slate-300 rounded-lg px-1.5 py-1.5 focus:border-emerald-500 focus:outline-none">
+            ${WARRANTY_SELECT_OPTIONS.map(o => `<option value="${o.code}" ${wCode === o.code ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="col-span-1 text-right">
+          <button type="button" onclick="FixflyAdmin.removeQuickSpare(${idx})" aria-label="Remove spare" class="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs inline-flex items-center justify-center cursor-pointer">✕</button>
+        </div>
+      </div>`;
+    }).join('');
     updateQuickLiveSummary();
   }
 
   function addQuickSpareRow() {
-    STATE.quickSpares.push({ partName: '', quantity: 1, unitCost: '', warrantyCode: '90_days' });
+    STATE.quickSpares.push({ partName: '', quantity: 1, unitPrice: '', warrantyCode: '90_days' });
     renderQuickSparesList();
   }
 
   function updateQuickSpare(idx, field, val) {
     if (!STATE.quickSpares[idx]) return;
     STATE.quickSpares[idx][field] = val;
+    if (field === 'unitPrice') delete STATE.quickSpares[idx].unitCost;
     updateQuickLiveSummary();
   }
 
@@ -3606,11 +3627,14 @@
     if (!el) return;
     const svc = Math.max(0, Number((document.getElementById('qd-service-charge') || {}).value || 0) || 0);
     const disc = Math.max(0, Number((document.getElementById('qd-discount') || {}).value || 0) || 0);
-    const spares = STATE.quickSpares.reduce((sum, r) => {
-      const c = Math.max(0, Number(r.unitCost || 0) || 0);
-      return sum + (r.partName && r.partName.trim() ? c : 0);
-    }, 0);
-    const grand = Math.max(0, svc + spares - disc);
+    const spares = Math.round(STATE.quickSpares.reduce((sum, r) => {
+      if (!r || !String(r.partName || '').trim()) return sum;
+      const q = Math.max(1, Math.round(Number(r.quantity || 1) || 1));
+      const rawPrice = r.unitPrice !== undefined && r.unitPrice !== '' ? r.unitPrice : r.unitCost;
+      const p = Math.max(0, Number(rawPrice || 0) || 0);
+      return sum + (q * p);
+    }, 0) * 100) / 100;
+    const grand = Math.round(Math.max(0, svc + spares - disc) * 100) / 100;
     el.innerHTML = `
       <div class="flex items-center justify-between text-xs text-slate-600">
         <span>Spares (${esc(formatInr(spares))}) + Service (${esc(formatInr(svc))})${disc > 0 ? ' - Disc (' + esc(formatInr(disc)) + ')' : ''}</span>
@@ -3974,18 +3998,32 @@
 
     let payload;
     if (isComplete) {
-      const items = STATE.quickSpares
+      const invalidSpareRow = STATE.quickSpares.find(r => {
+        if (!r) return false;
+        const name = String(r.partName || '').trim();
+        const rawPrice = r.unitPrice !== undefined && r.unitPrice !== '' ? r.unitPrice : r.unitCost;
+        const priceNum = Number(rawPrice || 0);
+        return !name && priceNum > 0;
+      });
+      if (invalidSpareRow) {
+        if (errEl) { errEl.textContent = 'Please enter a part name for each spare part row with a price (or remove the blank row).'; errEl.classList.remove('hidden'); }
+        return;
+      }
+      const spares = STATE.quickSpares
         .filter(r => r && String(r.partName || '').trim())
-        .map(r => ({
-          partName: String(r.partName).trim(),
-          quantity: 1,
-          unitCost: Math.max(0, Number(r.unitCost || 0) || 0),
-          warrantyCode: r.warrantyCode || 'none'
-        }));
+        .map(r => {
+          const rawPrice = r.unitPrice !== undefined && r.unitPrice !== '' ? r.unitPrice : r.unitCost;
+          return {
+            partName: String(r.partName).trim(),
+            quantity: Math.max(1, Math.round(Number(r.quantity || 1) || 1)),
+            unitPrice: Math.max(0, Math.round((Number(rawPrice || 0) || 0) * 100) / 100),
+            warrantyCode: r.warrantyCode || 'none'
+          };
+        });
       const serviceCharge = Math.max(0, Number((document.getElementById('qd-service-charge') || {}).value || 0) || 0);
       const discount = Math.max(0, Number((document.getElementById('qd-discount') || {}).value || 0) || 0);
-      const sparesSum = items.reduce((s, it) => s + it.unitCost, 0);
-      const grandTotal = Math.max(0, serviceCharge + sparesSum - discount);
+      const sparesSum = Math.round(spares.reduce((s, it) => s + (it.quantity * it.unitPrice), 0) * 100) / 100;
+      const grandTotal = Math.round(Math.max(0, serviceCharge + sparesSum - discount) * 100) / 100;
       const resolutionNote = ((document.getElementById('qd-resolution') || {}).value || '').trim();
       if (!resolutionNote) {
         if (errEl) { errEl.textContent = 'Resolution note (work performed) is required.'; errEl.classList.remove('hidden'); }
@@ -3993,11 +4031,12 @@
       }
       payload = Object.assign({}, baseFields, {
         action: 'direct_complete',
-        items,
+        spares,
         serviceCharge,
         otherCharges: 0,
         discount,
         amountPaid: grandTotal,
+        markPaidInFull: true,
         paymentMethod: ((document.getElementById('qd-payment-method') || {}).value || 'UPI'),
         serviceWarrantyCode: ((document.getElementById('qd-service-warranty') || {}).value || 'none'),
         resolutionNote
@@ -5943,7 +5982,7 @@
                   <button type="button" onclick="FixflyAdmin.togglePinInputVisibility('int-google-maps-key', this)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-brandNavy cursor-pointer" aria-label="Toggle API key visibility">👁</button>
                 </div>
                 <p class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                  Enable <strong>Geocoding API</strong> in Google Cloud Console. Your key stays hidden safely on the server — customers never see it in the browser. If no key is set, Fixfly falls back to OpenStreetMap automatically.
+                  Enable <strong>Geocoding API</strong> in Google Cloud Console and keep <strong>Application Restrictions = None</strong> (HTTP Referrer / Website restrictions block server-side Geocoding calls). Your key stays hidden safely on the server — customers never see it in the browser.
                 </p>
               </div>
 

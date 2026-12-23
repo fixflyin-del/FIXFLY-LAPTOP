@@ -189,7 +189,9 @@ async function hydrateBookingsBatch(rows, { includePrivateAdmin = false } = {}) 
 }
 
 function validateAndComputeBilling(body, todayYmd = getTodayIstYmd()) {
-  const sparesInput = Array.isArray(body.spares) ? body.spares : [];
+  const sparesInput = Array.isArray(body.spares)
+    ? body.spares
+    : (Array.isArray(body.items) ? body.items : []);
   const items = [];
   let sparesTotal = 0;
 
@@ -198,7 +200,10 @@ function validateAndComputeBilling(body, todayYmd = getTodayIstYmd()) {
     const partName = String(row.partName || '').trim();
     if (!partName) continue;
     const quantity = Math.max(1, Math.round(Number(row.quantity || 1)));
-    const unitPrice = roundMoney(row.unitPrice);
+    const rawUnit = row.unitPrice !== undefined && row.unitPrice !== null && row.unitPrice !== ''
+      ? row.unitPrice
+      : (row.unitCost !== undefined && row.unitCost !== null && row.unitCost !== '' ? row.unitCost : 0);
+    const unitPrice = roundMoney(rawUnit);
     if (unitPrice < 0) throw new Error('Spare part unit price cannot be negative.');
     const warrantyCode = String(row.warrantyCode || 'none');
     if (!WARRANTY_BY_CODE[warrantyCode]) {
@@ -855,6 +860,7 @@ module.exports = async function handler(req, res) {
           serviceWarrantyLabel: calc.serviceWarrantyLabel,
           serviceWarrantyStart: calc.serviceWarrantyStart,
           serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          items: savedItems,
           issuedAt: now,
           updatedAt: now
         };
@@ -1156,6 +1162,7 @@ module.exports = async function handler(req, res) {
           serviceWarrantyLabel: calc.serviceWarrantyLabel,
           serviceWarrantyStart: calc.serviceWarrantyStart,
           serviceWarrantyExpiry: calc.serviceWarrantyExpiry,
+          items: savedItems,
           issuedAt: now,
           updatedAt: now
         };

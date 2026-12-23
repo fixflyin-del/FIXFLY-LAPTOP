@@ -3996,6 +3996,16 @@ test('42. Clean Admin Header (Burger + Transparent Logo + Wallet), Slide-out Dra
   assert.ok(directComp.data.invoice && directComp.data.invoice.invoiceNumber, 'direct_complete must generate a Non-GST PDF invoice');
   assert.equal(directComp.data.invoice.grandTotal, 3000, 'Invoice total must be spares (2500) + service (600) - discount (100) = 3000');
   assert.equal(directComp.data.invoice.paymentStatus, 'Paid');
+  assert.equal((directComp.data.booking.items || []).length, 1, 'direct_complete must save spare part item on booking');
+  assert.equal(directComp.data.booking.items[0].partName, 'OEM MacBook Battery');
+  assert.equal(directComp.data.booking.items[0].warrantyCode, '180_days');
+  assert.equal(directComp.data.booking.items[0].warrantyLabel, '180 days');
+  assert.ok(directComp.data.booking.items[0].warrantyExpiry, 'direct_complete spare item must have warrantyExpiry');
+  assert.equal((directComp.data.invoice.items || []).length, 1, 'direct_complete invoice must snapshot spare part items');
+  assert.equal(directComp.data.invoice.items[0].partName, 'OEM MacBook Battery');
+  assert.equal(directComp.data.invoice.items[0].warrantyLabel, '180 days');
+  assert.equal(directComp.data.invoice.serviceWarrantyCode, '90_days');
+  assert.equal(directComp.data.invoice.serviceWarrantyLabel, '90 days');
 
   // Verify idempotency replay does not duplicate booking or invoice
   const directCompReplay = await reqJson('/api/bookings', {
@@ -4010,6 +4020,56 @@ test('42. Clean Admin Header (Burger + Transparent Logo + Wallet), Slide-out Dra
   assert.equal(directCompReplay.status, 201);
   assert.equal(directCompReplay.data.idempotentReplay, true);
   assert.equal(directCompReplay.data.booking.id, directComp.data.booking.id);
+
+  // Verify legacy Admin UI payload (items + unitCost + serviceCharge=0 + serviceWarrantyCode=30_days) also preserves spares & warranties in PDF
+  const legacyComp = await reqJson('/api/bookings', {
+    method: 'POST',
+    headers: { 'X-Fixfly-Admin': '1', 'X-Idempotency-Key': 'dc-legacy-' + Date.now() },
+    body: {
+      action: 'direct_complete',
+      customerName: 'Kiran Spare Warranty',
+      customerPhone: '9820611122',
+      serviceAddress: 'Andheri East, Mumbai',
+      deviceCategory: 'Laptop',
+      resolutionNote: 'Installed 512GB NVMe SSD and verified boot.',
+      serviceCharge: 0,
+      discount: 0,
+      serviceWarrantyCode: '30_days',
+      paymentMethod: 'UPI',
+      items: [
+        { partName: '512GB NVMe SSD Crucial', quantity: 2, unitCost: 2200, warrantyCode: '1_year' }
+      ]
+    }
+  });
+  assert.equal(legacyComp.status, 201);
+  assert.equal(legacyComp.data.invoice.sparesTotal, 4400, 'Legacy items + unitCost payload must compute sparesTotal (2 * 2200)');
+  assert.equal(legacyComp.data.invoice.grandTotal, 4400);
+  assert.equal(legacyComp.data.invoice.items[0].partName, '512GB NVMe SSD Crucial');
+  assert.equal(legacyComp.data.invoice.items[0].quantity, 2);
+  assert.equal(legacyComp.data.invoice.items[0].unitPrice, 2200);
+  assert.equal(legacyComp.data.invoice.items[0].lineTotal, 4400);
+  assert.equal(legacyComp.data.invoice.items[0].warrantyLabel, '1 year');
+
+  // Verify generated invoice PDF includes both spare part details & warranty AND 30-day service warranty even with Rs. 0 service charge
+  const { generateStandardInvoicePdfBuffer } = require('../api/_lib/pdf');
+  const testPdfBuf = await generateStandardInvoicePdfBuffer({
+    invoice: legacyComp.data.invoice,
+    booking: legacyComp.data.booking,
+    items: [],
+    settings: {}
+  });
+  const testPdfStr = testPdfBuf.toString('latin1');
+  assert.ok(testPdfStr.includes('512GB NVMe SSD Crucial'), 'Invoice PDF must include spare part name (via invoice.items fallback)');
+  assert.ok(testPdfStr.includes('1 year'), 'Invoice PDF must include spare part warranty label');
+  assert.ok(testPdfStr.includes('30 days'), 'Invoice PDF must include service warranty even when serviceCharge is 0');
+
+  // Verify Admin JS Direct Complete submits spares + unitPrice + quantity + warrantyCode
+  const adminJsCheck = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const qdFnStart = adminJsCheck.indexOf('async function submitQuickDirectAction');
+  const qdFnEnd = adminJsCheck.indexOf('// ==================== 5. MORE HUB', qdFnStart);
+  const qdFnBody = adminJsCheck.slice(qdFnStart, qdFnEnd);
+  assert.ok(qdFnBody.includes("action: 'direct_complete'") && qdFnBody.includes('\n        spares,') && qdFnBody.includes('unitPrice:') && qdFnBody.includes('quantity:') && qdFnBody.includes('warrantyCode:'), 'submitQuickDirectAction must send spares with quantity, unitPrice, and warrantyCode');
+  assert.ok(qdFnBody.includes('markPaidInFull: true'), 'submitQuickDirectAction must mark direct invoice paid in full');
 
   // 2) Direct Reschedule in a single atomic request (no prior booking created)
   const directReschedKey = 'dr-idem-' + Date.now();
@@ -5094,6 +5154,34 @@ test('57. Google Maps API Key in Admin Settings, secure server-side reverse_geoc
   assert.equal(parsed.pincode, '400022');
   assert.equal(parsed.state, 'Maharashtra');
   assert.ok(parsed.addressLine.includes('400022') && !parsed.addressLine.endsWith('India'));
+
+  // 1b) Skip Plus Code primary result & extract 6-digit Indian pincode from formatted_address + strip Division/District
+  const plusParsed = parseGoogleGeocodeResults([
+    {
+      types: ['plus_code'],
+      formatted_address: '2VX7+G9Q, Pune Division, Maharashtra, India',
+      address_components: [
+        { long_name: 'Pune Division', types: ['administrative_area_level_2'] },
+        { long_name: 'Maharashtra', types: ['administrative_area_level_1'] }
+      ]
+    },
+    {
+      types: ['street_address', 'premise'],
+      formatted_address: '2VX7+G9Q, Flat 402, Baner Road, Pune, Maharashtra 411045, India',
+      address_components: [
+        { long_name: 'Baner', types: ['sublocality_level_1'] },
+        { long_name: 'Pune', types: ['locality'] },
+        { long_name: 'Maharashtra', types: ['administrative_area_level_1'] }
+      ]
+    }
+  ]);
+  assert.equal(plusParsed.city, 'Pune');
+  assert.equal(plusParsed.pincode, '411045', 'Must extract 6-digit Indian pincode from formatted_address even if postal_code component is omitted');
+  assert.ok(!plusParsed.addressLine.includes('2VX7+G9Q'), 'Must strip leading Plus Code from street address');
+  const rgStart = appJs.indexOf('async function reverseGeocodeCoords');
+  const rgEnd = appJs.indexOf('let geoDetectRunning', rgStart);
+  const rgBody = appJs.slice(rgStart, rgEnd);
+  assert.ok(rgBody.includes('apiFetch(gmPath') && !rgBody.includes("credentials: 'omit'"), 'reverseGeocodeCoords must use apiFetch (not credentials: omit) so Vercel cookies & 403 retry work');
 
   // 2) Public reverse_geocode proxy when no key set returns unconfigured cleanly
   const unconf = await reqJson('/api/public?view=reverse_geocode&lat=19.0368&lng=72.8632');

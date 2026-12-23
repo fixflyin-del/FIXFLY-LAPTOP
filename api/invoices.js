@@ -64,10 +64,13 @@ module.exports = async function handler(req, res) {
               db.listSubCollection('bookings', invoice.bookingId, 'items'),
               db.getPublicSettings()
             ]);
+            const resolvedItems = (Array.isArray(items) && items.length > 0)
+              ? items
+              : (Array.isArray(invoice.items) ? invoice.items : []);
             pdfBuf = await generateStandardInvoicePdfBuffer({
               invoice,
               booking: booking || {},
-              items,
+              items: resolvedItems,
               settings
             });
           }
@@ -166,10 +169,13 @@ module.exports = async function handler(req, res) {
         updatedAt: now
       });
 
+      const resolvedItems = (Array.isArray(items) && items.length > 0)
+        ? items
+        : (Array.isArray(invoice.items) ? invoice.items : []);
       const pdfBuffer = await generateStandardInvoicePdfBuffer({
         invoice: updatedInvoiceDraft,
         booking: booking || {},
-        items,
+        items: resolvedItems,
         settings
       });
 
