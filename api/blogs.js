@@ -30,19 +30,46 @@ function normalizeSlug(raw) {
     .replace(/^-|-$/g, '');
 }
 
+function isPublishedArticle(art) {
+  if (!art || typeof art !== 'object') return false;
+  if (art.published === false) return false;
+  if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+  return true;
+}
+
 function sanitizeArticle(art) {
   if (!art || typeof art !== 'object') return null;
   const slug = normalizeSlug(art.slug || art.title);
   if (!slug) return null;
+  const image = String(art.image || '').trim();
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  let published;
+  if (typeof art.published === 'boolean') {
+    published = art.published;
+  } else if (rawStatus === 'draft') {
+    published = false;
+  } else if (rawStatus === 'published') {
+    published = true;
+  } else {
+    // Backwards-compatible default for legacy/migrated articles and existing API callers
+    published = true;
+  }
+  const updatedAt = Number(art.updatedAt) || Date.now();
+  const publishedAt = published
+    ? (Number(art.publishedAt) || updatedAt)
+    : 0;
   return {
     slug,
     title: String(art.title || 'Untitled Article').trim(),
     category: String(art.category || 'Laptop Repair').trim(),
     date: String(art.date || new Date().toISOString().split('T')[0]).trim(),
-    image: String(art.image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80').trim(),
+    image,
     excerpt: String(art.excerpt || '').trim(),
     content: String(art.content || '').trim(),
-    updatedAt: Number(art.updatedAt) || Date.now(),
+    published,
+    status: published ? 'published' : 'draft',
+    publishedAt,
+    updatedAt,
     isCustom: true
   };
 }
@@ -98,13 +125,16 @@ module.exports = async function handler(req, res) {
         .filter(d => d && d.slug)
         .map(d => ({ slug: d.slug, deletedAt: Number(d.deletedAt) || 1 }));
 
-      const articles = mergeBlogs(baseArticles, customBlogs, deletedSlugs);
+      const allMerged = mergeBlogs(baseArticles, customBlogs, deletedSlugs);
+      const articles = allMerged.filter(isPublishedArticle);
+      const draftBlogs = allMerged.filter(a => !isPublishedArticle(a));
       return sendJson(res, 200, {
         ok: true,
         persistedToCloud: true,
         persistedToDisk: !db.isFirestoreActive(),
         storageBackend: db.isFirestoreActive() ? 'firestore' : 'local_fallback',
         customBlogs,
+        draftBlogs,
         deletedSlugs,
         articles
       }, { cacheControl: 'public, s-maxage=900, stale-while-revalidate=3600' });

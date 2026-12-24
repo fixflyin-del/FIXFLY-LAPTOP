@@ -5280,3 +5280,95 @@ test('58. Individual service SEO URLs (/services/<seoSlug>) work for static and 
   const adminJs = fs.readFileSync(path.join(process.cwd(), 'fixfly-admin.js'), 'utf8');
   assert.ok(adminJs.includes('Open live service SEO page') && adminJs.includes('FixflyAdmin.copyText'));
 });
+
+test('59. Blog Save-only draft workflow and automatic publish on row image upload', async () => {
+  const draftSlug = 'test-draft-auto-publish-blog';
+  const uploadedImgUrl = 'https://res.cloudinary.com/demo/image/upload/v1/fixfly/blog/auto-publish.jpg';
+
+  // 1) Save blog as draft with NO image -> must NOT inject Unsplash fallback and must stay hidden from public articles
+  const saveDraft = await reqJson('/api/blogs', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      slug: draftSlug,
+      title: 'Draft Blog Waiting For Image Upload',
+      category: 'Laptop Repair',
+      image: '',
+      excerpt: 'Saved as draft without an image.',
+      content: '<p>Draft content waiting for banner image.</p>',
+      published: false,
+      status: 'draft',
+      date: '2026-12-24'
+    }
+  });
+  assert.equal(saveDraft.status, 200);
+  assert.equal(saveDraft.data.ok, true);
+
+  const afterDraft = await reqJson('/api/blogs');
+  assert.equal(afterDraft.status, 200);
+  const draftInCustom = afterDraft.data.customBlogs.find(a => a.slug === draftSlug);
+  assert.ok(draftInCustom, 'Draft blog must be returned in customBlogs for admin list');
+  assert.equal(draftInCustom.image, '', 'Draft blog must keep empty image (no Unsplash fallback)');
+  assert.equal(draftInCustom.published, false, 'Draft blog must have published=false');
+  assert.equal(draftInCustom.status, 'draft', 'Draft blog must have status=draft');
+  assert.ok(afterDraft.data.draftBlogs.some(a => a.slug === draftSlug), 'Draft blog must appear in draftBlogs');
+  assert.ok(!afterDraft.data.articles.some(a => a.slug === draftSlug), 'Draft blog must be hidden from public articles');
+
+  // 2) Simulate row-level image upload completion -> auto-publish live
+  const publishWithImg = await reqJson('/api/blogs', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      slug: draftSlug,
+      origSlug: draftSlug,
+      title: 'Draft Blog Waiting For Image Upload',
+      category: 'Laptop Repair',
+      image: uploadedImgUrl,
+      excerpt: 'Saved as draft without an image.',
+      content: '<p>Draft content waiting for banner image.</p>',
+      published: true,
+      status: 'published',
+      publishedAt: Date.now(),
+      updatedAt: Date.now(),
+      date: '2026-12-24'
+    }
+  });
+  assert.equal(publishWithImg.status, 200);
+
+  const afterUpload = await reqJson('/api/blogs');
+  const liveArt = afterUpload.data.articles.find(a => a.slug === draftSlug);
+  assert.ok(liveArt, 'Blog with uploaded image must automatically appear in public articles');
+  assert.equal(liveArt.image, uploadedImgUrl);
+  assert.equal(liveArt.published, true);
+  assert.equal(liveArt.status, 'published');
+  assert.ok(!afterUpload.data.draftBlogs.some(a => a.slug === draftSlug), 'Published blog must leave draftBlogs');
+
+  // Cleanup
+  await reqJson('/api/blogs/delete', { method: 'POST', token: adminToken, body: { slug: draftSlug } });
+
+  // 3) Static UI & synced asset checks
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.ok(!adminHtml.includes('Save & Publish Article'), 'admin.html must NOT have direct Save & Publish button');
+  assert.ok(adminHtml.includes('<span>💾 Save</span>'), 'admin.html must show Save-only button');
+  assert.ok(!/id="admin-blog-image"[^>]*\brequired\b/.test(adminHtml), '#admin-blog-image must be optional (no required attr)');
+  assert.ok(adminHtml.includes('async function handleBlogListImageUpload('), 'admin.html must have row-level image upload handler');
+  assert.ok(adminHtml.includes('published: true') && adminHtml.includes("status: 'published'"), 'Row upload must auto-publish the article');
+  assert.ok(adminHtml.includes('triggerBlogRowImageUpload('), 'Each row in admin blog list must provide Upload Image button');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  const blogStoreJs = fs.readFileSync(path.join(ROOT, 'blog-store.js'), 'utf8');
+  assert.ok(blogStoreJs.includes('function isPublishedArticle(') && blogStoreJs.includes('filterPublishedArticles'));
+  assert.ok(blogStoreJs.includes("cache: 'default', credentials: 'omit'"), 'Edge CDN caching fetch must remain intact');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'blog-store.js'), 'utf8'), blogStoreJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'blog-store.js'), 'utf8'), blogStoreJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'blog-store.js'), 'utf8'), blogStoreJs);
+
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('filterPublishedArticles'), 'Public index.html must hide draft blogs');
+  assert.ok(!/id="admin-blog-image"[^>]*\brequired\b/.test(indexHtml), 'Embedded blog form image input must also be optional');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'index.html'), 'utf8'), indexHtml);
+});
+

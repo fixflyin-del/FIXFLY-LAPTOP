@@ -47,19 +47,47 @@
     return 'blog_v2_' + ascii.slice(0, 120);
   }
 
+  function isPublishedArticle(art) {
+    if (!art || typeof art !== 'object') return false;
+    if (art.published === false) return false;
+    if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+    return true;
+  }
+
+  function filterPublishedArticles(list) {
+    return (Array.isArray(list) ? list : []).filter(isPublishedArticle);
+  }
+
   function sanitizeArticle(art) {
     if (!art || typeof art !== 'object') return null;
     const slug = String(art.slug || '').trim();
     if (!slug) return null;
+    const image = String(art.image || '').trim();
+    const rawStatus = String(art.status || '').trim().toLowerCase();
+    let published;
+    if (typeof art.published === 'boolean') {
+      published = art.published;
+    } else if (rawStatus === 'draft') {
+      published = false;
+    } else if (rawStatus === 'published') {
+      published = true;
+    } else {
+      published = true;
+    }
+    const updatedAt = Number(art.updatedAt) || 0;
+    const publishedAt = published ? (Number(art.publishedAt) || updatedAt) : 0;
     return {
       slug: slug,
       title: String(art.title || 'Untitled Article').trim(),
       category: String(art.category || 'Laptop Repair').trim(),
       date: String(art.date || new Date().toISOString().split('T')[0]).trim(),
-      image: String(art.image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80').trim(),
+      image: image,
       excerpt: String(art.excerpt || '').trim(),
       content: String(art.content || '').trim(),
-      updatedAt: Number(art.updatedAt) || 0,
+      published: published,
+      status: published ? 'published' : 'draft',
+      publishedAt: publishedAt,
+      updatedAt: updatedAt,
       isCustom: true
     };
   }
@@ -82,12 +110,14 @@
         seen.add(clean.slug);
         out.push(clean);
       } else {
+        const basePublished = isPublishedArticle(base);
         const changed =
           String(base.title || '').trim() !== clean.title ||
           String(base.category || '').trim() !== clean.category ||
           String(base.image || '').trim() !== clean.image ||
           String(base.excerpt || '').trim() !== clean.excerpt ||
           String(base.content || '').trim() !== clean.content ||
+          basePublished !== clean.published ||
           Number(clean.updatedAt || 0) > Number(base.updatedAt || 0);
         if (changed) {
           seen.add(clean.slug);
@@ -593,10 +623,12 @@
       });
     }
 
+    const allArticles = mergeArticles(getMigratedArticles(), merged.customBlogs, merged.deletedSlugs, opts.builtinArticles);
     return {
       customBlogs: merged.customBlogs,
       deletedSlugs: merged.deletedSlugs,
-      articles: mergeArticles(getMigratedArticles(), merged.customBlogs, merged.deletedSlugs, opts.builtinArticles),
+      articles: allArticles,
+      publishedArticles: filterPublishedArticles(allArticles),
       cloudReadHealthy,
       cloudSynced: cloudSyncedNow,
       pendingCount: getPendingSyncCount()
@@ -810,6 +842,8 @@
     suggestUniqueSlug,
     getPendingSyncCount,
     extractCustomDelta,
+    isPublishedArticle,
+    filterPublishedArticles,
     readLocalCustomSync,
     readLocalDeletedSync,
     mergeArticles,

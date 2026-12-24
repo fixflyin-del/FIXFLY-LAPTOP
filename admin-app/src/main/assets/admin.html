@@ -883,8 +883,8 @@
       <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <h2 id="admin-blog-form-heading" class="text-lg font-bold text-brandNavy font-heading mb-1">Publish High-Ranking Google SEO Blog Article</h2>
-            <p class="text-xs text-slate-500">Write comprehensive articles with feature images, keywords, and targeted multi-city topics.</p>
+            <h2 id="admin-blog-form-heading" class="text-lg font-bold text-brandNavy font-heading mb-1">Write SEO Blog Article</h2>
+            <p class="text-xs text-slate-500">Write your article and click Save. It will be saved in the list below as a Draft — upload an image there and it will publish automatically.</p>
           </div>
           <button type="button" id="admin-blog-cancel-edit" onclick="cancelBlogEdit()" class="hidden bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl transition">
             ✕ Cancel Edit
@@ -918,9 +918,9 @@
               <input type="text" id="admin-blog-slug" oninput="this.dataset.manualEdit='1'" placeholder="laptop-repair-navi-mumbai" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Featured Image <span class="text-emerald-600 font-bold text-[11px]">(Upload or URL • 1200 × 630 px, 16:9 Banner)</span></label>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Featured Image <span class="text-amber-700 font-semibold text-[11px]">(Optional — upload in list below to auto-publish)</span></label>
               <div class="flex flex-col sm:flex-row gap-2">
-                <input type="url" id="admin-blog-image" oninput="updateImagePreview('admin-blog-image')" placeholder="Upload banner image or paste URL..." class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+                <input type="url" id="admin-blog-image" oninput="updateImagePreview('admin-blog-image')" placeholder="Leave blank to save as Draft, or paste image URL..." class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
                 <input type="file" id="admin-blog-image-file" accept="image/*" class="hidden" onchange="handleCloudinaryFieldUpload(this, 'admin-blog-image', 'fixfly/blog')">
                 <button type="button" id="admin-blog-image-upload-btn" onclick="triggerImageUpload('admin-blog-image')" class="min-h-[44px] px-4 py-2.5 bg-brandBlue hover:bg-[#0665af] text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0">
                   <span>☁️ Upload Banner</span>
@@ -931,7 +931,7 @@
                 <img id="admin-blog-image-preview-img" src="" alt="Preview" class="w-20 h-11 rounded-lg object-cover border border-slate-200 bg-white flex-shrink-0">
                 <span id="admin-blog-image-preview-meta" class="text-[11px] text-slate-500 truncate flex-1"></span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-0.5">Recommended pixel size: 1200 × 630 px (16:9 aspect ratio, optimal for Google SEO cards and WhatsApp preview).</p>
+              <p class="text-[10px] text-slate-400 mt-0.5">Recommended: 1200 × 630 px (16:9). Bina image ke Save karne par blog niche Draft list me save hoga — wahan image upload karte hi automatic publish ho jayega.</p>
             </div>
           </div>
 
@@ -947,7 +947,7 @@
 
           <div class="flex flex-wrap items-center gap-3 pt-2">
             <button type="submit" id="admin-blog-submit-btn" class="bg-brandBlue hover:bg-[#0665af] text-white font-bold text-xs sm:text-sm py-3.5 px-8 rounded-xl shadow transition flex items-center gap-2">
-              <span>🚀 Save & Publish Article</span>
+              <span>💾 Save</span>
             </button>
             <button type="button" onclick="exportMigratedBlogsJs()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm py-3.5 px-6 rounded-xl shadow transition flex items-center gap-2">
               <span>📥 Download Updated migrated_blogs.js</span>
@@ -956,12 +956,16 @@
         </form>
       </div>
 
-      <!-- Published Blogs Directory & Table Card -->
-      <div class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
+      <!-- Saved Blogs Directory & Auto-Publish Image Upload Table Card -->
+      <div id="admin-blogs-list-card" class="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
-            <h3 class="text-base font-bold text-brandNavy font-heading">All Published SEO Blog Articles (<span id="admin-blogs-count">0</span>)</h3>
-            <p class="text-xs text-slate-500">Includes all 51 migrated WordPress high-ranking articles and your custom publications.</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="text-base font-bold text-brandNavy font-heading">All Blog Articles (<span id="admin-blogs-count">0</span>)</h3>
+              <span id="admin-blogs-live-badge" class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">0 Live</span>
+              <span id="admin-blogs-draft-badge" class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">0 Draft</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">Saved drafts appear here with an <strong>Upload Image</strong> button — image upload hote hi blog automatic live publish ho jata hai.</p>
           </div>
           <div class="flex items-center gap-3">
             <input type="text" id="admin-blog-search" oninput="filterAdminBlogs(this.value)" placeholder="Search blogs by title or slug..." class="text-xs bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-slate-800 focus:outline-none w-64">
@@ -973,6 +977,7 @@
             <thead class="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
               <tr>
                 <th class="py-3 px-4">Article Title & Category</th>
+                <th class="py-3 px-4">Image & Status</th>
                 <th class="py-3 px-4">SEO URL Slug</th>
                 <th class="py-3 px-4">Date</th>
                 <th class="py-3 px-4 text-right">Actions</th>
@@ -2396,40 +2401,208 @@
       }
     }
 
+    function escapeAdminBlogHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function isAdminBlogPublished(art) {
+      if (!art || typeof art !== 'object') return false;
+      if (art.published === false) return false;
+      if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+      return true;
+    }
+
+    function triggerBlogRowImageUpload(btn) {
+      const row = btn && btn.closest('tr');
+      const input = row ? row.querySelector('input[type="file"][data-blog-row-upload]') : null;
+      if (input) input.click();
+    }
+
+    async function handleBlogListImageUpload(fileInput, slug) {
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) return;
+
+      const art = AdminBlogsList.find(a => a && a.slug === slug);
+      if (!art) {
+        fileInput.value = '';
+        return;
+      }
+
+      const row = fileInput.closest('tr');
+      const uploadBtn = row ? row.querySelector('[data-blog-upload-btn]') : null;
+      const statusEl = row ? row.querySelector('[data-blog-upload-status]') : null;
+      const origBtnHtml = uploadBtn ? uploadBtn.innerHTML : '';
+
+      const setRowStatus = (msg, tone) => {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.className = 'text-[10px] font-bold mt-1 ' + (
+          tone === 'error' ? 'text-red-600' : tone === 'success' ? 'text-emerald-700' : 'text-brandBlue'
+        );
+        statusEl.classList.remove('hidden');
+      };
+
+      if (!window.FixflyCloudinary || typeof window.FixflyCloudinary.uploadImage !== 'function') {
+        setRowStatus('Cloudinary uploader unavailable. Refresh & retry.', 'error');
+        fileInput.value = '';
+        return;
+      }
+
+      if (uploadBtn) {
+        uploadBtn.disabled = true;
+        uploadBtn.innerHTML = '<span>⏳ 0%</span>';
+      }
+      setRowStatus('Uploading image...', 'info');
+
+      try {
+        const result = await window.FixflyCloudinary.uploadImage(file, {
+          folder: 'fixfly/blog',
+          onProgress: (pct) => {
+            const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+            if (uploadBtn) uploadBtn.innerHTML = '<span>⏳ ' + p + '%</span>';
+            setRowStatus('Uploading (' + p + '%)...', 'info');
+          }
+        });
+
+        const uploadedUrl = String((result && (result.optimizedUrl || result.url)) || '').trim();
+        if (!uploadedUrl) {
+          throw new Error('Upload completed without an image URL.');
+        }
+
+        if (uploadBtn) uploadBtn.innerHTML = '<span>⏳ Publishing...</span>';
+        setRowStatus('Auto-publishing live...', 'info');
+
+        const nowTs = Date.now();
+        const updatedArticle = Object.assign({}, art, {
+          image: uploadedUrl,
+          published: true,
+          status: 'published',
+          publishedAt: Number(art.publishedAt) || nowTs,
+          date: art.date || new Date().toISOString().split('T')[0],
+          updatedAt: nowTs,
+          isCustom: true
+        });
+
+        let cloudOk = false;
+        let serverOk = false;
+        let totalCustomCount = 1;
+        if (window.FixflyBlogStore && typeof window.FixflyBlogStore.saveCustomArticle === 'function') {
+          const res = await window.FixflyBlogStore.saveCustomArticle(updatedArticle, art.slug);
+          AdminBlogsList = res.articles;
+          totalCustomCount = res.customBlogs.length;
+          const st = res.status || {};
+          cloudOk = Boolean(st.savedCloud);
+          serverOk = Boolean(st.savedServer);
+          setAdminBlogSyncBadge(
+            cloudOk ? ('✓ Live Cloud Synced (' + totalCustomCount + ' custom)') : ('⚠️ Pending Cloud Sync (' + (st.pendingSyncCount || 1) + ')'),
+            Boolean(serverOk || cloudOk)
+          );
+        } else {
+          AdminBlogsList = AdminBlogsList.map(item => (item && item.slug === art.slug) ? updatedArticle : item);
+          localStorage.setItem('fixfly_custom_blogs', JSON.stringify(AdminBlogsList));
+        }
+
+        filterAdminBlogs((document.getElementById('admin-blog-search') || {}).value || '');
+
+        if (cloudOk || serverOk) {
+          alert(`✅ Image uploaded & blog automatically published LIVE!\n\nTitle: "${art.title}"\nLive URL: /${art.slug}/`);
+        } else {
+          alert(`✅ Image uploaded & blog marked LIVE on this device!\n\nTitle: "${art.title}"\n⚠️ Click "🔄 Sync Cloud Now" once connected so it syncs to fixfly.in.`);
+        }
+      } catch (err) {
+        setRowStatus((err && err.message) ? err.message : 'Upload failed.', 'error');
+        if (uploadBtn) {
+          uploadBtn.disabled = false;
+          uploadBtn.innerHTML = origBtnHtml;
+        }
+      } finally {
+        fileInput.value = '';
+      }
+    }
+
     function renderAdminBlogsTable() {
       const tbody = document.getElementById('admin-blogs-tbody');
       const countEl = document.getElementById('admin-blogs-count');
+      const liveEl = document.getElementById('admin-blogs-live-badge');
+      const draftEl = document.getElementById('admin-blogs-draft-badge');
+      const totalLive = AdminBlogsList.filter(isAdminBlogPublished).length;
+      const totalDraft = AdminBlogsList.length - totalLive;
       if (countEl) countEl.innerText = AdminBlogsList.length;
+      if (liveEl) liveEl.innerText = totalLive + ' Live';
+      if (draftEl) draftEl.innerText = totalDraft + ' Draft';
       if (!tbody) return;
 
       if (!AdminBlogsFiltered.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-slate-400">No blog articles match your search.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="py-6 text-center text-slate-400">No blog articles match your search.</td></tr>';
         return;
       }
 
       tbody.innerHTML = AdminBlogsFiltered.map(a => {
-        const safeSlug = a.slug || '';
+        const safeSlug = String(a.slug || '');
         const encodedSlug = encodeURIComponent(safeSlug);
-        const safeTitle = String(a.title || 'Untitled').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const safeSlugText = escapeAdminBlogHtml(safeSlug);
+        const safeTitle = escapeAdminBlogHtml(a.title || 'Untitled');
+        const safeCat = escapeAdminBlogHtml(a.category || 'Guide');
+        const safeDate = escapeAdminBlogHtml(a.date || 'Saved');
+        const rawImg = String(a.image || '').trim();
+        const isLive = isAdminBlogPublished(a);
+        const thumbUrl = rawImg && window.FixflyCloudinary && typeof window.FixflyCloudinary.optimizeUrl === 'function'
+          ? window.FixflyCloudinary.optimizeUrl(rawImg)
+          : rawImg;
+        const safeThumbUrl = escapeAdminBlogHtml(thumbUrl);
         const customBadge = a.isCustom
           ? '<span class="inline-block text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded mt-0.5 ml-1">Lifetime Saved</span>'
           : '';
+        const statusPill = isLive
+          ? '<span class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full whitespace-nowrap">● Live Published</span>'
+          : '<span class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full whitespace-nowrap">● Draft (Upload Image)</span>';
+        const thumbHtml = rawImg
+          ? `<img src="${safeThumbUrl}" alt="${safeTitle}" class="w-16 h-10 rounded-lg object-cover border border-slate-200 bg-slate-100 flex-shrink-0">`
+          : `<div class="w-16 h-10 rounded-lg border border-dashed border-amber-400 bg-amber-50 text-amber-700 text-[9px] font-bold flex items-center justify-center text-center leading-tight px-1 flex-shrink-0">No Image</div>`;
+        const uploadBtnClass = isLive
+          ? 'min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] font-bold transition whitespace-nowrap inline-flex items-center gap-1'
+          : 'min-h-[36px] px-3 py-1.5 rounded-lg bg-brandBlue hover:bg-[#0665af] text-white text-[11px] font-bold shadow-xs transition whitespace-nowrap inline-flex items-center gap-1';
+        const uploadBtnLabel = isLive ? '🔄 Change Image' : '☁️ Upload Image';
+        const viewLink = isLive
+          ? `<a href="/${encodedSlug}/" target="_blank" class="text-xs font-bold text-brandBlue hover:underline">View ↗</a>`
+          : `<span class="text-[11px] font-semibold text-slate-400">Draft</span>`;
+
         return `
-          <tr class="hover:bg-slate-50 transition">
+          <tr class="hover:bg-slate-50 transition ${isLive ? '' : 'bg-amber-50/30'}">
             <td class="py-3 px-4">
               <div class="font-bold text-slate-800 text-xs">${safeTitle}</div>
-              <span class="inline-block text-[10px] font-semibold text-brandBlue bg-blue-50 px-2 py-0.5 rounded mt-0.5">${a.category || 'Guide'}</span>${customBadge}
+              <div class="flex flex-wrap items-center gap-1 mt-0.5">
+                <span class="inline-block text-[10px] font-semibold text-brandBlue bg-blue-50 px-2 py-0.5 rounded">${safeCat}</span>${customBadge}
+              </div>
+            </td>
+            <td class="py-3 px-4">
+              <div class="flex items-center gap-2.5">
+                ${thumbHtml}
+                <div class="min-w-0">
+                  <div>${statusPill}</div>
+                  <div class="mt-1.5 flex items-center gap-1.5">
+                    <input type="file" accept="image/*" class="hidden" data-blog-row-upload="1" onchange="handleBlogListImageUpload(this, decodeURIComponent('${encodedSlug}'))">
+                    <button type="button" data-blog-upload-btn="1" onclick="triggerBlogRowImageUpload(this)" class="${uploadBtnClass}">
+                      <span>${uploadBtnLabel}</span>
+                    </button>
+                  </div>
+                  <div data-blog-upload-status="1" class="hidden text-[10px] font-bold mt-1"></div>
+                </div>
+              </div>
             </td>
             <td class="py-3 px-4 font-mono text-[11px] text-slate-500">
-              /${safeSlug}/
+              /${safeSlugText}/
             </td>
             <td class="py-3 px-4 text-slate-400 text-[11px] whitespace-nowrap">
-              ${a.date || 'Published'}
+              ${safeDate}
             </td>
             <td class="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-              <a href="/${safeSlug}/" target="_blank" class="text-xs font-bold text-brandBlue hover:underline">
-                View ↗
-              </a>
+              ${viewLink}
               <button type="button" onclick="editAdminBlog(decodeURIComponent('${encodedSlug}'))" class="text-xs font-bold text-amber-600 hover:text-amber-700">
                 Edit
               </button>
@@ -2477,22 +2650,29 @@
         slug = nextUnique;
       }
 
+      const existingArt = origSlug ? AdminBlogsList.find(a => a && a.slug === origSlug) : null;
       const cat = document.getElementById('admin-blog-cat').value.trim();
       const image = document.getElementById('admin-blog-image').value.trim();
       const excerpt = document.getElementById('admin-blog-excerpt').value.trim();
       const rawBody = document.getElementById('admin-blog-content').value.trim();
 
       const formattedContent = rawBody.startsWith('<') ? rawBody : `<h2>${title}</h2><p>${rawBody.split('\n').join('<br>')}</p>`;
+      const nowTs = Date.now();
+      const hasImage = Boolean(image);
+      const isPublished = hasImage;
 
       const articleObj = {
         slug,
         title,
         category: cat,
-        date: new Date().toISOString().split('T')[0],
-        image: image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80',
+        date: (existingArt && existingArt.date) || new Date().toISOString().split('T')[0],
+        image,
         excerpt,
         content: formattedContent,
-        updatedAt: Date.now(),
+        published: isPublished,
+        status: isPublished ? 'published' : 'draft',
+        publishedAt: isPublished ? ((existingArt && Number(existingArt.publishedAt)) || nowTs) : 0,
+        updatedAt: nowTs,
         isCustom: true
       };
 
@@ -2500,7 +2680,7 @@
       const prevBtnHtml = submitBtn ? submitBtn.innerHTML : '';
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.innerHTML = '<span>⏳ Saving & Syncing to Live Cloud...</span>';
+        submitBtn.innerHTML = '<span>⏳ Saving...</span>';
       }
 
       try {
@@ -2537,17 +2717,26 @@
         cancelBlogEdit();
         filterAdminBlogs((document.getElementById('admin-blog-search') || {}).value || '');
 
-        if (cloudOk || serverOk) {
-          alert(`✅ Article "${title}" permanently saved & synced!\n\nSaved to: ${saveSummary}\nTotal Custom Articles Live: ${totalCustomCount}\nURL: /${slug}/\n\nAll your published articles will stay live across refreshes and all devices.`);
+        const listCard = document.getElementById('admin-blogs-list-card');
+        if (listCard) listCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+        if (!isPublished) {
+          if (cloudOk || serverOk) {
+            alert(`✅ Blog "${title}" saved as Draft in the list below!\n\nAb niche list me "☁️ Upload Image" button par click karke image upload karein — image upload hote hi blog automatic live publish ho jayega.`);
+          } else {
+            alert(`⚠️ Blog "${title}" saved as Draft on this device (${saveSummary}).\n\nNiche list me "☁️ Upload Image" se image upload karte hi publish ho jayega, aur connection milte hi cloud sync ho jayega.`);
+          }
+        } else if (cloudOk || serverOk) {
+          alert(`✅ Blog "${title}" saved & automatically published LIVE!\n\nSaved to: ${saveSummary}\nURL: /${slug}/`);
         } else {
-          alert(`⚠️ Article "${title}" was saved safely on this device (${saveSummary}), but Live Cloud Sync could not complete right now.\n\nClick "🔄 Sync Cloud Now" once your connection stabilizes so it appears on fixfly.in for all visitors.`);
+          alert(`⚠️ Blog "${title}" saved on this device (${saveSummary}), but Live Cloud Sync could not complete right now.\n\nClick "🔄 Sync Cloud Now" once your connection stabilizes.`);
         }
       } catch (err) {
         alert('Error saving article: ' + ((err && err.message) || 'Unknown error'));
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
-          submitBtn.innerHTML = prevBtnHtml || '<span>🚀 Save & Publish Article</span>';
+          submitBtn.innerHTML = prevBtnHtml || '<span>💾 Save</span>';
         }
       }
     }
@@ -2567,7 +2756,7 @@
       document.getElementById('admin-blog-content').value = (art.content || '').replace(/<[^>]*>/g, '\n').trim();
 
       document.getElementById('admin-blog-form-heading').innerText = 'Edit SEO Blog Article: ' + art.title;
-      document.getElementById('admin-blog-submit-btn').innerHTML = '<span>💾 Save Changes to Article</span>';
+      document.getElementById('admin-blog-submit-btn').innerHTML = '<span>💾 Save Changes</span>';
       document.getElementById('admin-blog-cancel-edit').classList.remove('hidden');
 
       // Scroll to form
@@ -2585,8 +2774,8 @@
       updateImagePreview('admin-blog-image');
       document.getElementById('admin-blog-excerpt').value = '';
       document.getElementById('admin-blog-content').value = '';
-      document.getElementById('admin-blog-form-heading').innerText = 'Publish High-Ranking Google SEO Blog Article';
-      document.getElementById('admin-blog-submit-btn').innerHTML = '<span>🚀 Save & Publish Article</span>';
+      document.getElementById('admin-blog-form-heading').innerText = 'Write SEO Blog Article';
+      document.getElementById('admin-blog-submit-btn').innerHTML = '<span>💾 Save</span>';
       document.getElementById('admin-blog-cancel-edit').classList.add('hidden');
     }
 
