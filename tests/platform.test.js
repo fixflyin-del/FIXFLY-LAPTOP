@@ -5372,3 +5372,105 @@ test('59. Blog Save-only draft workflow and automatic publish on row image uploa
   assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'index.html'), 'utf8'), indexHtml);
 });
 
+test('60. Meta Pixel 909455907565470 fires Lead conversion strictly on confirmed bookings with eventID deduplication', async () => {
+  const vm = require('vm');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'fixfly-app.js'), 'utf8');
+
+  // 1) Official Meta Pixel URLs & ID present in user web app and synced copies
+  assert.ok(indexHtml.includes('https://connect.facebook.net/en_US/fbevents.js'), 'Must load official Meta Pixel script URL');
+  assert.ok(indexHtml.includes("fbq('init', '909455907565470');"), 'Must initialize pixel 909455907565470');
+  assert.ok(indexHtml.includes("fbq('track', 'PageView');"), 'Must track PageView on load');
+  assert.ok(indexHtml.includes('https://www.facebook.com/tr?id=909455907565470&amp;ev=PageView&amp;noscript=1'), 'Must include valid noscript tracking pixel in body');
+  assert.ok(!indexHtml.includes("'https://facebook.net'"), 'Must not leave truncated facebook.net URL');
+
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'index.html'), 'utf8'), indexHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'fixfly-app.js'), 'utf8'), appJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'app', 'src', 'main', 'assets', 'public', 'fixfly-app.js'), 'utf8'), appJs);
+
+  // Prerendered service SEO landing page also has Meta Pixel
+  const laptopSvcHtml = fs.readFileSync(path.join(ROOT, 'services', 'laptop-repair.html'), 'utf8');
+  assert.ok(laptopSvcHtml.includes('https://connect.facebook.net/en_US/fbevents.js'));
+  assert.ok(laptopSvcHtml.includes("fbq('init', '909455907565470');"));
+
+  // Admin & Vendor portals must NOT include customer Meta Pixel
+  assert.ok(!fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8').includes('909455907565470'));
+  assert.ok(!fs.readFileSync(path.join(ROOT, 'vendor.html'), 'utf8').includes('909455907565470'));
+
+  // 2) fixfly-app.js gates conversion on confirmed booking + avoids parsing % discount labels as INR value
+  assert.ok(appJs.includes('meta_confirmed_booking: true'), 'fixfly-app.js must flag server-confirmed bookings for Meta Pixel');
+  assert.ok(appJs.includes('!/%/.test(rawRateStr)'), 'fixfly-app.js must ignore percentage discount text when parsing INR value');
+  assert.ok(!indexHtml.includes("openCustomBookingModal(") || !/function openCustomBookingModal[\s\S]{0,600}fbq\(/.test(indexHtml), 'Opening Book Now modal must NOT fire Meta conversion');
+
+  // 3) Sandbox-execute FIXFLY_CONVERSION_READINESS block to verify exact runtime behavior
+  const match = indexHtml.match(/\/\* FIXFLY_CONVERSION_READINESS_START \*\/([\s\S]*?)\/\* FIXFLY_CONVERSION_READINESS_END \*\//);
+  assert.ok(match && match[1], 'FIXFLY_CONVERSION_READINESS block must exist');
+
+  const fbqCalls = [];
+  const ss = new Map();
+  const win = {
+    dataLayer: [],
+    location: { pathname: '/' },
+    fbq: (...args) => fbqCalls.push(args),
+    gtag: () => {}
+  };
+  const sandbox = {
+    window: win,
+    document: {
+      title: 'Fixfly',
+      querySelector: () => null,
+      addEventListener: () => {}
+    },
+    sessionStorage: {
+      getItem: k => (ss.has(k) ? ss.get(k) : null),
+      setItem: (k, v) => ss.set(k, v)
+    },
+    AppState: { currentView: 'home' },
+    Set, JSON, Array, Object, String, Number
+  };
+  vm.runInNewContext(match[1], sandbox);
+
+  // Non-booking events must NOT fire fbq Lead
+  win.fixflyTrackConversionEvent('phone_call_click', { phone_number: '9931354354' });
+  win.fixflyTrackConversionEvent('whatsapp_click', { whatsapp_url: 'https://wa.me/919931354354' });
+  win.fixflyTrackConversionEvent('form_submission', { form_id: 'quick-dispatch-form' });
+  win.fixflyTrackConversionEvent('booking_form_submit', { booking_code: 'FX-UNCONFIRMED' });
+  assert.equal(fbqCalls.length, 0, 'Non-booking and unconfirmed events must NOT trigger Meta Pixel Lead');
+
+  // Server-confirmed booking fires Lead exactly once with eventID deduplication
+  win.fixflyTrackConversionEvent('booking_form_submit', {
+    booking_code: 'FX-2026-9991',
+    service_name: 'Laptop Repair at Home',
+    device_category: 'Laptop',
+    value: 199,
+    currency: 'INR',
+    meta_confirmed_booking: true
+  });
+  win.fixflyTrackConversionEvent('booking_form_submit', {
+    booking_code: 'FX-2026-9991',
+    service_name: 'Laptop Repair at Home',
+    device_category: 'Laptop',
+    value: 199,
+    currency: 'INR',
+    meta_confirmed_booking: true
+  });
+  assert.equal(fbqCalls.length, 1, 'Duplicate booking_code must be deduplicated');
+  assert.equal(fbqCalls[0][0], 'track');
+  assert.equal(fbqCalls[0][1], 'Lead');
+  assert.equal(fbqCalls[0][2].value, 199);
+  assert.equal(fbqCalls[0][2].currency, 'INR');
+  assert.equal(fbqCalls[0][3] && fbqCalls[0][3].eventID, 'FX-2026-9991');
+
+  // Admin portal view suppresses Meta Pixel Lead
+  sandbox.AppState.currentView = 'admin-portal';
+  win.fixflyTrackConversionEvent('booking_form_submit', {
+    booking_code: 'FX-2026-ADMIN',
+    meta_confirmed_booking: true
+  });
+  assert.equal(fbqCalls.length, 1, 'Admin portal view must NOT trigger Meta Pixel Lead');
+});
+
+

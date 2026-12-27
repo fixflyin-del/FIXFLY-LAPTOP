@@ -44,6 +44,22 @@
     gtag('config', 'G-E35CEKDLNJ');
   </script>
 
+  <!-- Meta Pixel Code -->
+  <script>
+    !function(f,b,e,v,n,t,s)
+    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+    n.queue=[];t=b.createElement(e);t.async=!0;
+    t.src=v;s=b.getElementsByTagName(e)[0];
+    s.parentNode.insertBefore(t,s)}(window, document,'script',
+    'https://connect.facebook.net/en_US/fbevents.js');
+    window.FIXFLY_META_PIXEL_ID = '909455907565470';
+    fbq('init', '909455907565470');
+    fbq('track', 'PageView');
+  </script>
+  <!-- End Meta Pixel Code -->
+
   <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -492,6 +508,7 @@
   <script type="application/ld+json" id="dynamic-page-schema">{"@context":"https://schema.org","@type":"WebPage","name":"Fixfly Innovations Pvt. Ltd. | Doorstep Laptop, MacBook & PC Repair","description":"Fixfly Innovations Pvt. Ltd. provides multi-brand doorstep laptop, MacBook, and desktop PC repair & maintenance service. We are located on these places: Delhi, Mumbai, Thane, Pune, and Bangalore.","url":"https://fixfly.in/"}</script>
 </head>
 <body class="bg-[#F4F7FB] text-slate-800 antialiased min-h-screen flex flex-col selection:bg-brandSky selection:text-brandNavy">
+  <noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=909455907565470&amp;ev=PageView&amp;noscript=1" /></noscript>
 
   <!-- ANIMATED PROFESSIONAL FIXFLY SPLASH SCREEN (Web & Android App Launch) -->
   <div id="fixfly-splash-screen" role="status" aria-label="Loading Fixfly Trusted Laptop Repair Service" onclick="window.__dismissFixflySplash && window.__dismissFixflySplash()">
@@ -6897,6 +6914,32 @@
         }
       };
 
+      const firedMetaBookings = new Set();
+      function hasMetaBookingFired(key) {
+        if (!key) return false;
+        if (firedMetaBookings.has(key)) return true;
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('fixfly_meta_fired_bookings') || '[]');
+          if (Array.isArray(saved) && saved.indexOf(key) !== -1) {
+            firedMetaBookings.add(key);
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      }
+      function markMetaBookingFired(key) {
+        if (!key) return;
+        firedMetaBookings.add(key);
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('fixfly_meta_fired_bookings') || '[]');
+          const list = Array.isArray(saved) ? saved : [];
+          if (list.indexOf(key) === -1) {
+            list.push(key);
+            sessionStorage.setItem('fixfly_meta_fired_bookings', JSON.stringify(list.slice(-50)));
+          }
+        } catch (e) {}
+      }
+
       window.fixflyTrackConversionEvent = function(eventName, payload) {
         try {
           if (typeof AppState !== 'undefined' && AppState.currentView === 'admin-portal') return;
@@ -6912,6 +6955,30 @@
             page_title: typeof document !== 'undefined' ? document.title : ''
           }, payload || {});
           window.dataLayer.push(eventData);
+
+          // Meta Pixel conversion fires strictly on a server-confirmed booking submission
+          if (
+            eventName === 'booking_form_submit' &&
+            payload &&
+            payload.meta_confirmed_booking === true &&
+            typeof window.fbq === 'function'
+          ) {
+            const dedupKey = String(payload.booking_code || payload.booking_id || '').trim();
+            if (dedupKey && !hasMetaBookingFired(dedupKey)) {
+              markMetaBookingFired(dedupKey);
+              const metaParams = {
+                content_name: String(payload.service_name || 'Doorstep Repair Booking'),
+                content_category: String(payload.device_category || 'Repair Service'),
+                content_type: 'product',
+                content_ids: [dedupKey],
+                currency: payload.currency || 'INR'
+              };
+              if (typeof payload.value === 'number' && Number.isFinite(payload.value) && payload.value > 0) {
+                metaParams.value = payload.value;
+              }
+              window.fbq('track', 'Lead', metaParams, { eventID: dedupKey });
+            }
+          }
 
           const cfg = window.FIXFLY_ADS_CONVERSION_CONFIG;
           const convId = cfg && typeof cfg.googleAdsConversionId === 'string' ? cfg.googleAdsConversionId.trim() : '';
@@ -6981,6 +7048,6 @@
       } catch (e) {}
     })();
   </script>
-  <script src="/fixfly-app.js?v=20261221b"></script>
+  <script src="/fixfly-app.js?v=20261227meta"></script>
 </body>
 </html>

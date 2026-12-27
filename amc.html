@@ -44,6 +44,22 @@
     gtag('config', 'G-E35CEKDLNJ');
   </script>
 
+  <!-- Meta Pixel Code -->
+  <script>
+    !function(f,b,e,v,n,t,s)
+    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+    n.queue=[];t=b.createElement(e);t.async=!0;
+    t.src=v;s=b.getElementsByTagName(e)[0];
+    s.parentNode.insertBefore(t,s)}(window, document,'script',
+    'https://connect.facebook.net/en_US/fbevents.js');
+    window.FIXFLY_META_PIXEL_ID = '909455907565470';
+    fbq('init', '909455907565470');
+    fbq('track', 'PageView');
+  </script>
+  <!-- End Meta Pixel Code -->
+
   <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -492,6 +508,7 @@
   <script type="application/ld+json" id="dynamic-page-schema">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"Annual Maintenance Contracts (AMC) for Laptops & PCs | Fixfly Innovations","description":"Request customized Annual Maintenance Contracts (AMC) from Fixfly Innovations Pvt. Ltd. for laptops, desktops, All-in-One PCs, and gaming workstations.","url":"https://fixfly.in/amc"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://fixfly.in/"},{"@type":"ListItem","position":2,"name":"Annual Maintenance Contracts (AMC) for Laptops & PCs","item":"https://fixfly.in/amc"}]}]}</script>
 </head>
 <body class="bg-[#F4F7FB] text-slate-800 antialiased min-h-screen flex flex-col selection:bg-brandSky selection:text-brandNavy">
+  <noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=909455907565470&amp;ev=PageView&amp;noscript=1" /></noscript>
 
   <!-- ANIMATED PROFESSIONAL FIXFLY SPLASH SCREEN (Web & Android App Launch) -->
   <div id="fixfly-splash-screen" role="status" aria-label="Loading Fixfly Trusted Laptop Repair Service" onclick="window.__dismissFixflySplash && window.__dismissFixflySplash()">
@@ -2568,9 +2585,9 @@
                 <input type="text" id="admin-blog-cat" placeholder="e.g. Hardware Guide" class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
               </div>
               <div class="sm:col-span-2">
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Featured Image (Upload or URL)</label>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Featured Image (Optional — upload to auto-publish)</label>
                 <div class="flex flex-col sm:flex-row gap-2">
-                  <input type="url" id="admin-blog-image" oninput="updateImagePreview('admin-blog-image')" placeholder="Upload banner or paste URL..." class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none" required>
+                  <input type="url" id="admin-blog-image" oninput="updateImagePreview('admin-blog-image')" placeholder="Leave blank for Draft, or upload/paste URL..." class="flex-1 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
                   <input type="file" id="admin-blog-image-file" accept="image/*" class="hidden" onchange="handleCloudinaryFieldUpload(this, 'admin-blog-image', 'fixfly/blog')">
                   <button type="button" id="admin-blog-image-upload-btn" onclick="triggerImageUpload('admin-blog-image')" class="min-h-[44px] px-4 py-2.5 bg-brandBlue hover:bg-[#0665af] text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0">
                     <span>☁️ Upload Banner</span>
@@ -2595,7 +2612,7 @@
             </div>
 
             <button type="submit" id="portal-blog-submit-btn" class="bg-brandBlue hover:bg-[#0665af] text-white font-bold text-sm py-3 px-6 rounded-xl shadow transition">
-              🚀 Publish SEO Article (Lifetime Auto-Save)
+              💾 Save
             </button>
           </form>
         </div>
@@ -3496,7 +3513,11 @@
               autoFlushPending: true
             });
             if (syncedBlogs && Array.isArray(syncedBlogs.articles) && syncedBlogs.articles.length) {
-              AppState.articles = syncedBlogs.articles;
+              const publishedOnly = (window.FixflyBlogStore && typeof window.FixflyBlogStore.filterPublishedArticles === 'function')
+                ? window.FixflyBlogStore.filterPublishedArticles(syncedBlogs.articles)
+                : syncedBlogs.articles.filter(a => a && a.published !== false && a.status !== 'draft');
+              AppState.articles = publishedOnly;
+              AppState.filteredArticles = [...AppState.articles];
               renderArticles();
               renderHomeBlogs();
 
@@ -4854,19 +4875,22 @@
         ? window.WP_MIGRATED_ARTICLES
         : [];
       if (window.FixflyBlogStore && typeof window.FixflyBlogStore.mergeArticles === 'function') {
-        AppState.articles = window.FixflyBlogStore.mergeArticles(
+        const mergedAll = window.FixflyBlogStore.mergeArticles(
           migrated,
           window.FixflyBlogStore.readLocalCustomSync(),
           window.FixflyBlogStore.readLocalDeletedSync(),
           BuiltinArticles
         );
+        AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
+          ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
+          : mergedAll.filter(a => a && a.published !== false && a.status !== 'draft');
       } else {
         const localCustom = JSON.parse(localStorage.getItem('fixfly_custom_blogs') || '[]') || [];
         const map = new Map();
         localCustom.forEach(a => { if (a && a.slug) map.set(a.slug, a); });
         migrated.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
         BuiltinArticles.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
-        AppState.articles = Array.from(map.values());
+        AppState.articles = Array.from(map.values()).filter(a => a && a.published !== false && a.status !== 'draft');
       }
       AppState.filteredArticles = [...AppState.articles];
     }
@@ -5449,15 +5473,20 @@
       const excerpt = document.getElementById('admin-blog-excerpt').value.trim();
       const content = document.getElementById('admin-blog-content').value.trim();
 
+      const nowTs = Date.now();
+      const hasImage = Boolean(image);
       const newArticle = {
         slug,
         title,
         category: cat,
         date: new Date().toISOString().split('T')[0],
-        image: image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80',
+        image,
         excerpt,
         content: content.startsWith('<') ? content : `<h2>${title}</h2><p>${content.replace(/\n/g, '<br>')}</p>`,
-        updatedAt: Date.now(),
+        published: hasImage,
+        status: hasImage ? 'published' : 'draft',
+        publishedAt: hasImage ? nowTs : 0,
+        updatedAt: nowTs,
         isCustom: true
       };
 
@@ -5465,7 +5494,7 @@
       const prevTxt = btn ? btn.innerText : '';
       if (btn) {
         btn.disabled = true;
-        btn.innerText = '⏳ Saving & Syncing...';
+        btn.innerText = '⏳ Saving...';
       }
 
       try {
@@ -5474,12 +5503,15 @@
         let serverOk = false;
         if (window.FixflyBlogStore && typeof window.FixflyBlogStore.saveCustomArticle === 'function') {
           const res = await window.FixflyBlogStore.saveCustomArticle(newArticle, '');
-          AppState.articles = window.FixflyBlogStore.mergeArticles(
+          const mergedAll = window.FixflyBlogStore.mergeArticles(
             window.WP_MIGRATED_ARTICLES,
             res.customBlogs,
             res.deletedSlugs,
             BuiltinArticles
           );
+          AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
+            ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
+            : mergedAll.filter(a => a && a.published !== false && a.status !== 'draft');
           cloudOk = Boolean(res.status.savedCloud);
           serverOk = Boolean(res.status.savedServer);
           const layers = [];
@@ -5493,13 +5525,16 @@
           const localCustom = JSON.parse(localStorage.getItem('fixfly_custom_blogs') || '[]') || [];
           localCustom.unshift(newArticle);
           localStorage.setItem('fixfly_custom_blogs', JSON.stringify(localCustom));
-          AppState.articles.unshift(newArticle);
+          if (hasImage) AppState.articles.unshift(newArticle);
         }
 
+        AppState.filteredArticles = [...AppState.articles];
         renderArticles();
         renderHomeBlogs();
-        if (cloudOk || serverOk) {
-          alert(`✅ SEO Blog Article "${title}" saved & synced!\n\nSaved to: ${savedTo}\nURL: /${slug}/`);
+        if (!hasImage) {
+          alert(`✅ Blog "${title}" saved as Draft!\n\nAdmin Panel me blog list se image upload karte hi ye automatic publish ho jayega.`);
+        } else if (cloudOk || serverOk) {
+          alert(`✅ SEO Blog Article "${title}" saved & automatically published!\n\nSaved to: ${savedTo}\nURL: /${slug}/`);
         } else {
           alert(`⚠️ SEO Blog Article "${title}" saved locally (${savedTo}), but Cloud Sync could not complete right now. It will auto-retry when connected.`);
         }
@@ -5508,11 +5543,11 @@
         if (slugEl) delete slugEl.dataset.manualEdit;
         updateImagePreview('admin-blog-image');
       } catch (err) {
-        alert('Error publishing blog: ' + ((err && err.message) || 'Unknown error'));
+        alert('Error saving blog: ' + ((err && err.message) || 'Unknown error'));
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.innerText = prevTxt || '🚀 Publish SEO Article (Lifetime Auto-Save)';
+          btn.innerText = prevTxt || '💾 Save';
         }
       }
     }
@@ -6879,6 +6914,32 @@
         }
       };
 
+      const firedMetaBookings = new Set();
+      function hasMetaBookingFired(key) {
+        if (!key) return false;
+        if (firedMetaBookings.has(key)) return true;
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('fixfly_meta_fired_bookings') || '[]');
+          if (Array.isArray(saved) && saved.indexOf(key) !== -1) {
+            firedMetaBookings.add(key);
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      }
+      function markMetaBookingFired(key) {
+        if (!key) return;
+        firedMetaBookings.add(key);
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('fixfly_meta_fired_bookings') || '[]');
+          const list = Array.isArray(saved) ? saved : [];
+          if (list.indexOf(key) === -1) {
+            list.push(key);
+            sessionStorage.setItem('fixfly_meta_fired_bookings', JSON.stringify(list.slice(-50)));
+          }
+        } catch (e) {}
+      }
+
       window.fixflyTrackConversionEvent = function(eventName, payload) {
         try {
           if (typeof AppState !== 'undefined' && AppState.currentView === 'admin-portal') return;
@@ -6894,6 +6955,30 @@
             page_title: typeof document !== 'undefined' ? document.title : ''
           }, payload || {});
           window.dataLayer.push(eventData);
+
+          // Meta Pixel conversion fires strictly on a server-confirmed booking submission
+          if (
+            eventName === 'booking_form_submit' &&
+            payload &&
+            payload.meta_confirmed_booking === true &&
+            typeof window.fbq === 'function'
+          ) {
+            const dedupKey = String(payload.booking_code || payload.booking_id || '').trim();
+            if (dedupKey && !hasMetaBookingFired(dedupKey)) {
+              markMetaBookingFired(dedupKey);
+              const metaParams = {
+                content_name: String(payload.service_name || 'Doorstep Repair Booking'),
+                content_category: String(payload.device_category || 'Repair Service'),
+                content_type: 'product',
+                content_ids: [dedupKey],
+                currency: payload.currency || 'INR'
+              };
+              if (typeof payload.value === 'number' && Number.isFinite(payload.value) && payload.value > 0) {
+                metaParams.value = payload.value;
+              }
+              window.fbq('track', 'Lead', metaParams, { eventID: dedupKey });
+            }
+          }
 
           const cfg = window.FIXFLY_ADS_CONVERSION_CONFIG;
           const convId = cfg && typeof cfg.googleAdsConversionId === 'string' ? cfg.googleAdsConversionId.trim() : '';
@@ -6963,6 +7048,6 @@
       } catch (e) {}
     })();
   </script>
-  <script src="/fixfly-app.js?v=20261221b"></script>
+  <script src="/fixfly-app.js?v=20261227meta"></script>
 </body>
 </html>

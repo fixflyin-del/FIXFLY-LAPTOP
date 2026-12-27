@@ -943,11 +943,29 @@
       updateBottomNavBookingDot();
       renderMyBookings();
 
-      if (typeof window.fixflyTrackConversionEvent === 'function') {
+      const confirmedBooking = data && data.booking;
+      const confirmedCode = confirmedBooking ? String(confirmedBooking.bookingCode || confirmedBooking.id || '').trim() : '';
+      if (confirmedBooking && confirmedCode && typeof window.fixflyTrackConversionEvent === 'function') {
+        const rawRateEl = document.getElementById(p + '-service-price');
+        const rawRateStr = rawRateEl ? String(rawRateEl.value || '').trim() : '';
+        let numericValue;
+        if (rawRateStr && !/%/.test(rawRateStr) && (/₹|\bRs\.?/i.test(rawRateStr) || /^\s*\d[\d,]*(?:\.\d+)?\s*$/.test(rawRateStr))) {
+          const parsedMatch = rawRateStr.replace(/,/g, '').match(/\d+(?:\.\d+)?/);
+          if (parsedMatch) {
+            const candidate = Number(parsedMatch[0]);
+            if (Number.isFinite(candidate) && candidate > 0) numericValue = candidate;
+          }
+        }
         window.fixflyTrackConversionEvent('booking_form_submit', {
-          booking_code: data.booking && data.booking.bookingCode,
+          booking_code: confirmedCode,
+          booking_id: confirmedBooking.id || '',
           service_name: payload.serviceTitle,
-          device_category: payload.deviceCategory
+          device_category: payload.deviceCategory,
+          city: payload.city || '',
+          booking_source: p,
+          value: numericValue,
+          currency: 'INR',
+          meta_confirmed_booking: true
         });
       }
 
