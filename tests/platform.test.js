@@ -5473,4 +5473,89 @@ test('60. Meta Pixel 909455907565470 fires Lead conversion strictly on confirmed
   assert.equal(fbqCalls.length, 1, 'Admin portal view must NOT trigger Meta Pixel Lead');
 });
 
+test('61. Admin Panel attractive WhatsApp booking confirmation templates (English & Hinglish) and manual share popup', async () => {
+  const vm = require('vm');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+
+  // 1) Synced asset parity
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  // 2) All 4 admin touchpoints wired to openBookingWhatsAppPopup
+  assert.ok(adminJs.includes("FixflyAdmin.openBookingWhatsAppPopup('${esc(a.bookingId)}')"), 'Alerts dropdown must offer direct WA Confirm button');
+  assert.ok(adminJs.includes('id="td-wa-confirm-btn"'), 'Task Detail Modal must have WhatsApp Confirmation button');
+  assert.ok(adminJs.includes('💬 Share Attractive Booking Confirmation on WhatsApp'), 'Task Created modal must expose attractive confirmation share button');
+  assert.ok(adminJs.includes('openBookingWhatsAppPopup,') && adminJs.includes('buildBookingConfirmationWhatsAppText,'), 'WhatsApp helpers must be exported on FixflyAdmin');
+  assert.ok(adminJs.includes('wa-tpl-btn-english') && adminJs.includes('wa-tpl-btn-hinglish'), 'Popup must let admin switch between English & Hinglish templates');
+  assert.ok(adminJs.includes('wa-confirm-msg-text') && adminJs.includes('updateWaConfirmSendLink()'), 'Popup must allow editing message before sending');
+
+  // 3) Extract & run pure template + URL helpers in VM sandbox
+  const startIdx = adminJs.indexOf('function normalizeCustomerWaDigits(booking)');
+  const endIdx = adminJs.indexOf('function updateWaConfirmSendLink()');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'Template helper block must exist');
+  const snippet = adminJs.slice(startIdx, endIdx);
+  const sandbox = {
+    STATE: {
+      settings: {
+        companyName: 'Fixfly Innovations Pvt. Ltd.',
+        tagline: 'We Fix – You Fly',
+        supportNumber: '9931354354',
+        website: 'https://fixfly.in'
+      }
+    },
+    formatDeviceDisplay: b => `${b.deviceCategory || 'Laptop'} ${b.deviceModel || ''}`.trim(),
+    formatDate: d => `28 Dec 2026 (${d})`,
+    encodeURIComponent,
+    String,
+    Array,
+    Number
+  };
+  vm.runInNewContext(snippet, sandbox);
+
+  const sampleBooking = {
+    id: 'bkg_wa_1',
+    bookingCode: 'FX-2026-7788',
+    status: 'Confirmed',
+    customerName: 'Rahul Verma',
+    customerPhone: '98765 43210',
+    deviceCategory: 'MacBook',
+    deviceModel: 'Air M2',
+    serviceTitle: 'MacBook Expert at Home',
+    issueSummary: 'Battery draining fast',
+    preferredDate: '2026-12-28',
+    preferredTime: '11:00 AM - 1:00 PM',
+    serviceAddress: 'Bandra West, Mumbai - 400050',
+    assignedEngineerName: 'Amit Sharma',
+    notificationSummary: { trackingUrl: 'https://fixfly.in/t/abc123' }
+  };
+
+  const enMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'english');
+  assert.ok(enMsg.includes('Booking Confirmed'));
+  assert.ok(enMsg.includes('FX-2026-7788'));
+  assert.ok(enMsg.includes('Rahul Verma'));
+  assert.ok(enMsg.includes('MacBook Air M2'));
+  assert.ok(enMsg.includes('Battery draining fast'));
+  assert.ok(enMsg.includes('Bandra West, Mumbai - 400050'));
+  assert.ok(enMsg.includes('Amit Sharma'));
+  assert.ok(enMsg.includes('https://fixfly.in/t/abc123'));
+  assert.ok(enMsg.includes('Up to 6 Months Limited Parts Warranty'));
+  assert.ok(enMsg.includes('No Fix, No Fees'));
+
+  const hiMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'hinglish');
+  assert.ok(hiMsg.includes('Namaste *Rahul Verma* ji'));
+  assert.ok(hiMsg.includes('FX-2026-7788'));
+  assert.ok(hiMsg.includes('Live Status Track Karein'));
+
+  const waUrl = sandbox.buildBookingConfirmationWhatsAppUrl(sampleBooking, enMsg);
+  assert.ok(waUrl.startsWith('https://wa.me/919876543210?text='), '10-digit Indian phone must get 91 prefix');
+  assert.ok(decodeURIComponent(waUrl.split('?text=')[1]).includes('FX-2026-7788'));
+
+  const noPhoneUrl = sandbox.buildBookingConfirmationWhatsAppUrl({ bookingCode: 'FX-NO-PHONE' }, 'Hi');
+  assert.equal(noPhoneUrl, 'https://wa.me/?text=Hi');
+});
+
+
 

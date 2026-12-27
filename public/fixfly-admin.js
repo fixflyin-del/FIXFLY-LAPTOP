@@ -1482,9 +1482,12 @@
         </div>
         <div class="font-bold text-slate-800">${esc(a.customerName)} • <span class="text-brandBlue">${esc(a.deviceModel || a.deviceCategory)}</span></div>
         <div class="text-[11px] text-slate-600 line-clamp-2">${esc(a.issueSummary)}</div>
-        <div class="flex items-center justify-between pt-1">
+        <div class="flex items-center justify-between gap-2 pt-1">
           <span class="text-[10px] text-slate-500">WhatsApp: <strong>${esc(a.whatsappAdminStatus || 'pending_config')}</strong></span>
-          <button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(a.id)}', '${esc(a.bookingId || '')}')" class="text-[11px] font-bold text-brandBlue hover:underline">Open Task →</button>
+          <div class="flex items-center gap-2">
+            ${a.bookingId ? `<button type="button" onclick="event.stopPropagation(); FixflyAdmin.openBookingWhatsAppPopup('${esc(a.bookingId)}')" class="px-2 py-1 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-[10px] font-extrabold cursor-pointer transition">💬 WA Confirm</button>` : ''}
+            <button type="button" onclick="FixflyAdmin.openBookingFromAlert('${esc(a.id)}', '${esc(a.bookingId || '')}')" class="text-[11px] font-bold text-brandBlue hover:underline cursor-pointer">Open Task →</button>
+          </div>
         </div>
       </div>`).join('');
   }
@@ -2393,8 +2396,10 @@
             <div class="flex items-center gap-1.5">
               ${waDigits ? `
                 <a href="tel:+${esc(waDigits)}" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy text-xs font-bold transition">📞 Call</a>
-                <a href="${esc((ns && ns.whatsappFallbackUrl) ? ns.whatsappFallbackUrl : ('https://wa.me/' + waDigits))}" target="_blank" rel="noopener" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition">💬 WA</a>
-              ` : ''}
+                <button type="button" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition cursor-pointer" title="Send attractive WhatsApp booking confirmation">💬 WA</button>
+              ` : `
+                <button type="button" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition cursor-pointer" title="Copy or share WhatsApp booking confirmation">💬 WA</button>
+              `}
               <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(b.id)}', '${esc(b.bookingCode || 'Task')}', '${esc((b.customerName || 'Walk-in Customer') + ' • ' + deviceText)}')" title="Delete Task Permanently" aria-label="Delete Task Permanently" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer">🗑</button>
             </div>
             <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer">
@@ -2570,11 +2575,10 @@
 
         ${b.adminAssignmentNote ? renderAdminNoteBoxHtml(b.adminAssignmentNote, 'Current Engineer Note') : ''}
 
-        ${(ns.whatsappFallbackUrl || ns.trackingUrl) ? `
-          <div class="flex gap-2">
-            ${ns.whatsappFallbackUrl ? `<a href="${esc(ns.whatsappFallbackUrl)}" target="_blank" rel="noopener" class="flex-1 text-center py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold text-xs">💬 WhatsApp</a>` : ''}
-            ${ns.trackingUrl ? `<button type="button" onclick="FixflyAdmin.copyText('${esc(ns.trackingUrl)}', 'Status link')" class="flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs">🔗 Copy Link</button>` : ''}
-          </div>` : ''}
+        <div class="flex gap-2">
+          <button type="button" id="td-wa-confirm-btn" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="flex-1 text-center py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs shadow-xs cursor-pointer transition">💬 WhatsApp Confirmation</button>
+          ${ns.trackingUrl ? `<button type="button" onclick="FixflyAdmin.copyText('${esc(ns.trackingUrl)}', 'Status link')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs cursor-pointer">🔗 Copy Link</button>` : ''}
+        </div>
 
         ${canAct ? `
           <div class="space-y-2 text-xs">
@@ -2756,6 +2760,259 @@
           <div class="grid grid-cols-2 gap-2">
             ${n.whatsappText ? `<button type="button" onclick="FixflyAdmin.copyText(${JSON.stringify(String(n.whatsappText || ''))}, 'Task details')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs cursor-pointer">📋 Copy Details</button>` : ''}
             <button type="button" onclick="FixflyAdmin.closeModal()" class="${n.whatsappText ? '' : 'col-span-2 '}py-2.5 px-3 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-extrabold text-xs cursor-pointer">Done</button>
+          </div>
+        </div>
+      </div>`);
+  }
+
+  // ==================== ATTRACTIVE WHATSAPP BOOKING CONFIRMATION TEMPLATE & SHARE POPUP ====================
+  function normalizeCustomerWaDigits(booking) {
+    const b = booking || {};
+    const raw = String(b.customerPhoneE164 || b.customerPhone || '').replace(/\D+/g, '');
+    if (!raw) return '';
+    if (raw.length === 10) return '91' + raw;
+    if (raw.length === 11 && raw.startsWith('0')) return '91' + raw.slice(1);
+    if (raw.length >= 11 && raw.length <= 15) return raw;
+    return raw;
+  }
+
+  function buildBookingConfirmationWhatsAppText(booking, templateKey) {
+    const b = booking || {};
+    const s = STATE.settings || {};
+    const companyName = String(s.companyName || 'Fixfly Innovations Pvt. Ltd.').trim();
+    const tagline = String(s.tagline || 'We Fix – You Fly').trim();
+    const supportPhone = String(s.supportNumber || s.phone || '9931354354').trim();
+    const website = String(s.website || 'https://fixfly.in').trim();
+    const customerName = String(b.customerName || 'Valued Customer').trim();
+    const bookingCode = String(b.bookingCode || b.id || 'FX-PENDING').trim();
+    const deviceText = formatDeviceDisplay(b);
+    const serviceTitle = String(b.serviceTitle || 'Doorstep Laptop & Computer Repair').trim();
+    const issueSummary = String(b.issueSummary || 'General inspection & repair').trim();
+    const visitDate = b.preferredDate ? formatDate(b.preferredDate) : 'Same Day / Earliest Available';
+    const visitTime = b.preferredTime && !/flexible|earliest/i.test(String(b.preferredTime))
+      ? (' • ' + String(b.preferredTime).trim())
+      : '';
+    const address = String(b.serviceAddress || '').trim();
+    const engineerName = String(b.assignedEngineerName || '').trim();
+    const trackUrl = String((b.notificationSummary && b.notificationSummary.trackingUrl) || b.trackingUrl || '').trim();
+    const statusLabel = String(b.status || 'Confirmed').trim();
+    const divider = '━━━━━━━━━━━━━━━━━━━━';
+
+    if (templateKey === 'hinglish') {
+      const lines = [
+        `✅ *Booking Confirmed — ${companyName}*`,
+        `_Doorstep Laptop, MacBook & PC Repair_`,
+        '',
+        `Namaste *${customerName}* ji 🙏,`,
+        `Fixfly par bharosa karne ke liye shukriya! Aapki doorstep repair booking successfully confirm ho gayi hai. 🎉`,
+        '',
+        divider,
+        `📋 *BOOKING DETAILS*`,
+        divider,
+        `🆔 *Booking ID:* ${bookingCode}`,
+        `📌 *Status:* ${statusLabel}`,
+        `💻 *Device:* ${deviceText}`,
+        `🔧 *Service:* ${serviceTitle}`,
+        `⚠️ *Issue:* ${issueSummary}`,
+        `📅 *Visit Slot:* ${visitDate}${visitTime}`
+      ];
+      if (address) lines.push(`📍 *Address:* ${address}`);
+      if (engineerName) lines.push(`👨‍🔧 *Assigned Expert:* ${engineerName}`);
+      lines.push(divider);
+      lines.push('');
+      lines.push(`✨ *Fixfly Promise:*`);
+      lines.push(`• 🏠 Same-Day Doorstep Visit & Solution*`);
+      lines.push(`• 🛡️ Up to 6 Months Limited Parts Warranty (T&C Apply)`);
+      lines.push(`• 💯 No Fix, No Fees — Clear & Honest Pricing`);
+      if (trackUrl) {
+        lines.push('');
+        lines.push(`🔗 *Live Status Track Karein:*`);
+        lines.push(trackUrl);
+      }
+      lines.push('');
+      lines.push(`📞 *Koi bhi help / reschedule ke liye Call ya WhatsApp karein:* ${supportPhone}`);
+      lines.push(`🌐 *Website:* ${website}`);
+      lines.push('');
+      lines.push(`Dhanyawad,`);
+      lines.push(`*Team ${companyName}*`);
+      lines.push(`_${tagline}_ 🚀`);
+      return lines.join('\n');
+    }
+
+    const lines = [
+      `✅ *Booking Confirmed — ${companyName}*`,
+      `_Doorstep Laptop, MacBook & PC Repair_`,
+      '',
+      `Hello *${customerName}* 👋,`,
+      `Thank you for choosing *Fixfly*! Your doorstep repair booking has been received & confirmed. 🎉`,
+      '',
+      divider,
+      `📋 *BOOKING SUMMARY*`,
+      divider,
+      `🆔 *Booking ID:* ${bookingCode}`,
+      `📌 *Status:* ${statusLabel}`,
+      `💻 *Device:* ${deviceText}`,
+      `🔧 *Service:* ${serviceTitle}`,
+      `⚠️ *Issue:* ${issueSummary}`,
+      `📅 *Preferred Visit:* ${visitDate}${visitTime}`
+    ];
+    if (address) lines.push(`📍 *Service Address:* ${address}`);
+    if (engineerName) lines.push(`👨‍🔧 *Assigned Expert:* ${engineerName}`);
+    lines.push(divider);
+    lines.push('');
+    lines.push(`✨ *Why Customers Trust Fixfly:*`);
+    lines.push(`• 🏠 Same-Day Doorstep Visit & Solution*`);
+    lines.push(`• 🛡️ Up to 6 Months Limited Parts Warranty (T&C Apply)`);
+    lines.push(`• 💯 No Fix, No Fees — Transparent Pricing`);
+    if (trackUrl) {
+      lines.push('');
+      lines.push(`🔗 *Track Your Booking Live:*`);
+      lines.push(trackUrl);
+    }
+    lines.push('');
+    lines.push(`📞 *Need Help / Reschedule?* Call or WhatsApp: ${supportPhone}`);
+    lines.push(`🌐 *Website:* ${website}`);
+    lines.push('');
+    lines.push(`Warm regards,`);
+    lines.push(`*Team ${companyName}*`);
+    lines.push(`_${tagline}_ 🚀`);
+    return lines.join('\n');
+  }
+
+  function buildBookingConfirmationWhatsAppUrl(booking, customText) {
+    const waDigits = normalizeCustomerWaDigits(booking);
+    const text = customText != null ? String(customText) : buildBookingConfirmationWhatsAppText(booking, 'english');
+    return waDigits
+      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  function updateWaConfirmSendLink() {
+    const ta = document.getElementById('wa-confirm-msg-text');
+    const link = document.getElementById('wa-confirm-send-link');
+    const booking = STATE.waConfirmBooking;
+    if (!ta || !link || !booking) return;
+    const url = buildBookingConfirmationWhatsAppUrl(booking, ta.value);
+    link.setAttribute('href', url);
+    link.setAttribute('data-wa-url', url);
+  }
+
+  function switchWaConfirmTemplate(bookingId, templateKey) {
+    const booking = (STATE.waConfirmBooking && STATE.waConfirmBooking.id === bookingId)
+      ? STATE.waConfirmBooking
+      : (STATE.hydratedBookingsById[bookingId] || STATE.bookings.find(x => x.id === bookingId) || STATE.allBookings.find(x => x.id === bookingId));
+    if (!booking) return;
+    const key = templateKey === 'hinglish' ? 'hinglish' : 'english';
+    STATE.waConfirmTemplateKey = key;
+    const ta = document.getElementById('wa-confirm-msg-text');
+    if (ta) ta.value = buildBookingConfirmationWhatsAppText(booking, key);
+    const enBtn = document.getElementById('wa-tpl-btn-english');
+    const hiBtn = document.getElementById('wa-tpl-btn-hinglish');
+    if (enBtn) {
+      enBtn.className = key === 'english'
+        ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition'
+        : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition';
+    }
+    if (hiBtn) {
+      hiBtn.className = key === 'hinglish'
+        ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition'
+        : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition';
+    }
+    updateWaConfirmSendLink();
+  }
+
+  function copyWaConfirmMessage() {
+    const ta = document.getElementById('wa-confirm-msg-text');
+    if (!ta) return;
+    copyText(ta.value, 'WhatsApp confirmation message');
+  }
+
+  function openWaConfirmExternal(ev) {
+    const link = document.getElementById('wa-confirm-send-link');
+    const url = link ? String(link.getAttribute('data-wa-url') || link.getAttribute('href') || '').trim() : '';
+    if (!url) return;
+    try {
+      if (window.FixflyAdminNative && typeof window.FixflyAdminNative.openExternalUrl === 'function') {
+        if (window.FixflyAdminNative.openExternalUrl(url)) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function openBookingWhatsAppPopup(bookingId, templateKey) {
+    stopNewTaskRing();
+    const dd = document.getElementById('admin-alerts-dropdown');
+    if (dd) dd.classList.add('hidden');
+
+    let b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
+
+    if (!b && bookingId) {
+      try {
+        const res = await apiFetch('/api/bookings?bookingId=' + encodeURIComponent(bookingId), { timeoutMs: 10000 });
+        if (res && res.booking) {
+          STATE.hydratedBookingsById[bookingId] = res.booking;
+          b = res.booking;
+        }
+      } catch (e) {}
+    }
+    if (!b) {
+      showToast('Booking details could not be loaded yet. Please refresh tasks.', true);
+      return;
+    }
+
+    const activeKey = templateKey === 'hinglish' ? 'hinglish' : 'english';
+    STATE.waConfirmBooking = b;
+    STATE.waConfirmTemplateKey = activeKey;
+
+    const waDigits = normalizeCustomerWaDigits(b);
+    const msgText = buildBookingConfirmationWhatsAppText(b, activeKey);
+    const waUrl = buildBookingConfirmationWhatsAppUrl(b, msgText);
+    const trackUrl = String((b.notificationSummary && b.notificationSummary.trackingUrl) || b.trackingUrl || '').trim();
+
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 overflow-hidden">
+        <div class="bg-gradient-to-r from-[#128C7E] via-[#1ea958] to-[#25D366] text-white px-4 py-3.5 sm:px-5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-9 h-9 rounded-2xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-lg flex-shrink-0">💬</span>
+            <div class="min-w-0">
+              <div class="text-sm font-extrabold font-heading leading-tight truncate">WhatsApp Confirmation</div>
+              <div class="text-[11px] text-emerald-50 font-semibold truncate">${esc(b.bookingCode || '')} • ${esc(b.customerName || 'Customer')}</div>
+            </div>
+          </div>
+          <button type="button" onclick="FixflyAdmin.closeModal()" aria-label="Close" class="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 text-white font-bold flex items-center justify-center flex-shrink-0 cursor-pointer">✕</button>
+        </div>
+
+        <div class="p-4 sm:p-5 space-y-3">
+          <div class="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-2xl px-3 py-2 text-xs">
+            <span class="font-bold text-emerald-900">To: ${esc(b.customerName || 'Customer')}</span>
+            <span class="font-mono font-extrabold ${waDigits ? 'text-emerald-700' : 'text-amber-700'}">${waDigits ? '+' + esc(waDigits) : 'Select contact in WA'}</span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" id="wa-tpl-btn-english" onclick="FixflyAdmin.switchWaConfirmTemplate('${esc(b.id)}', 'english')" class="${activeKey === 'english' ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition' : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition'}">✨ English Pro</button>
+            <button type="button" id="wa-tpl-btn-hinglish" onclick="FixflyAdmin.switchWaConfirmTemplate('${esc(b.id)}', 'hinglish')" class="${activeKey === 'hinglish' ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition' : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition'}">🇮🇳 Hinglish</button>
+          </div>
+
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[11px]">
+              <label for="wa-confirm-msg-text" class="font-bold text-slate-700">Message Preview (Editable)</label>
+              <span class="text-slate-400">WhatsApp formatted</span>
+            </div>
+            <textarea id="wa-confirm-msg-text" rows="11" oninput="FixflyAdmin.updateWaConfirmSendLink()" class="w-full text-[11.5px] leading-relaxed font-sans bg-[#ECE5DD]/45 border border-emerald-200 focus:border-emerald-500 rounded-2xl p-3 text-slate-800 outline-none resize-y">${esc(msgText)}</textarea>
+          </div>
+
+          <a id="wa-confirm-send-link" href="${esc(waUrl)}" data-wa-url="${esc(waUrl)}" onclick="FixflyAdmin.openWaConfirmExternal(event)" target="_blank" rel="noopener" class="w-full py-3.5 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-[0.98]">
+            <span>💬 Send Confirmation on WhatsApp</span>
+          </a>
+
+          <div class="grid ${trackUrl ? 'grid-cols-3' : 'grid-cols-2'} gap-2">
+            <button type="button" onclick="FixflyAdmin.copyWaConfirmMessage()" class="py-2.5 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs cursor-pointer">📋 Copy Msg</button>
+            ${trackUrl ? `<button type="button" onclick="FixflyAdmin.copyText('${esc(trackUrl)}', 'Tracking link')" class="py-2.5 px-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue font-bold text-xs cursor-pointer">🔗 Track Link</button>` : ''}
+            <button type="button" onclick="FixflyAdmin.closeModal()" class="py-2.5 px-2.5 rounded-xl bg-brandNavy hover:bg-slate-800 text-white font-extrabold text-xs cursor-pointer">Done</button>
           </div>
         </div>
       </div>`);
@@ -6976,7 +7233,7 @@
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${waMeta.cls}">${esc(waMeta.label)}</span>
                 </div>
                 ${(wa.error || wa.reason) && wa.status !== 'sent' ? `<div class="text-[11px] text-slate-500">${esc(wa.error || wa.reason)}</div>` : ''}
-                ${wa.fallbackUrl ? `<a href="${esc(wa.fallbackUrl)}" target="_blank" rel="noopener" class="mt-1 inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs transition">💬 Send WhatsApp Message with Status Link</a>` : ''}
+                ${b.id ? `<button type="button" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="mt-1 inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs transition cursor-pointer">💬 Share Attractive Booking Confirmation on WhatsApp</button>` : (wa.fallbackUrl ? `<a href="${esc(wa.fallbackUrl)}" target="_blank" rel="noopener" class="mt-1 inline-flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs transition">💬 Send WhatsApp Message with Status Link</a>` : '')}
               </div>
 
               <div class="pt-2 border-t border-slate-100 space-y-1">
@@ -7875,6 +8132,13 @@
     testNewTaskRing,
     toggleOrTestRingAlert,
     openEngineerAssignedPopup,
+    openBookingWhatsAppPopup,
+    switchWaConfirmTemplate,
+    updateWaConfirmSendLink,
+    copyWaConfirmMessage,
+    openWaConfirmExternal,
+    buildBookingConfirmationWhatsAppText,
+    buildBookingConfirmationWhatsAppUrl,
     quickAssignEngineer,
     triggerPwaInstall,
     openPwaInstallGuideModal,
