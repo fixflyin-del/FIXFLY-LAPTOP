@@ -1,0 +1,26 @@
+name: Build FixFly User unsigned AAB
+on:
+  push:
+    branches: [ci/fixfly-user-unsigned]
+permissions: {contents: read}
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Disable release signing in checkout
+        run: |
+            test "$(grep -Fc 'signingConfig = signingConfigs.getByName("release")' app/build.gradle.kts)" = 1
+            sed -i 's/signingConfig = signingConfigs.getByName("release")/signingConfig = null/' app/build.gradle.kts
+      - name: Build unsigned AAB
+        run: chmod +x gradlew && ./gradlew --no-daemon --stacktrace :app:bundleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixfly-user-unsigned-aab
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 7
