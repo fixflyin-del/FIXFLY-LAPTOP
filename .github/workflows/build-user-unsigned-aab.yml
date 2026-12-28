@@ -12,6 +12,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Restore Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.FIXFLY_GOOGLE_SERVICES_JSON }}
+        run: |
+            test -n "$GOOGLE_SERVICES_JSON"
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
       - name: Disable release signing in checkout
         run: |
             test "$(grep -Fc 'signingConfig = signingConfigs.getByName("release")' app/build.gradle.kts)" = 1
