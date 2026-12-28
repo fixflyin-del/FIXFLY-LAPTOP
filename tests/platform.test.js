@@ -5533,7 +5533,7 @@ test('61. Admin Panel attractive WhatsApp booking confirmation templates (Englis
   };
 
   const enMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'english');
-  assert.ok(enMsg.includes('Booking Confirmed'));
+  assert.ok(enMsg.includes('Booking Confirmed — Fixfly'));
   assert.ok(enMsg.includes('FX-2026-7788'));
   assert.ok(enMsg.includes('Rahul Verma'));
   assert.ok(enMsg.includes('MacBook Air M2'));
@@ -5541,13 +5541,15 @@ test('61. Admin Panel attractive WhatsApp booking confirmation templates (Englis
   assert.ok(enMsg.includes('Bandra West, Mumbai - 400050'));
   assert.ok(enMsg.includes('Amit Sharma'));
   assert.ok(enMsg.includes('https://fixfly.in/t/abc123'));
-  assert.ok(enMsg.includes('Up to 6 Months Limited Parts Warranty'));
+  assert.ok(enMsg.includes('Up to 6 Months Parts Warranty'));
   assert.ok(enMsg.includes('No Fix, No Fees'));
+  assert.ok(enMsg.split('\n').length <= 18, `English template should stay compact, got ${enMsg.split('\n').length} lines`);
 
   const hiMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'hinglish');
   assert.ok(hiMsg.includes('Namaste *Rahul Verma* ji'));
   assert.ok(hiMsg.includes('FX-2026-7788'));
-  assert.ok(hiMsg.includes('Live Status Track Karein'));
+  assert.ok(hiMsg.includes('https://fixfly.in/t/abc123'));
+  assert.ok(hiMsg.split('\n').length <= 18, `Hinglish template should stay compact, got ${hiMsg.split('\n').length} lines`);
 
   const waUrl = sandbox.buildBookingConfirmationWhatsAppUrl(sampleBooking, enMsg);
   assert.ok(waUrl.startsWith('https://wa.me/919876543210?text='), '10-digit Indian phone must get 91 prefix');

@@ -2779,103 +2779,42 @@
   function buildBookingConfirmationWhatsAppText(booking, templateKey) {
     const b = booking || {};
     const s = STATE.settings || {};
-    const companyName = String(s.companyName || 'Fixfly Innovations Pvt. Ltd.').trim();
     const tagline = String(s.tagline || 'We Fix – You Fly').trim();
     const supportPhone = String(s.supportNumber || s.phone || '9931354354').trim();
-    const website = String(s.website || 'https://fixfly.in').trim();
-    const customerName = String(b.customerName || 'Valued Customer').trim();
+    const customerName = String(b.customerName || 'Customer').trim();
     const bookingCode = String(b.bookingCode || b.id || 'FX-PENDING').trim();
     const deviceText = formatDeviceDisplay(b);
-    const serviceTitle = String(b.serviceTitle || 'Doorstep Laptop & Computer Repair').trim();
     const issueSummary = String(b.issueSummary || 'General inspection & repair').trim();
-    const visitDate = b.preferredDate ? formatDate(b.preferredDate) : 'Same Day / Earliest Available';
+    const visitDate = b.preferredDate ? formatDate(b.preferredDate) : 'Same Day';
     const visitTime = b.preferredTime && !/flexible|earliest/i.test(String(b.preferredTime))
       ? (' • ' + String(b.preferredTime).trim())
       : '';
     const address = String(b.serviceAddress || '').trim();
     const engineerName = String(b.assignedEngineerName || '').trim();
     const trackUrl = String((b.notificationSummary && b.notificationSummary.trackingUrl) || b.trackingUrl || '').trim();
-    const statusLabel = String(b.status || 'Confirmed').trim();
-    const divider = '━━━━━━━━━━━━━━━━━━━━';
 
-    if (templateKey === 'hinglish') {
-      const lines = [
-        `✅ *Booking Confirmed — ${companyName}*`,
-        `_Doorstep Laptop, MacBook & PC Repair_`,
-        '',
-        `Namaste *${customerName}* ji 🙏,`,
-        `Fixfly par bharosa karne ke liye shukriya! Aapki doorstep repair booking successfully confirm ho gayi hai. 🎉`,
-        '',
-        divider,
-        `📋 *BOOKING DETAILS*`,
-        divider,
-        `🆔 *Booking ID:* ${bookingCode}`,
-        `📌 *Status:* ${statusLabel}`,
-        `💻 *Device:* ${deviceText}`,
-        `🔧 *Service:* ${serviceTitle}`,
-        `⚠️ *Issue:* ${issueSummary}`,
-        `📅 *Visit Slot:* ${visitDate}${visitTime}`
-      ];
-      if (address) lines.push(`📍 *Address:* ${address}`);
-      if (engineerName) lines.push(`👨‍🔧 *Assigned Expert:* ${engineerName}`);
-      lines.push(divider);
-      lines.push('');
-      lines.push(`✨ *Fixfly Promise:*`);
-      lines.push(`• 🏠 Same-Day Doorstep Visit & Solution*`);
-      lines.push(`• 🛡️ Up to 6 Months Limited Parts Warranty (T&C Apply)`);
-      lines.push(`• 💯 No Fix, No Fees — Clear & Honest Pricing`);
-      if (trackUrl) {
-        lines.push('');
-        lines.push(`🔗 *Live Status Track Karein:*`);
-        lines.push(trackUrl);
-      }
-      lines.push('');
-      lines.push(`📞 *Koi bhi help / reschedule ke liye Call ya WhatsApp karein:* ${supportPhone}`);
-      lines.push(`🌐 *Website:* ${website}`);
-      lines.push('');
-      lines.push(`Dhanyawad,`);
-      lines.push(`*Team ${companyName}*`);
-      lines.push(`_${tagline}_ 🚀`);
-      return lines.join('\n');
-    }
+    const greeting = templateKey === 'hinglish'
+      ? `Namaste *${customerName}* ji, aapki doorstep repair booking confirm ho gayi hai!`
+      : `Hi *${customerName}*, your doorstep repair booking is confirmed!`;
 
     const lines = [
-      `✅ *Booking Confirmed — ${companyName}*`,
-      `_Doorstep Laptop, MacBook & PC Repair_`,
+      `✅ *Booking Confirmed — Fixfly*`,
       '',
-      `Hello *${customerName}* 👋,`,
-      `Thank you for choosing *Fixfly*! Your doorstep repair booking has been received & confirmed. 🎉`,
+      greeting,
       '',
-      divider,
-      `📋 *BOOKING SUMMARY*`,
-      divider,
-      `🆔 *Booking ID:* ${bookingCode}`,
-      `📌 *Status:* ${statusLabel}`,
+      `🆔 *ID:* ${bookingCode}`,
       `💻 *Device:* ${deviceText}`,
-      `🔧 *Service:* ${serviceTitle}`,
       `⚠️ *Issue:* ${issueSummary}`,
-      `📅 *Preferred Visit:* ${visitDate}${visitTime}`
+      `📅 *Visit:* ${visitDate}${visitTime}`
     ];
-    if (address) lines.push(`📍 *Service Address:* ${address}`);
-    if (engineerName) lines.push(`👨‍🔧 *Assigned Expert:* ${engineerName}`);
-    lines.push(divider);
+    if (address) lines.push(`📍 *Address:* ${address}`);
+    if (engineerName) lines.push(`👨‍🔧 *Expert:* ${engineerName}`);
     lines.push('');
-    lines.push(`✨ *Why Customers Trust Fixfly:*`);
-    lines.push(`• 🏠 Same-Day Doorstep Visit & Solution*`);
-    lines.push(`• 🛡️ Up to 6 Months Limited Parts Warranty (T&C Apply)`);
-    lines.push(`• 💯 No Fix, No Fees — Transparent Pricing`);
-    if (trackUrl) {
-      lines.push('');
-      lines.push(`🔗 *Track Your Booking Live:*`);
-      lines.push(trackUrl);
-    }
+    if (trackUrl) lines.push(`🔗 *Track:* ${trackUrl}`);
+    lines.push(`🛡️ Up to 6 Months Parts Warranty | No Fix, No Fees`);
+    lines.push(`📞 *Help:* ${supportPhone}`);
     lines.push('');
-    lines.push(`📞 *Need Help / Reschedule?* Call or WhatsApp: ${supportPhone}`);
-    lines.push(`🌐 *Website:* ${website}`);
-    lines.push('');
-    lines.push(`Warm regards,`);
-    lines.push(`*Team ${companyName}*`);
-    lines.push(`_${tagline}_ 🚀`);
+    lines.push(`_Team Fixfly • ${tagline}_ 🚀`);
     return lines.join('\n');
   }
 
