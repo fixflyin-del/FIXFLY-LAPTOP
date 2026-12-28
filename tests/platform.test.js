@@ -5473,7 +5473,7 @@ test('60. Meta Pixel 909455907565470 fires Lead conversion strictly on confirmed
   assert.equal(fbqCalls.length, 1, 'Admin portal view must NOT trigger Meta Pixel Lead');
 });
 
-test('61. Admin Panel attractive WhatsApp booking confirmation templates (English & Hinglish) and manual share popup', async () => {
+test('61. Admin Panel ultra-short English-only WhatsApp booking confirmation template and manual share popup', async () => {
   const vm = require('vm');
   const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
@@ -5484,12 +5484,12 @@ test('61. Admin Panel attractive WhatsApp booking confirmation templates (Englis
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
 
-  // 2) All 4 admin touchpoints wired to openBookingWhatsAppPopup
+  // 2) All 4 admin touchpoints wired, English-only (NO Hinglish option anywhere!)
   assert.ok(adminJs.includes("FixflyAdmin.openBookingWhatsAppPopup('${esc(a.bookingId)}')"), 'Alerts dropdown must offer direct WA Confirm button');
   assert.ok(adminJs.includes('id="td-wa-confirm-btn"'), 'Task Detail Modal must have WhatsApp Confirmation button');
   assert.ok(adminJs.includes('💬 Share Attractive Booking Confirmation on WhatsApp'), 'Task Created modal must expose attractive confirmation share button');
   assert.ok(adminJs.includes('openBookingWhatsAppPopup,') && adminJs.includes('buildBookingConfirmationWhatsAppText,'), 'WhatsApp helpers must be exported on FixflyAdmin');
-  assert.ok(adminJs.includes('wa-tpl-btn-english') && adminJs.includes('wa-tpl-btn-hinglish'), 'Popup must let admin switch between English & Hinglish templates');
+  assert.ok(!/hinglish/i.test(adminJs), 'Hinglish option must be completely removed from fixfly-admin.js');
   assert.ok(adminJs.includes('wa-confirm-msg-text') && adminJs.includes('updateWaConfirmSendLink()'), 'Popup must allow editing message before sending');
 
   // 3) Extract & run pure template + URL helpers in VM sandbox
@@ -5500,14 +5500,11 @@ test('61. Admin Panel attractive WhatsApp booking confirmation templates (Englis
   const sandbox = {
     STATE: {
       settings: {
-        companyName: 'Fixfly Innovations Pvt. Ltd.',
-        tagline: 'We Fix – You Fly',
-        supportNumber: '9931354354',
-        website: 'https://fixfly.in'
+        supportNumber: '9931354354'
       }
     },
     formatDeviceDisplay: b => `${b.deviceCategory || 'Laptop'} ${b.deviceModel || ''}`.trim(),
-    formatDate: d => `28 Dec 2026 (${d})`,
+    formatDate: d => `28 Dec 2026`,
     encodeURIComponent,
     String,
     Array,
@@ -5523,35 +5520,22 @@ test('61. Admin Panel attractive WhatsApp booking confirmation templates (Englis
     customerPhone: '98765 43210',
     deviceCategory: 'MacBook',
     deviceModel: 'Air M2',
-    serviceTitle: 'MacBook Expert at Home',
-    issueSummary: 'Battery draining fast',
     preferredDate: '2026-12-28',
-    preferredTime: '11:00 AM - 1:00 PM',
-    serviceAddress: 'Bandra West, Mumbai - 400050',
-    assignedEngineerName: 'Amit Sharma',
+    preferredTime: '11:00 AM',
     notificationSummary: { trackingUrl: 'https://fixfly.in/t/abc123' }
   };
 
-  const enMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'english');
-  assert.ok(enMsg.includes('Booking Confirmed — Fixfly'));
-  assert.ok(enMsg.includes('FX-2026-7788'));
-  assert.ok(enMsg.includes('Rahul Verma'));
-  assert.ok(enMsg.includes('MacBook Air M2'));
-  assert.ok(enMsg.includes('Battery draining fast'));
-  assert.ok(enMsg.includes('Bandra West, Mumbai - 400050'));
-  assert.ok(enMsg.includes('Amit Sharma'));
-  assert.ok(enMsg.includes('https://fixfly.in/t/abc123'));
-  assert.ok(enMsg.includes('Up to 6 Months Parts Warranty'));
-  assert.ok(enMsg.includes('No Fix, No Fees'));
-  assert.ok(enMsg.split('\n').length <= 18, `English template should stay compact, got ${enMsg.split('\n').length} lines`);
+  const msg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking);
+  assert.ok(msg.includes('Booking Confirmed — Fixfly'));
+  assert.ok(msg.includes('FX-2026-7788'));
+  assert.ok(msg.includes('Rahul Verma'));
+  assert.ok(msg.includes('MacBook Air M2'));
+  assert.ok(msg.includes('28 Dec 2026 • 11:00 AM'));
+  assert.ok(msg.includes('https://fixfly.in/t/abc123'));
+  assert.ok(msg.includes('9931354354'));
+  assert.ok(msg.split('\n').length <= 8, `Message must be ultra-short (<= 8 lines), got ${msg.split('\n').length}`);
 
-  const hiMsg = sandbox.buildBookingConfirmationWhatsAppText(sampleBooking, 'hinglish');
-  assert.ok(hiMsg.includes('Namaste *Rahul Verma* ji'));
-  assert.ok(hiMsg.includes('FX-2026-7788'));
-  assert.ok(hiMsg.includes('https://fixfly.in/t/abc123'));
-  assert.ok(hiMsg.split('\n').length <= 18, `Hinglish template should stay compact, got ${hiMsg.split('\n').length} lines`);
-
-  const waUrl = sandbox.buildBookingConfirmationWhatsAppUrl(sampleBooking, enMsg);
+  const waUrl = sandbox.buildBookingConfirmationWhatsAppUrl(sampleBooking, msg);
   assert.ok(waUrl.startsWith('https://wa.me/919876543210?text='), '10-digit Indian phone must get 91 prefix');
   assert.ok(decodeURIComponent(waUrl.split('?text=')[1]).includes('FX-2026-7788'));
 

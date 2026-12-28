@@ -2776,51 +2776,34 @@
     return raw;
   }
 
-  function buildBookingConfirmationWhatsAppText(booking, templateKey) {
+  function buildBookingConfirmationWhatsAppText(booking) {
     const b = booking || {};
     const s = STATE.settings || {};
-    const tagline = String(s.tagline || 'We Fix – You Fly').trim();
     const supportPhone = String(s.supportNumber || s.phone || '9931354354').trim();
     const customerName = String(b.customerName || 'Customer').trim();
     const bookingCode = String(b.bookingCode || b.id || 'FX-PENDING').trim();
     const deviceText = formatDeviceDisplay(b);
-    const issueSummary = String(b.issueSummary || 'General inspection & repair').trim();
     const visitDate = b.preferredDate ? formatDate(b.preferredDate) : 'Same Day';
     const visitTime = b.preferredTime && !/flexible|earliest/i.test(String(b.preferredTime))
       ? (' • ' + String(b.preferredTime).trim())
       : '';
-    const address = String(b.serviceAddress || '').trim();
-    const engineerName = String(b.assignedEngineerName || '').trim();
     const trackUrl = String((b.notificationSummary && b.notificationSummary.trackingUrl) || b.trackingUrl || '').trim();
-
-    const greeting = templateKey === 'hinglish'
-      ? `Namaste *${customerName}* ji, aapki doorstep repair booking confirm ho gayi hai!`
-      : `Hi *${customerName}*, your doorstep repair booking is confirmed!`;
 
     const lines = [
       `✅ *Booking Confirmed — Fixfly*`,
       '',
-      greeting,
-      '',
-      `🆔 *ID:* ${bookingCode}`,
-      `💻 *Device:* ${deviceText}`,
-      `⚠️ *Issue:* ${issueSummary}`,
-      `📅 *Visit:* ${visitDate}${visitTime}`
+      `Hi *${customerName}*, your booking is confirmed!`,
+      `🆔 *${bookingCode}* | 💻 ${deviceText}`,
+      `📅 ${visitDate}${visitTime}`
     ];
-    if (address) lines.push(`📍 *Address:* ${address}`);
-    if (engineerName) lines.push(`👨‍🔧 *Expert:* ${engineerName}`);
-    lines.push('');
-    if (trackUrl) lines.push(`🔗 *Track:* ${trackUrl}`);
-    lines.push(`🛡️ Up to 6 Months Parts Warranty | No Fix, No Fees`);
-    lines.push(`📞 *Help:* ${supportPhone}`);
-    lines.push('');
-    lines.push(`_Team Fixfly • ${tagline}_ 🚀`);
+    if (trackUrl) lines.push(`🔗 Track: ${trackUrl}`);
+    lines.push(`📞 Help: ${supportPhone}`);
     return lines.join('\n');
   }
 
   function buildBookingConfirmationWhatsAppUrl(booking, customText) {
     const waDigits = normalizeCustomerWaDigits(booking);
-    const text = customText != null ? String(customText) : buildBookingConfirmationWhatsAppText(booking, 'english');
+    const text = customText != null ? String(customText) : buildBookingConfirmationWhatsAppText(booking);
     return waDigits
       ? `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`
       : `https://wa.me/?text=${encodeURIComponent(text)}`;
@@ -2834,30 +2817,6 @@
     const url = buildBookingConfirmationWhatsAppUrl(booking, ta.value);
     link.setAttribute('href', url);
     link.setAttribute('data-wa-url', url);
-  }
-
-  function switchWaConfirmTemplate(bookingId, templateKey) {
-    const booking = (STATE.waConfirmBooking && STATE.waConfirmBooking.id === bookingId)
-      ? STATE.waConfirmBooking
-      : (STATE.hydratedBookingsById[bookingId] || STATE.bookings.find(x => x.id === bookingId) || STATE.allBookings.find(x => x.id === bookingId));
-    if (!booking) return;
-    const key = templateKey === 'hinglish' ? 'hinglish' : 'english';
-    STATE.waConfirmTemplateKey = key;
-    const ta = document.getElementById('wa-confirm-msg-text');
-    if (ta) ta.value = buildBookingConfirmationWhatsAppText(booking, key);
-    const enBtn = document.getElementById('wa-tpl-btn-english');
-    const hiBtn = document.getElementById('wa-tpl-btn-hinglish');
-    if (enBtn) {
-      enBtn.className = key === 'english'
-        ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition'
-        : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition';
-    }
-    if (hiBtn) {
-      hiBtn.className = key === 'hinglish'
-        ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition'
-        : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition';
-    }
-    updateWaConfirmSendLink();
   }
 
   function copyWaConfirmMessage() {
@@ -2880,7 +2839,7 @@
     } catch (_) {}
   }
 
-  async function openBookingWhatsAppPopup(bookingId, templateKey) {
+  async function openBookingWhatsAppPopup(bookingId) {
     stopNewTaskRing();
     const dd = document.getElementById('admin-alerts-dropdown');
     if (dd) dd.classList.add('hidden');
@@ -2903,12 +2862,10 @@
       return;
     }
 
-    const activeKey = templateKey === 'hinglish' ? 'hinglish' : 'english';
     STATE.waConfirmBooking = b;
-    STATE.waConfirmTemplateKey = activeKey;
 
     const waDigits = normalizeCustomerWaDigits(b);
-    const msgText = buildBookingConfirmationWhatsAppText(b, activeKey);
+    const msgText = buildBookingConfirmationWhatsAppText(b);
     const waUrl = buildBookingConfirmationWhatsAppUrl(b, msgText);
     const trackUrl = String((b.notificationSummary && b.notificationSummary.trackingUrl) || b.trackingUrl || '').trim();
 
@@ -2931,17 +2888,12 @@
             <span class="font-mono font-extrabold ${waDigits ? 'text-emerald-700' : 'text-amber-700'}">${waDigits ? '+' + esc(waDigits) : 'Select contact in WA'}</span>
           </div>
 
-          <div class="flex items-center gap-2">
-            <button type="button" id="wa-tpl-btn-english" onclick="FixflyAdmin.switchWaConfirmTemplate('${esc(b.id)}', 'english')" class="${activeKey === 'english' ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition' : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition'}">✨ English Pro</button>
-            <button type="button" id="wa-tpl-btn-hinglish" onclick="FixflyAdmin.switchWaConfirmTemplate('${esc(b.id)}', 'hinglish')" class="${activeKey === 'hinglish' ? 'flex-1 py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shadow-xs cursor-pointer transition' : 'flex-1 py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition'}">🇮🇳 Hinglish</button>
-          </div>
-
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[11px]">
               <label for="wa-confirm-msg-text" class="font-bold text-slate-700">Message Preview (Editable)</label>
-              <span class="text-slate-400">WhatsApp formatted</span>
+              <span class="text-slate-400">Short &amp; English</span>
             </div>
-            <textarea id="wa-confirm-msg-text" rows="11" oninput="FixflyAdmin.updateWaConfirmSendLink()" class="w-full text-[11.5px] leading-relaxed font-sans bg-[#ECE5DD]/45 border border-emerald-200 focus:border-emerald-500 rounded-2xl p-3 text-slate-800 outline-none resize-y">${esc(msgText)}</textarea>
+            <textarea id="wa-confirm-msg-text" rows="7" oninput="FixflyAdmin.updateWaConfirmSendLink()" class="w-full text-xs leading-relaxed font-sans bg-[#ECE5DD]/45 border border-emerald-200 focus:border-emerald-500 rounded-2xl p-3 text-slate-800 outline-none resize-y">${esc(msgText)}</textarea>
           </div>
 
           <a id="wa-confirm-send-link" href="${esc(waUrl)}" data-wa-url="${esc(waUrl)}" onclick="FixflyAdmin.openWaConfirmExternal(event)" target="_blank" rel="noopener" class="w-full py-3.5 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition active:scale-[0.98]">
@@ -8072,7 +8024,6 @@
     toggleOrTestRingAlert,
     openEngineerAssignedPopup,
     openBookingWhatsAppPopup,
-    switchWaConfirmTemplate,
     updateWaConfirmSendLink,
     copyWaConfirmMessage,
     openWaConfirmExternal,
