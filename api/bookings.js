@@ -2017,6 +2017,236 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      if (action === 'edit_booking' || action === 'edit_task') {
+        const patch = { updatedAt: now };
+        const changedFields = [];
+        const hasProp = (key) => Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined;
+
+        if (hasProp('customerName')) {
+          const nextName = String(body.customerName || '').trim().slice(0, 120);
+          if (!nextName) {
+            return sendError(res, 400, 'Customer name is required.');
+          }
+          if (nextName !== String(booking.customerName || '')) {
+            patch.customerName = nextName;
+            changedFields.push('customerName');
+          }
+        }
+
+        if (hasProp('customerPhone')) {
+          const rawPhone = String(body.customerPhone || '').trim();
+          if (!rawPhone) {
+            if (booking.customerPhone || booking.customerPhoneE164) {
+              patch.customerPhone = '';
+              patch.customerPhoneE164 = '';
+              changedFields.push('customerPhone');
+            }
+          } else {
+            const normPhone = normalizePhone(rawPhone);
+            if (!normPhone.e164) {
+              return sendError(res, 400, 'Please enter a valid 10-digit mobile / WhatsApp number.');
+            }
+            if (normPhone.display !== String(booking.customerPhone || '') || normPhone.e164 !== String(booking.customerPhoneE164 || '')) {
+              patch.customerPhone = normPhone.display;
+              patch.customerPhoneE164 = normPhone.e164;
+              changedFields.push('customerPhone');
+            }
+          }
+        }
+
+        if (hasProp('customerEmail')) {
+          const rawEmail = String(body.customerEmail || '').trim();
+          if (!rawEmail) {
+            if (booking.customerEmail) {
+              patch.customerEmail = '';
+              changedFields.push('customerEmail');
+            }
+          } else {
+            const normEmail = normalizeEmail(rawEmail);
+            if (!normEmail) {
+              return sendError(res, 400, 'Please enter a valid email address.');
+            }
+            if (normEmail !== String(booking.customerEmail || '').trim().toLowerCase()) {
+              patch.customerEmail = normEmail;
+              changedFields.push('customerEmail');
+            }
+          }
+        }
+
+        let addressChanged = false;
+        if (hasProp('serviceAddress')) {
+          const nextAddr = String(body.serviceAddress || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+          if (nextAddr !== String(booking.serviceAddress || '').trim()) {
+            patch.serviceAddress = nextAddr;
+            addressChanged = true;
+            changedFields.push('serviceAddress');
+          }
+        }
+
+        const hasExplicitLatLng =
+          hasProp('locationLat') && body.locationLat !== '' && body.locationLat !== null && Number.isFinite(Number(body.locationLat)) &&
+          hasProp('locationLng') && body.locationLng !== '' && body.locationLng !== null && Number.isFinite(Number(body.locationLng));
+
+        if (hasExplicitLatLng) {
+          const nextLat = Number(body.locationLat);
+          const nextLng = Number(body.locationLng);
+          if (Math.abs(nextLat) <= 90 && Math.abs(nextLng) <= 180) {
+            patch.locationLat = nextLat;
+            patch.locationLng = nextLng;
+            patch.latitude = nextLat;
+            patch.longitude = nextLng;
+            changedFields.push('location');
+          }
+        } else if (addressChanged || body.clearLocationCoords === true) {
+          // Clear stale GPS pins / map URLs so Google Maps opens the newly edited address
+          patch.locationLat = null;
+          patch.locationLng = null;
+          patch.latitude = null;
+          patch.longitude = null;
+          patch.lat = null;
+          patch.lng = null;
+          patch.customerMapUrl = '';
+          patch.locationUrl = '';
+          patch.mapUrl = '';
+        }
+
+        if (hasProp('city')) {
+          const nextCity = String(body.city || '').trim().slice(0, 80);
+          if (nextCity !== String(booking.city || '')) {
+            patch.city = nextCity;
+            changedFields.push('city');
+          }
+        }
+
+        if (hasProp('pincode')) {
+          const rawPin = String(body.pincode || '').replace(/\D/g, '');
+          if (rawPin && rawPin.length !== 6) {
+            return sendError(res, 400, 'Pincode must be 6 digits.');
+          }
+          if (rawPin !== String(booking.pincode || '')) {
+            patch.pincode = rawPin;
+            changedFields.push('pincode');
+          }
+        }
+
+        if (hasProp('area')) {
+          const nextArea = String(body.area || '').trim().slice(0, 100);
+          if (nextArea !== String(booking.area || '')) {
+            patch.area = nextArea;
+            changedFields.push('area');
+          }
+        }
+
+        if (hasProp('landmark')) {
+          const nextLandmark = String(body.landmark || '').trim().slice(0, 150);
+          if (nextLandmark !== String(booking.landmark || '')) {
+            patch.landmark = nextLandmark;
+            changedFields.push('landmark');
+          }
+        }
+
+        if (hasProp('deviceCategory')) {
+          const nextCat = String(body.deviceCategory || '').trim().slice(0, 60);
+          if (nextCat !== String(booking.deviceCategory || '')) {
+            patch.deviceCategory = nextCat;
+            changedFields.push('deviceCategory');
+          }
+        }
+
+        if (hasProp('deviceModel')) {
+          const nextModel = String(body.deviceModel || '').trim().slice(0, 150);
+          if (nextModel !== String(booking.deviceModel || '')) {
+            patch.deviceModel = nextModel;
+            changedFields.push('deviceModel');
+          }
+        }
+
+        if (hasProp('serviceTitle')) {
+          const nextSvc = String(body.serviceTitle || '').trim().slice(0, 150);
+          if (nextSvc !== String(booking.serviceTitle || '')) {
+            patch.serviceTitle = nextSvc;
+            changedFields.push('serviceTitle');
+          }
+        }
+
+        if (hasProp('issueSummary')) {
+          const nextIssue = String(body.issueSummary || '').trim().slice(0, 1000);
+          if (nextIssue !== String(booking.issueSummary || '')) {
+            patch.issueSummary = nextIssue;
+            changedFields.push('issueSummary');
+          }
+        }
+
+        if (hasProp('preferredDate')) {
+          const nextDate = String(body.preferredDate || '').trim();
+          if (nextDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+            return sendError(res, 400, 'Preferred date must be in YYYY-MM-DD format.');
+          }
+          if (nextDate !== String(booking.preferredDate || '')) {
+            patch.preferredDate = nextDate;
+            patch.preferredDateLabel = nextDate || 'Flexible Date';
+            changedFields.push('preferredDate');
+          }
+        }
+
+        if (hasProp('preferredTime')) {
+          const nextTime = String(body.preferredTime || '').trim().slice(0, 60);
+          if (nextTime !== String(booking.preferredTime || '')) {
+            patch.preferredTime = nextTime;
+            changedFields.push('preferredTime');
+          }
+        }
+
+        if (hasProp('adminAssignmentNote')) {
+          const nextNote = String(body.adminAssignmentNote || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().slice(0, 1500);
+          if (nextNote !== String(booking.adminAssignmentNote || '')) {
+            patch.adminAssignmentNote = nextNote;
+            changedFields.push('adminAssignmentNote');
+          }
+        }
+
+        const updated = await db.setDoc('bookings', booking.id, patch, true);
+
+        const invoiceFields = ['customerName', 'customerPhone', 'customerEmail', 'serviceAddress', 'city', 'pincode', 'deviceCategory', 'deviceModel', 'issueSummary'];
+        if (booking.invoiceId && changedFields.some(f => invoiceFields.includes(f))) {
+          const existingInv = await db.getDoc('invoices', booking.invoiceId);
+          if (existingInv) {
+            await db.setDoc('invoices', existingInv.id, {
+              customerName: updated.customerName || existingInv.customerName || '',
+              customerPhone: updated.customerPhone !== undefined ? updated.customerPhone : (existingInv.customerPhone || ''),
+              customerEmail: updated.customerEmail !== undefined ? updated.customerEmail : (existingInv.customerEmail || ''),
+              serviceAddress: updated.serviceAddress !== undefined ? updated.serviceAddress : (existingInv.serviceAddress || ''),
+              // Invalidate cached PDF so next download reflects updated task details
+              pdfFileId: null,
+              pdfTemplateVersion: 0,
+              updatedAt: now
+            }, true);
+          }
+        }
+
+        if (updated.status === 'Completed' && updated.assignedEngineerId && changedFields.includes('customerName')) {
+          await upsertEngineerEarningLedger(updated).catch(() => {});
+        }
+
+        if (changedFields.length > 0) {
+          await db.setSubDoc('bookings', booking.id, 'events', db.newId('evt'), {
+            type: 'edited',
+            visibility: 'admin',
+            changedFields,
+            actorLabel: adminSession.email || 'Admin',
+            note: `Task details edited by Admin (${changedFields.join(', ')}).`,
+            createdAt: now
+          });
+        }
+
+        const hydrated = await hydrateBooking(updated, { includePrivateAdmin: true });
+        return sendJson(res, 200, {
+          ok: true,
+          booking: hydrated,
+          changedFields
+        });
+      }
+
       return sendError(res, 400, 'Unsupported booking PATCH action.');
     }
 

@@ -2400,6 +2400,7 @@
               ` : `
                 <button type="button" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold transition cursor-pointer" title="Copy or share WhatsApp booking confirmation">💬 WA</button>
               `}
+              <button type="button" onclick="FixflyAdmin.openEditTaskModal('${esc(b.id)}')" title="Edit Task Details" aria-label="Edit Task Details" class="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue border border-blue-200 text-xs font-bold transition cursor-pointer">✏️</button>
               <button type="button" onclick="FixflyAdmin.openPermanentDeleteModal('booking', '${esc(b.id)}', '${esc(b.bookingCode || 'Task')}', '${esc((b.customerName || 'Walk-in Customer') + ' • ' + deviceText)}')" title="Delete Task Permanently" aria-label="Delete Task Permanently" class="px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition cursor-pointer">🗑</button>
             </div>
             <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}')" class="px-4 py-2 rounded-xl bg-brandNavy hover:bg-slate-800 text-white text-xs font-extrabold transition cursor-pointer">
@@ -2575,8 +2576,9 @@
 
         ${b.adminAssignmentNote ? renderAdminNoteBoxHtml(b.adminAssignmentNote, 'Current Engineer Note') : ''}
 
-        <div class="flex gap-2">
-          <button type="button" id="td-wa-confirm-btn" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="flex-1 text-center py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs shadow-xs cursor-pointer transition">💬 WhatsApp Confirmation</button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" id="td-wa-confirm-btn" onclick="FixflyAdmin.openBookingWhatsAppPopup('${esc(b.id)}')" class="flex-1 min-w-[160px] text-center py-2.5 px-3 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-extrabold text-xs shadow-xs cursor-pointer transition">💬 WhatsApp Confirmation</button>
+          <button type="button" id="td-edit-task-btn" onclick="FixflyAdmin.openEditTaskModal('${esc(b.id)}')" class="py-2.5 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-brandBlue border border-blue-200 font-extrabold text-xs cursor-pointer transition">✏️ Edit Task</button>
           ${ns.trackingUrl ? `<button type="button" onclick="FixflyAdmin.copyText('${esc(ns.trackingUrl)}', 'Status link')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-brandNavy font-bold text-xs cursor-pointer">🔗 Copy Link</button>` : ''}
         </div>
 
@@ -3101,6 +3103,188 @@
       showToast('Billing updated & engineer 50% earning recalculated.');
       await switchOpsTab(STATE.currentTab === 'payments' ? 'payments' : 'tasks');
     } catch (e) { showToast(e.message, true); }
+  }
+
+  function openEditTaskModal(bookingId) {
+    const b = STATE.hydratedBookingsById[bookingId]
+      || STATE.bookings.find(x => x.id === bookingId)
+      || STATE.allBookings.find(x => x.id === bookingId);
+    if (!b) return;
+    const baseCats = ['Laptop', 'Desktop PC', 'All-in-One PC', 'Gaming PC', 'MacBook', 'Printer', 'Other'];
+    const curCat = String(b.deviceCategory || '').trim();
+    const catOptions = (curCat && !baseCats.includes(curCat) ? [curCat].concat(baseCats) : baseCats)
+      .map(cat => `<option value="${esc(cat)}" ${curCat === cat ? 'selected' : ''}>${esc(cat)}</option>`)
+      .join('');
+    const curPhone = String(b.customerPhone || b.customerPhoneE164 || '').trim();
+    const hasInv = Boolean(b.invoiceId || b.invoice);
+
+    openModalShell(`
+      <div class="admin-sheet-in bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto sm:hidden"></div>
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-mono text-[11px] font-extrabold text-brandNavy bg-slate-100 px-2 py-0.5 rounded-md">${esc(b.bookingCode || 'Task')}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${badgeClass(b.status)}">${esc(b.status || 'New')}</span>
+            </div>
+            <h3 class="text-lg font-extrabold text-brandNavy font-heading mt-1">✏️ Edit Task Details</h3>
+            <p class="text-[11px] text-slate-500">Update name, mobile, email, address, device, issue, or slot for any task.${hasInv ? ' Linked invoice details update automatically.' : ''}</p>
+          </div>
+          <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}', true)" aria-label="Close" class="p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 font-bold">✕</button>
+        </div>
+
+        <form id="et-form" onsubmit="FixflyAdmin.submitEditTask(event, '${esc(b.id)}')" novalidate class="space-y-3 text-xs">
+          <div>
+            <label for="et-name" class="block font-bold text-slate-700 mb-1">Customer Name *</label>
+            <input type="text" id="et-name" required value="${esc(b.customerName || '')}" placeholder="Customer full name" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label for="et-phone" class="block font-bold text-slate-700 mb-1">Mobile / WhatsApp</label>
+              <input type="tel" id="et-phone" value="${esc(curPhone)}" placeholder="e.g. 9876543210" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+            <div>
+              <label for="et-email" class="block font-bold text-slate-700 mb-1">Email</label>
+              <input type="email" id="et-email" value="${esc(b.customerEmail || '')}" placeholder="customer@example.com" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label for="et-address" class="block font-bold text-slate-700 mb-1">Service Address</label>
+            <textarea id="et-address" rows="2" placeholder="Flat / Building, Street, Area, Landmark" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">${esc(b.serviceAddress || '')}</textarea>
+            <p class="text-[10px] text-slate-400 mt-0.5">If you change the address, the Location button automatically switches to the new address.</p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="et-city" class="block font-bold text-slate-700 mb-1">City</label>
+              <input type="text" id="et-city" value="${esc(b.city || '')}" placeholder="e.g. Mumbai" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+            <div>
+              <label for="et-pincode" class="block font-bold text-slate-700 mb-1">Pincode</label>
+              <input type="text" id="et-pincode" inputmode="numeric" maxlength="6" value="${esc(b.pincode || '')}" placeholder="6-digit pincode" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label for="et-device-category" class="block font-bold text-slate-700 mb-1">Device Category</label>
+              <select id="et-device-category" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+                <option value="">Select Category</option>
+                ${catOptions}
+              </select>
+            </div>
+            <div>
+              <label for="et-device-model" class="block font-bold text-slate-700 mb-1">Device Model</label>
+              <input type="text" id="et-device-model" value="${esc(b.deviceModel || '')}" placeholder="e.g. HP Pavilion 15" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label for="et-service-title" class="block font-bold text-slate-700 mb-1">Service Title</label>
+            <input type="text" id="et-service-title" value="${esc(b.serviceTitle || '')}" placeholder="e.g. Laptop Repair at Home" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+          </div>
+
+          <div>
+            <label for="et-issue" class="block font-bold text-slate-700 mb-1">Issue / Problem Description</label>
+            <textarea id="et-issue" rows="2" placeholder="Describe the issue..." class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">${esc(b.issueSummary || '')}</textarea>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label for="et-date" class="block font-bold text-slate-700 mb-1">Preferred Date</label>
+              <input type="date" id="et-date" value="${esc(/^\d{4}-\d{2}-\d{2}$/.test(String(b.preferredDate || '')) ? b.preferredDate : '')}" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+            <div>
+              <label for="et-time" class="block font-bold text-slate-700 mb-1">Preferred Time Slot</label>
+              <input type="text" id="et-time" value="${esc(b.preferredTime || '')}" placeholder="e.g. 2:00 PM - 4:00 PM" class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">
+            </div>
+          </div>
+
+          <div>
+            <label for="et-admin-note" class="block font-bold text-slate-700 mb-1">Engineer / Admin Note</label>
+            <textarea id="et-admin-note" rows="2" placeholder="Optional note for engineer..." class="w-full text-sm bg-slate-50 border border-slate-200 focus:border-brandBlue focus:bg-white rounded-xl px-3.5 py-2.5 text-slate-800 focus:outline-none">${esc(b.adminAssignmentNote || '')}</textarea>
+          </div>
+
+          <div id="et-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold"></div>
+
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="FixflyAdmin.openTaskDetailModal('${esc(b.id)}', true)" class="flex-1 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Cancel</button>
+            <button type="submit" id="et-submit-btn" class="flex-1 py-3 rounded-xl bg-brandBlue hover:bg-[#0665af] text-white font-extrabold shadow-md cursor-pointer transition">Save Changes</button>
+          </div>
+        </form>
+      </div>`);
+  }
+
+  async function submitEditTask(event, bookingId) {
+    event.preventDefault();
+    const errEl = document.getElementById('et-error');
+    const btn = document.getElementById('et-submit-btn');
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Save Changes';
+      }
+    };
+    if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    const customerName = String((document.getElementById('et-name') || {}).value || '').trim();
+    const customerPhone = String((document.getElementById('et-phone') || {}).value || '').trim();
+    const customerEmail = String((document.getElementById('et-email') || {}).value || '').trim();
+    const serviceAddress = String((document.getElementById('et-address') || {}).value || '').replace(/[\r\n]+/g, ' ').trim();
+    const city = String((document.getElementById('et-city') || {}).value || '').trim();
+    const pincode = String((document.getElementById('et-pincode') || {}).value || '').replace(/\D/g, '');
+    const deviceCategory = String((document.getElementById('et-device-category') || {}).value || '').trim();
+    const deviceModel = String((document.getElementById('et-device-model') || {}).value || '').trim();
+    const serviceTitle = String((document.getElementById('et-service-title') || {}).value || '').trim();
+    const issueSummary = String((document.getElementById('et-issue') || {}).value || '').trim();
+    const preferredDate = String((document.getElementById('et-date') || {}).value || '').trim();
+    const preferredTime = String((document.getElementById('et-time') || {}).value || '').trim();
+    const adminAssignmentNote = String((document.getElementById('et-admin-note') || {}).value || '').trim();
+
+    if (!customerName) return showErr('Customer name is required.');
+    if (pincode && pincode.length !== 6) return showErr('Pincode must be 6 digits.');
+
+    try {
+      const res = await apiFetch('/api/bookings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          action: 'edit_booking',
+          bookingId,
+          customerName,
+          customerPhone,
+          customerEmail,
+          serviceAddress,
+          city,
+          pincode,
+          deviceCategory,
+          deviceModel,
+          serviceTitle,
+          issueSummary,
+          preferredDate,
+          preferredTime,
+          adminAssignmentNote
+        })
+      });
+      if (res && res.booking) {
+        STATE.hydratedBookingsById[bookingId] = res.booking;
+        applyLocalBookingMutation({ upsertBooking: res.booking });
+        showToast(res.booking.invoiceId ? 'Task details updated & invoice synced ✓' : 'Task details updated ✓');
+        openTaskDetailModal(bookingId, true);
+      } else {
+        delete STATE.hydratedBookingsById[bookingId];
+        showToast('Task details updated ✓');
+        closeModal();
+      }
+    } catch (e) {
+      showErr((e && e.message) ? e.message : 'Could not update task details.');
+    }
   }
 
   // ==================== 2. CUSTOMERS TAB ====================
@@ -7946,6 +8130,8 @@
     openEditBillingModal,
     updateEditBillingPreview,
     submitEditBilling,
+    openEditTaskModal,
+    submitEditTask,
     openPaymentModal,
     submitPayment,
     openClaimReviewModal,

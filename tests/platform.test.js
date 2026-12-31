@@ -4174,7 +4174,7 @@ test('43. Permanent Admin 403 Vercel Challenge Auto-Recovery, Sanitized Admin AP
   assert.ok(adminMainKt.includes('fun flushCookies()') && adminMainKt.includes('CookieManager.getInstance().flush()'), 'AdminMainActivity.kt must expose flushCookies() JS interface');
 
   // 3) Verify cache-buster & byte-for-byte parity across root, public/, and Admin APK assets
-  assert.match(adminHtml, /\/fixfly-admin\.js\?v=2026121\d+[a-z]?/, 'admin.html must cache-bust fixfly-admin.js');
+  assert.match(adminHtml, /\/fixfly-admin\.js\?v=2026\d+[a-z0-9]*/, 'admin.html must cache-bust fixfly-admin.js');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
@@ -5541,6 +5541,176 @@ test('61. Admin Panel ultra-short English-only WhatsApp booking confirmation tem
 
   const noPhoneUrl = sandbox.buildBookingConfirmationWhatsAppUrl({ bookingCode: 'FX-NO-PHONE' }, 'Hi');
   assert.equal(noPhoneUrl, 'https://wa.me/?text=Hi');
+});
+
+test('62. Admin Panel can edit any task (Pending & Completed): name, phone, email, address, GPS reset, invoice sync & auth guard', async () => {
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+
+  // 1) Synced asset parity & cache bust
+  assert.ok(adminHtml.includes('/fixfly-admin.js?v=20261231edit'), 'admin.html must bump script version');
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  // 2) UI wiring: card button, detail modal button outside canAct, exported handlers
+  assert.ok(adminJs.includes('id="td-edit-task-btn"'), 'Task Detail modal must include Edit Task button');
+  assert.ok(adminJs.includes("FixflyAdmin.openEditTaskModal('${esc(b.id)}')"), 'Task card & modal must wire openEditTaskModal');
+  assert.ok(adminJs.includes('openEditTaskModal,') && adminJs.includes('submitEditTask,'), 'Edit task handlers must be exported on FixflyAdmin');
+  const editBtnIdx = adminJs.indexOf('id="td-edit-task-btn"');
+  const canActIdx = adminJs.indexOf('${canAct ? `', editBtnIdx - 600);
+  assert.ok(editBtnIdx > 0 && (canActIdx === -1 || editBtnIdx < canActIdx), 'Edit Task button must stay visible for ALL statuses including Completed and Cancelled');
+
+  // 3) Create a pending booking with initial GPS coords
+  const created = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'create',
+      source: 'admin_manual',
+      customerName: 'Initial Name',
+      customerPhone: '9876543210',
+      customerEmail: 'old@example.com',
+      serviceAddress: 'Old Flat 101, Dadar West, Mumbai',
+      city: 'Mumbai',
+      pincode: '400028',
+      locationLat: 19.076,
+      locationLng: 72.8777,
+      deviceCategory: 'Laptop',
+      deviceModel: 'Dell Inspiron 14',
+      issueSummary: 'Battery issue',
+      preferredDate: '2026-12-31',
+      preferredTime: '11:00 AM'
+    }
+  });
+  assert.equal(created.status, 201);
+  const pendingId = created.data.booking.id;
+
+  // 4) Unauthenticated edit_booking must return 401
+  const unauth = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    body: { action: 'edit_booking', bookingId: pendingId, customerName: 'Hacker' }
+  });
+  assert.equal(unauth.status, 401);
+
+  // 5) Validation checks (empty name, bad phone, bad email, bad pincode)
+  const badName = await reqJson('/api/bookings', {
+    method: 'PATCH', token: adminToken,
+    body: { action: 'edit_booking', bookingId: pendingId, customerName: '   ' }
+  });
+  assert.equal(badName.status, 400);
+  const badPhone = await reqJson('/api/bookings', {
+    method: 'PATCH', token: adminToken,
+    body: { action: 'edit_booking', bookingId: pendingId, customerPhone: '123' }
+  });
+  assert.equal(badPhone.status, 400);
+  const badEmail = await reqJson('/api/bookings', {
+    method: 'PATCH', token: adminToken,
+    body: { action: 'edit_booking', bookingId: pendingId, customerEmail: 'not-an-email' }
+  });
+  assert.equal(badEmail.status, 400);
+  const badPin = await reqJson('/api/bookings', {
+    method: 'PATCH', token: adminToken,
+    body: { action: 'edit_booking', bookingId: pendingId, pincode: '4000' }
+  });
+  assert.equal(badPin.status, 400);
+
+  // 6) Edit pending booking details including address -> stale GPS coords must clear
+  const editedPending = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      action: 'edit_booking',
+      bookingId: pendingId,
+      customerName: 'Updated Customer',
+      customerPhone: '9988776655',
+      customerEmail: 'NEW@EXAMPLE.COM',
+      serviceAddress: 'New Tower 502, Thane West',
+      city: 'Thane',
+      pincode: '400601',
+      deviceCategory: 'MacBook',
+      deviceModel: 'MacBook Air M3',
+      serviceTitle: 'MacBook Expert at Home',
+      issueSummary: 'Screen replacement needed',
+      preferredDate: '2027-01-05',
+      preferredTime: '4:00 PM - 6:00 PM',
+      adminAssignmentNote: 'Call before arriving'
+    }
+  });
+  assert.equal(editedPending.status, 200);
+  const b1 = editedPending.data.booking;
+  assert.equal(b1.customerName, 'Updated Customer');
+  assert.equal(b1.customerPhoneE164, '+919988776655');
+  assert.equal(b1.customerPhone, '+91 9988776655');
+  assert.equal(b1.customerEmail, 'new@example.com');
+  assert.equal(b1.serviceAddress, 'New Tower 502, Thane West');
+  assert.equal(b1.city, 'Thane');
+  assert.equal(b1.pincode, '400601');
+  assert.equal(b1.locationLat, null, 'Stale GPS latitude must clear when address changes');
+  assert.equal(b1.locationLng, null, 'Stale GPS longitude must clear when address changes');
+  assert.equal(b1.deviceCategory, 'MacBook');
+  assert.equal(b1.deviceModel, 'MacBook Air M3');
+  assert.equal(b1.serviceTitle, 'MacBook Expert at Home');
+  assert.equal(b1.issueSummary, 'Screen replacement needed');
+  assert.equal(b1.preferredDate, '2027-01-05');
+  assert.equal(b1.preferredTime, '4:00 PM - 6:00 PM');
+  assert.equal(b1.adminAssignmentNote, 'Call before arriving');
+  assert.ok((b1.events || []).some(e => e.type === 'edited'), 'Edit audit event must be recorded');
+
+  // Verify persistence via GET
+  const fetched = await reqJson(`/api/bookings?bookingId=${encodeURIComponent(pendingId)}`, { token: adminToken });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.data.booking.customerName, 'Updated Customer');
+  assert.equal(fetched.data.booking.customerPhoneE164, '+919988776655');
+  assert.equal(fetched.data.booking.serviceAddress, 'New Tower 502, Thane West');
+
+  // 7) Direct-complete a booking, then edit it -> linked invoice customer snapshot updates & PDF cache clears
+  const directDone = await reqJson('/api/bookings', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      action: 'direct_complete',
+      customerName: 'Invoice Old Name',
+      customerPhone: '9123456789',
+      customerEmail: 'invold@example.com',
+      serviceAddress: 'Old Invoice Addr, Pune',
+      deviceCategory: 'Laptop',
+      deviceModel: 'Lenovo ThinkPad',
+      resolutionNote: 'Replaced SSD',
+      serviceCharge: 500,
+      spares: [{ partName: 'NVMe SSD 512GB', quantity: 1, unitPrice: 3000, warrantyCode: '1_year' }],
+      paymentMethod: 'UPI',
+      markPaidInFull: true
+    }
+  });
+  assert.equal(directDone.status, 201);
+  const completedId = directDone.data.booking.id;
+  const invId = directDone.data.booking.invoiceId;
+  assert.ok(invId, 'Direct completed task must have linked invoice');
+
+  const editedCompleted = await reqJson('/api/bookings', {
+    method: 'PATCH',
+    token: adminToken,
+    body: {
+      action: 'edit_booking',
+      bookingId: completedId,
+      customerName: 'Invoice New Name',
+      customerPhone: '9000011111',
+      customerEmail: 'invnew@example.com',
+      serviceAddress: 'New Invoice Addr, Baner, Pune'
+    }
+  });
+  assert.equal(editedCompleted.status, 200, 'Completed tasks must remain editable');
+  assert.equal(editedCompleted.data.booking.customerName, 'Invoice New Name');
+  assert.equal(editedCompleted.data.booking.customerPhoneE164, '+919000011111');
+  assert.equal(editedCompleted.data.booking.customerEmail, 'invnew@example.com');
+  assert.equal(editedCompleted.data.booking.serviceAddress, 'New Invoice Addr, Baner, Pune');
+  assert.equal(editedCompleted.data.booking.invoice.customerName, 'Invoice New Name');
+  assert.equal(editedCompleted.data.booking.invoice.customerPhone, '+91 9000011111');
+  assert.equal(editedCompleted.data.booking.invoice.customerEmail, 'invnew@example.com');
+  assert.equal(editedCompleted.data.booking.invoice.serviceAddress, 'New Invoice Addr, Baner, Pune');
+  assert.equal(editedCompleted.data.booking.invoice.pdfFileId, null, 'Invoice PDF cache must invalidate so regenerated PDF shows updated details');
 });
 
 
