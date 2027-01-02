@@ -6005,6 +6005,7 @@
                 <p class="text-[11px] text-slate-500">One API key + one webhook URL for both receiving &amp; sending emails.</p>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" id="btn-diagnose-email-receive" onclick="FixflyAdmin.diagnoseEmailReceive()" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold cursor-pointer transition">🔍 Check Receive Setup</button>
                 <button type="button" onclick="FixflyAdmin.syncResendEmails()" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold cursor-pointer transition">↻ Sync Mail</button>
                 <button type="button" onclick="FixflyAdmin.switchOpsTab('mail')" class="px-3 py-1.5 rounded-xl bg-[#0A2540] hover:bg-blue-900 text-white text-[11px] font-extrabold cursor-pointer transition">Open Inbox →</button>
               </div>
@@ -6017,7 +6018,16 @@
                 </div>
                 <button type="button" onclick="FixflyAdmin.clearInvalidWebhookSecret()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0">Clear Invalid Secret</button>
               </div>
-            ` : ''}
+            ` : (!ic.hasResendWebhookSecret ? `
+              <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div class="text-[11px] text-amber-900 leading-snug">
+                  <strong>⚠️ Webhook Signing Secret Not Set:</strong> Incoming email receive ke liye 3 cheezein zaroori hain — (1) Domain ka <strong>MX record</strong> Resend Receiving par, (2) Resend API Key <strong>Full Access</strong>, aur (3) Resend → Webhooks me <code class="font-mono font-bold">email.received</code> tick karke <strong>whsec_...</strong> paste karein. Exact problem dekhne ke liye <strong>Check Receive Setup</strong> dabayein.
+                </div>
+                <button type="button" onclick="FixflyAdmin.diagnoseEmailReceive()" class="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0">Check Now</button>
+              </div>
+            ` : '')}
+
+            <div id="email-receive-diag-box">${renderEmailReceiveDiagHtml(STATE.emailReceiveDiag)}</div>
 
             <form onsubmit="FixflyAdmin.saveIntegrations(event)" class="space-y-3.5">
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
@@ -6732,6 +6742,9 @@
     STATE.mailSenderEmail = res.senderEmail || 'info@fixfly.in';
     STATE.mailSenderFrom = res.senderFrom || 'Fixfly Innovations <info@fixfly.in>';
     STATE.mailResendConfigured = Boolean(res.resendConfigured);
+    STATE.mailHasWebhookSecret = Boolean(res.hasResendWebhookSecret);
+    STATE.mailWebhookSecretInvalid = Boolean(res.resendWebhookSecretInvalid);
+    STATE.mailWebhookStatus = res.emailWebhookStatus || null;
     if (res.emailSignature) STATE.emailSignatureDraft = mergeSignatureWithDefaults(res.emailSignature, STATE.settings);
     if (STATE.selectedMailId && !STATE.mailMessages.some(m => m.id === STATE.selectedMailId)) {
       STATE.selectedMailId = '';
@@ -6828,6 +6841,91 @@
     } catch (e) { showToast(e.message || 'Could not clear secret.', true); }
   }
 
+  function htmlToReadableText(html) {
+    return String(html || '')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
+  function renderEmailReceiveDiagHtml(diag) {
+    if (!diag) return '';
+    if (diag.loading) {
+      return `<div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-600 flex items-center gap-2"><span class="inline-block w-3.5 h-3.5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>Checking DNS MX record, Resend API Key permissions, Domain Receiving &amp; Webhooks...</div>`;
+    }
+    if (diag.error) {
+      return `<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-800">⚠️ Diagnostics failed: ${esc(diag.error)}</div>`;
+    }
+    const checks = Array.isArray(diag.checks) ? diag.checks : [];
+    const hasErr = checks.some(c => c.status === 'error');
+    const wrapCls = hasErr ? 'bg-rose-50/70 border-rose-200' : 'bg-emerald-50/60 border-emerald-200';
+    return `
+      <div class="p-3.5 rounded-2xl border ${wrapCls} space-y-2.5 text-[11px]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="font-extrabold ${hasErr ? 'text-rose-900' : 'text-emerald-900'}">${hasErr ? '❌' : '✅'} ${esc(diag.summary || 'Receive Diagnostics')}</div>
+          <button type="button" onclick="FixflyAdmin.diagnoseEmailReceive()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-[10px] font-bold text-slate-700 cursor-pointer">↻ Re-check</button>
+        </div>
+        <div class="space-y-1.5">
+          ${checks.map(c => {
+            const badge = c.status === 'ok'
+              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[10px]">OK</span>'
+              : (c.status === 'error'
+                  ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-extrabold text-[10px]">FIX</span>'
+                  : '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-extrabold text-[10px]">WARN</span>');
+            return `<div class="p-2 rounded-xl bg-white border border-slate-200/80 space-y-0.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-extrabold text-slate-800">${esc(c.label)}</span>
+                ${badge}
+              </div>
+              <div class="text-slate-600 break-words">${esc(c.detail || '')}</div>
+              ${c.fix ? `<div class="text-rose-700 font-semibold pt-0.5">👉 ${esc(c.fix)}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }
+
+  async function diagnoseEmailReceive() {
+    STATE.emailReceiveDiag = { loading: true };
+    const boxIds = ['email-receive-diag-box', 'mail-receive-diag-box'];
+    boxIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = renderEmailReceiveDiagHtml(STATE.emailReceiveDiag);
+    });
+    try {
+      const res = await apiFetch('/api/admin', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'diagnose_email_receive' })
+      });
+      STATE.emailReceiveDiag = res;
+      if (res && Array.isArray(res.checks) && res.checks.some(c => c.status === 'error')) {
+        showToast(res.summary || 'Issues found blocking incoming emails.', true);
+      } else {
+        showToast((res && res.summary) || 'Email receive check complete ✓');
+      }
+    } catch (e) {
+      STATE.emailReceiveDiag = { error: (e && e.message) || 'Unable to run diagnostics.' };
+      showToast(STATE.emailReceiveDiag.error, true);
+    }
+    boxIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = renderEmailReceiveDiagHtml(STATE.emailReceiveDiag);
+    });
+  }
+
   async function syncResendEmails() {
     try {
       showToast('Syncing emails from Resend...');
@@ -6837,8 +6935,12 @@
       });
       if (res.inboundError) {
         showToast('Receive sync error: ' + res.inboundError, true);
+      } else if (res.inboundDetailWarning) {
+        showToast(`Synced ${res.importedReceived || 0} incoming (body warning: ${res.inboundDetailWarning})`, true);
       } else if (res.sentError) {
         showToast('Synced ' + (res.importedReceived || 0) + ' incoming, sent warning: ' + res.sentError, true);
+      } else if ((res.importedReceived || 0) === 0 && (res.receivingApiCount || 0) === 0) {
+        showToast(`Resend Receiving me 0 emails hain (${res.importedSent || 0} sent synced). Check Receive Setup dabayein.`, true);
       } else {
         showToast(`Synced ✓ (${res.importedReceived || 0} incoming, ${res.importedSent || 0} sent)`);
       }
@@ -6941,13 +7043,16 @@
               </div>
             </div>
             ${selected.error ? `<div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 font-semibold">⚠️ ${esc(selected.error)}</div>` : ''}
+            ${selected.detailFetchError ? `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-semibold">⚠️ Email body fetch failed: ${esc(selected.detailFetchError)}</div>` : ''}
+            ${Array.isArray(selected.attachments) && selected.attachments.length > 0 ? `<div class="flex flex-wrap gap-1.5 pt-1">${selected.attachments.map(a => `<span class="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700">📎 ${esc(a.filename || 'attachment')}${a.size ? ' (' + Math.max(1, Math.round(Number(a.size) / 1024)) + ' KB)' : ''}</span>`).join('')}</div>` : ''}
           </div>
-          <div class="p-4 sm:p-5 flex-1 overflow-y-auto bg-white text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(selected.text || selected.snippet || 'No body content recorded for this email.')}</div>
+          <div class="p-4 sm:p-5 flex-1 overflow-y-auto bg-white text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(selected.text || htmlToReadableText(selected.html) || selected.snippet || 'No body content recorded for this email.')}</div>
         </div>`;
 
     el.innerHTML = `
       <div class="space-y-3">
         ${backToMoreBar('Business Mail')}
+        <div id="mail-receive-diag-box">${renderEmailReceiveDiagHtml(STATE.emailReceiveDiag)}</div>
         <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <!-- Top toolbar -->
           <div class="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 bg-gradient-to-r from-slate-50 to-blue-50/40">
@@ -6958,6 +7063,7 @@
               <input type="text" value="${esc(STATE.mailSearch || '')}" oninput="FixflyAdmin.handleMailSearch(this.value)" placeholder="Search subject, sender, content..." class="w-full bg-white border border-slate-300 focus:border-indigo-500 rounded-xl px-3.5 py-1.5 text-xs outline-none">
             </div>
             <button type="button" onclick="FixflyAdmin.toggleMailUnreadFilter()" class="px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${STATE.mailUnreadOnly ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}">Unread</button>
+            <button type="button" onclick="FixflyAdmin.diagnoseEmailReceive()" title="Check why incoming emails aren't arriving" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold cursor-pointer">🔍 Check Receive</button>
             <button type="button" onclick="FixflyAdmin.syncResendEmails()" title="Sync from Resend API" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-extrabold cursor-pointer">↻ Sync</button>
             <button type="button" onclick="FixflyAdmin.openMailSettings()" class="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-[#0A2540] cursor-pointer">⚙️ Mail Settings</button>
           </div>
@@ -8181,6 +8287,7 @@
     moveMailFolder,
     deleteMailPermanent,
     syncResendEmails,
+    diagnoseEmailReceive,
     openMailComposeModal,
     openMailSettings,
     openMailReply,

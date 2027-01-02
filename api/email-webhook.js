@@ -2,34 +2,29 @@
 
 const crypto = require('crypto');
 const db = require('./_lib/db');
-const { sendJson, sendError, parseQuery } = require('./_lib/http');
+const { sendJson, sendError, parseQuery, readRawBody } = require('./_lib/http');
 const { getResolvedNotificationConfig } = require('./_lib/notifications');
 
-function readRawBody(req) {
-  return new Promise((resolve, reject) => {
-    if (typeof req.rawBody === 'string') return resolve(req.rawBody);
-    if (Buffer.isBuffer(req.rawBody)) return resolve(req.rawBody.toString('utf8'));
-    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-      return resolve(JSON.stringify(req.body));
-    }
-    let data = '';
-    req.on('data', chunk => { data += chunk; });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
-  });
-}
+const SVIX_TOLERANCE_SECONDS = 300; // 5-minute replay window
 
 function isUrlLikeSecret(val) {
   return /^https?:\/\//i.test(String(val || '').trim());
 }
 
-function verifySvixSignature(rawBody, headers, signingSecret) {
+function verifySvixSignature(rawBody, headers, signingSecret, nowSec = Math.floor(Date.now() / 1000)) {
   const secretRaw = String(signingSecret || '').trim();
-  if (!secretRaw || isUrlLikeSecret(secretRaw)) return true; // Skip when unset or accidentally pasted as a URL
+  if (!secretRaw || isUrlLikeSecret(secretRaw)) return { ok: true, skipped: true }; // Skip when unset or accidentally pasted as a URL
   const svixId = String(headers['svix-id'] || headers['webhook-id'] || '').trim();
   const svixTimestamp = String(headers['svix-timestamp'] || headers['webhook-timestamp'] || '').trim();
   const svixSignature = String(headers['svix-signature'] || headers['webhook-signature'] || '').trim();
-  if (!svixId || !svixTimestamp || !svixSignature) return false;
+  if (!svixId || !svixTimestamp || !svixSignature) {
+    return { ok: false, reason: 'Missing svix-id, svix-timestamp, or svix-signature header.' };
+  }
+
+  const tsNum = Number(svixTimestamp);
+  if (!Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > SVIX_TOLERANCE_SECONDS) {
+    return { ok: false, reason: 'Webhook timestamp is expired or invalid.' };
+  }
 
   const secretPart = secretRaw.startsWith('whsec_') ? secretRaw.slice(6) : secretRaw;
   let keyBuf;
@@ -42,7 +37,7 @@ function verifySvixSignature(rawBody, headers, signingSecret) {
   const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
   const expected = crypto.createHmac('sha256', keyBuf).update(signedContent).digest('base64');
   const candidates = svixSignature.split(/\s+/).map(part => part.replace(/^v\d+,/, '').trim()).filter(Boolean);
-  return candidates.some(sig => {
+  const matched = candidates.some(sig => {
     try {
       const a = Buffer.from(sig);
       const b = Buffer.from(expected);
@@ -51,6 +46,7 @@ function verifySvixSignature(rawBody, headers, signingSecret) {
       return false;
     }
   });
+  return matched ? { ok: true } : { ok: false, reason: 'Invalid webhook signature.' };
 }
 
 function extractEmailAddress(raw) {
@@ -67,24 +63,68 @@ function extractSenderName(raw) {
   return addr.split('@')[0] || 'Unknown Sender';
 }
 
+function htmlToPlainText(html) {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 function stripHtmlForSnippet(html, text) {
-  const raw = String(text || '').trim() || String(html || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ');
+  const raw = String(text || '').trim() || htmlToPlainText(html);
   return raw.replace(/\s+/g, ' ').trim().slice(0, 180);
 }
 
 async function fetchFullResendReceivedEmail(emailId, apiKey) {
-  if (!emailId || !apiKey) return null;
+  if (!emailId || !apiKey) {
+    return { data: null, error: apiKey ? 'Missing email_id' : 'Resend API key is not configured.' };
+  }
   try {
     const resp = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
       method: 'GET',
       headers: { 'Authorization': `Bearer ${apiKey}` }
     });
-    if (!resp.ok) return null;
     const raw = await resp.json().catch(() => null);
-    if (!raw || typeof raw !== 'object') return null;
-    return (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) ? raw.data : raw;
+    if (!resp.ok) {
+      const msg = (raw && (raw.message || raw.error)) || `HTTP ${resp.status}`;
+      const hint = (resp.status === 401 || resp.status === 403)
+        ? ' (Resend API Key needs Full Access — Sending-only key cannot read incoming email body)'
+        : '';
+      return { data: null, error: `${msg}${hint}`.slice(0, 300) };
+    }
+    if (!raw || typeof raw !== 'object') {
+      return { data: null, error: 'Empty response from Resend receiving API.' };
+    }
+    const obj = (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) ? raw.data : raw;
+    return { data: obj, error: '' };
   } catch (e) {
-    return null;
+    return { data: null, error: String((e && e.message) || 'Network error fetching incoming email body.').slice(0, 300) };
+  }
+}
+
+async function recordWebhookStatus(patch) {
+  try {
+    await db.setDoc('adminSecrets', 'emailWebhookStatus', Object.assign({
+      updatedAt: new Date().toISOString()
+    }, patch || {}), true);
+    if (typeof db.invalidateCollectionCache === 'function') {
+      db.invalidateCollectionCache('adminSecrets', 'emailWebhookStatus');
+    }
+  } catch (e) {
+    // Non-fatal telemetry write
   }
 }
 
@@ -104,7 +144,8 @@ module.exports = async function handler(req, res) {
       return sendError(res, 405, 'Method not allowed.');
     }
 
-    const rawBody = await readRawBody(req);
+    const rawBuf = await readRawBody(req);
+    const rawBody = Buffer.isBuffer(rawBuf) ? rawBuf.toString('utf8') : String(rawBuf || '');
     let payload = {};
     try {
       payload = rawBody ? JSON.parse(rawBody) : {};
@@ -113,13 +154,19 @@ module.exports = async function handler(req, res) {
     }
 
     const cfg = await getResolvedNotificationConfig();
+    const now = new Date().toISOString();
     if (cfg.resendWebhookSecret) {
       if (isUrlLikeSecret(cfg.resendWebhookSecret)) {
         console.warn('[Fixfly Email Webhook] Ignoring invalid URL stored in resendWebhookSecret. Paste the whsec_... signing secret from Resend Webhooks.');
       } else {
-        const valid = verifySvixSignature(rawBody, req.headers || {}, cfg.resendWebhookSecret);
-        if (!valid) {
-          return sendError(res, 401, 'Invalid webhook signature.');
+        const sigCheck = verifySvixSignature(rawBody, req.headers || {}, cfg.resendWebhookSecret);
+        if (!sigCheck.ok) {
+          await recordWebhookStatus({
+            lastWebhookAt: now,
+            lastSignatureFailedAt: now,
+            lastError: sigCheck.reason || 'Invalid webhook signature.'
+          });
+          return sendError(res, 401, sigCheck.reason || 'Invalid webhook signature.');
         }
       }
     }
@@ -128,7 +175,6 @@ module.exports = async function handler(req, res) {
     const hintType = String(q.type || '').trim().toLowerCase();
     const eventType = String(payload.type || payload.event || '').trim().toLowerCase();
     const data = (payload.data && typeof payload.data === 'object') ? payload.data : payload;
-    const now = new Date().toISOString();
 
     const isInbound = hintType === 'inbound'
       || eventType === 'email.received'
@@ -138,9 +184,14 @@ module.exports = async function handler(req, res) {
     if (isInbound) {
       const emailId = String(data.email_id || data.id || '').trim();
       let fullData = data;
-      if (emailId && !data.html && !data.text && cfg.resendApiKey) {
-        const fetched = await fetchFullResendReceivedEmail(emailId, cfg.resendApiKey);
-        if (fetched) fullData = Object.assign({}, data, fetched);
+      let detailFetchError = '';
+      if (emailId && !data.html && !data.text) {
+        const resDetail = await fetchFullResendReceivedEmail(emailId, cfg.resendApiKey);
+        if (resDetail.data) {
+          fullData = Object.assign({}, data, resDetail.data);
+        } else if (resDetail.error) {
+          detailFetchError = resDetail.error;
+        }
       }
 
       const fromRaw = Array.isArray(fullData.from) ? fullData.from[0] : (fullData.from || fullData.sender || '');
@@ -148,6 +199,7 @@ module.exports = async function handler(req, res) {
       const subject = String(fullData.subject || '(No Subject)').trim();
       const textBody = String(fullData.text || '').trim();
       const htmlBody = String(fullData.html || '').trim();
+      const readableFallback = textBody || htmlToPlainText(htmlBody);
       const attachments = Array.isArray(fullData.attachments)
         ? fullData.attachments.map(a => ({
             filename: String(a.filename || a.name || 'attachment'),
@@ -161,6 +213,7 @@ module.exports = async function handler(req, res) {
       const saved = await db.setDoc('mailMessages', docId, {
         id: docId,
         providerMessageId: emailId,
+        messageId: String(fullData.message_id || data.message_id || '').trim(),
         direction: 'inbound',
         folder: 'inbox',
         from: String(fromRaw || ''),
@@ -168,11 +221,13 @@ module.exports = async function handler(req, res) {
         fromEmail: extractEmailAddress(fromRaw),
         to: toRaw,
         cc: Array.isArray(fullData.cc) ? fullData.cc.join(', ') : String(fullData.cc || ''),
+        replyTo: Array.isArray(fullData.reply_to) ? fullData.reply_to.join(', ') : String(fullData.reply_to || ''),
         subject,
-        snippet: stripHtmlForSnippet(htmlBody, textBody) || '(No message preview)',
-        text: textBody,
+        snippet: stripHtmlForSnippet(htmlBody, textBody) || (detailFetchError ? 'Body could not be fetched — check Resend Full Access API key' : '(No message preview)'),
+        text: textBody || readableFallback,
         html: htmlBody,
         attachments,
+        detailFetchError,
         read: false,
         starred: false,
         deliveryStatus: 'received',
@@ -191,7 +246,29 @@ module.exports = async function handler(req, res) {
         createdAt: now
       }, true);
 
-      return sendJson(res, 200, { ok: true, mode: 'inbound', mailId: docId, mail: saved });
+      if (typeof db.invalidateCollectionCache === 'function') {
+        db.invalidateCollectionCache('mailMessages');
+        db.invalidateCollectionCache('adminNotifications');
+      }
+
+      await recordWebhookStatus({
+        lastWebhookAt: now,
+        lastEventType: eventType || 'email.received',
+        lastMode: 'inbound',
+        lastInboundAt: now,
+        lastInboundFrom: extractEmailAddress(fromRaw),
+        lastInboundSubject: subject.slice(0, 120),
+        lastDetailError: detailFetchError || '',
+        lastError: detailFetchError || ''
+      });
+
+      return sendJson(res, 200, {
+        ok: true,
+        mode: 'inbound',
+        mailId: docId,
+        mail: saved,
+        detailWarning: detailFetchError || null
+      });
     }
 
     // Outbound delivery webhook events (email.sent, email.delivered, email.opened, email.bounced, email.complained, email.delivery_delayed)
@@ -219,8 +296,18 @@ module.exports = async function handler(req, res) {
           lastWebhookAt: now,
           updatedAt: now
         }, true);
+        if (typeof db.invalidateCollectionCache === 'function') {
+          db.invalidateCollectionCache('mailMessages');
+        }
       }
     }
+
+    await recordWebhookStatus({
+      lastWebhookAt: now,
+      lastEventType: eventType || 'outbound',
+      lastMode: 'outbound',
+      lastError: ''
+    });
 
     return sendJson(res, 200, {
       ok: true,

@@ -556,6 +556,7 @@ module.exports = async function handler(req, res) {
         const reqProto = String((req.headers && req.headers['x-forwarded-proto']) || 'https').split(',')[0].trim();
         const reqHost = String((req.headers && req.headers.host) || 'fixfly.in').trim();
         const baseOrigin = `${reqProto}://${reqHost}`;
+        const emailWebhookStatus = await db.getDoc('adminSecrets', 'emailWebhookStatus').catch(() => null);
         return sendJson(res, 200, {
           ok: true,
           settings,
@@ -570,6 +571,17 @@ module.exports = async function handler(req, res) {
             resendWebhookSecretMasked: maskSecretPreview(cfg.resendWebhookSecret),
             resendWebhookSecretInvalid: /^https?:\/\//i.test(String(cfg.resendWebhookSecret || '').trim()),
             resendWebhookSecretSource: resendWebhookFromEnv ? 'env' : (savedSecrets && savedSecrets.resendWebhookSecret ? 'firestore' : ''),
+            emailWebhookStatus: emailWebhookStatus ? {
+              lastWebhookAt: emailWebhookStatus.lastWebhookAt || '',
+              lastEventType: emailWebhookStatus.lastEventType || '',
+              lastMode: emailWebhookStatus.lastMode || '',
+              lastInboundAt: emailWebhookStatus.lastInboundAt || '',
+              lastInboundFrom: emailWebhookStatus.lastInboundFrom || '',
+              lastInboundSubject: emailWebhookStatus.lastInboundSubject || '',
+              lastError: emailWebhookStatus.lastError || '',
+              lastDetailError: emailWebhookStatus.lastDetailError || '',
+              lastSignatureFailedAt: emailWebhookStatus.lastSignatureFailedAt || ''
+            } : null,
             resendWebhookUrl: cfg.resendInboundWebhookUrl && !/\?type=/.test(cfg.resendInboundWebhookUrl)
               ? cfg.resendInboundWebhookUrl
               : `${baseOrigin}/api/email-webhook`,
@@ -651,6 +663,7 @@ module.exports = async function handler(req, res) {
           .sort((a, b) => String(b.receivedAt || b.sentAt || b.updatedAt || b.createdAt || '').localeCompare(String(a.receivedAt || a.sentAt || a.updatedAt || a.createdAt || '')));
 
         const senderMatch = String(cfg.emailFrom || '').match(/<([^>]+)>/);
+        const mailWebhookStatus = await db.getDoc('adminSecrets', 'emailWebhookStatus').catch(() => null);
         return sendJson(res, 200, {
           ok: true,
           folder: folderFilter,
@@ -659,6 +672,15 @@ module.exports = async function handler(req, res) {
           senderEmail: senderMatch ? senderMatch[1] : String(cfg.emailFrom || 'info@fixfly.in'),
           senderFrom: cfg.emailFrom || 'Fixfly Innovations <info@fixfly.in>',
           resendConfigured: Boolean(cfg.resendApiKey),
+          hasResendWebhookSecret: Boolean(cfg.resendWebhookSecret),
+          resendWebhookSecretInvalid: /^https?:\/\//i.test(String(cfg.resendWebhookSecret || '').trim()),
+          emailWebhookStatus: mailWebhookStatus ? {
+            lastWebhookAt: mailWebhookStatus.lastWebhookAt || '',
+            lastInboundAt: mailWebhookStatus.lastInboundAt || '',
+            lastEventType: mailWebhookStatus.lastEventType || '',
+            lastError: mailWebhookStatus.lastError || '',
+            lastDetailError: mailWebhookStatus.lastDetailError || ''
+          } : null,
           emailSignature: cfg.emailSignature
         });
       }
@@ -1411,10 +1433,30 @@ module.exports = async function handler(req, res) {
         if (!cfg.resendApiKey) {
           return sendError(res, 400, 'Save your full-access Resend API Key first in Settings → Email & Resend.');
         }
+        const htmlToReadable = (html) => String(html || '')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;/gi, "'")
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .replace(/[ \t]{2,}/g, ' ')
+          .trim();
+
         let importedSent = 0;
         let importedReceived = 0;
+        let receivingApiCount = 0;
         let sentError = '';
         let inboundError = '';
+        let inboundDetailWarning = '';
         const headers = { 'Authorization': `Bearer ${cfg.resendApiKey}` };
 
         try {
@@ -1456,42 +1498,66 @@ module.exports = async function handler(req, res) {
           const recData = await recResp.json().catch(() => ({}));
           if (recResp.ok) {
             const list = Array.isArray(recData.data) ? recData.data : [];
+            receivingApiCount = list.length;
             for (const item of list) {
-              if (!item || !item.id) continue;
-              const docId = `in_${String(item.id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
+              const recId = String((item && (item.id || item.email_id)) || '').trim();
+              if (!recId) continue;
+              const docId = `in_${recId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)}`;
               const existing = await db.getDoc('mailMessages', docId);
               if (existing && (existing.html || existing.text)) continue;
 
               let fullItem = item;
+              let detailErr = '';
               if (!fullItem.html && !fullItem.text) {
                 try {
-                  const detailResp = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(item.id)}`, { headers });
+                  const detailResp = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(recId)}`, { headers });
+                  const detailRaw = await detailResp.json().catch(() => null);
                   if (detailResp.ok) {
-                    const detailRaw = await detailResp.json().catch(() => null);
                     const detail = (detailRaw && detailRaw.data && typeof detailRaw.data === 'object') ? detailRaw.data : detailRaw;
                     if (detail && typeof detail === 'object') fullItem = Object.assign({}, item, detail);
+                  } else {
+                    const dMsg = (detailRaw && (detailRaw.message || detailRaw.error)) || `HTTP ${detailResp.status}`;
+                    detailErr = String(dMsg).slice(0, 200);
+                    if (!inboundDetailWarning) inboundDetailWarning = detailErr;
                   }
-                } catch (e) {}
+                } catch (e) {
+                  detailErr = String((e && e.message) || 'Failed to fetch email body').slice(0, 200);
+                  if (!inboundDetailWarning) inboundDetailWarning = detailErr;
+                }
               }
 
               const fromRaw = Array.isArray(fullItem.from) ? fullItem.from[0] : String(fullItem.from || '');
               const textBody = String(fullItem.text || '').trim();
               const htmlBody = String(fullItem.html || '').trim();
-              const plainSnippet = (textBody || htmlBody.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 180);
+              const readableText = textBody || htmlToReadable(htmlBody);
+              const plainSnippet = readableText.replace(/\s+/g, ' ').trim().slice(0, 180);
+              const attachments = Array.isArray(fullItem.attachments)
+                ? fullItem.attachments.map(a => ({
+                    filename: String(a.filename || a.name || 'attachment'),
+                    contentType: String(a.content_type || a.contentType || 'application/octet-stream'),
+                    size: Number(a.size || 0) || 0,
+                    id: String(a.id || '')
+                  }))
+                : [];
 
               await db.setDoc('mailMessages', docId, {
                 id: docId,
-                providerMessageId: item.id,
+                providerMessageId: recId,
+                messageId: String(fullItem.message_id || '').trim(),
                 direction: 'inbound',
                 folder: 'inbox',
                 from: fromRaw,
                 fromName: fromRaw.split('<')[0].replace(/"/g, '').trim() || fromRaw.split('@')[0] || 'Sender',
                 fromEmail: (fromRaw.match(/<([^>]+)>/) || [null, fromRaw])[1] || fromRaw,
                 to: Array.isArray(fullItem.to) ? fullItem.to.join(', ') : String(fullItem.to || 'info@fixfly.in'),
+                cc: Array.isArray(fullItem.cc) ? fullItem.cc.join(', ') : String(fullItem.cc || ''),
+                replyTo: Array.isArray(fullItem.reply_to) ? fullItem.reply_to.join(', ') : String(fullItem.reply_to || ''),
                 subject: String(fullItem.subject || '(No Subject)'),
-                snippet: plainSnippet || 'Open email to view full content',
-                text: textBody,
+                snippet: plainSnippet || (detailErr ? 'Body fetch blocked — check Full Access API key' : 'Open email to view full content'),
+                text: readableText,
                 html: htmlBody,
+                attachments,
+                detailFetchError: detailErr,
                 read: existing ? Boolean(existing.read) : false,
                 starred: existing ? Boolean(existing.starred) : false,
                 deliveryStatus: 'received',
@@ -1502,14 +1568,326 @@ module.exports = async function handler(req, res) {
               importedReceived += 1;
             }
           } else {
-            inboundError = String(recData.message || recData.error || (`Resend Receiving HTTP ${recResp.status} (use a Full Access API key)`));
+            const hint = (recResp.status === 401 || recResp.status === 403)
+              ? ' — Resend API Key must be Full Access (Sending-only key cannot receive emails)'
+              : '';
+            inboundError = String(recData.message || recData.error || (`Resend Receiving HTTP ${recResp.status}`)) + hint;
           }
         } catch (e) {
           inboundError = String((e && e.message) || 'Failed to reach Resend receiving API');
         }
 
         if (typeof db.invalidateCollectionCache === 'function') db.invalidateCollectionCache('mailMessages');
-        return sendJson(res, 200, { ok: true, importedSent, importedReceived, sentError, inboundError });
+        return sendJson(res, 200, {
+          ok: true,
+          importedSent,
+          importedReceived,
+          receivingApiCount,
+          sentError,
+          inboundError,
+          inboundDetailWarning
+        });
+      }
+
+      if (action === 'diagnose_email_receive') {
+        const dns = require('dns').promises;
+        const cfg = await getResolvedNotificationConfig();
+        const emailFromRaw = String(cfg.emailFrom || cfg.emailReplyTo || 'info@fixfly.in').trim();
+        const emailMatch = emailFromRaw.match(/<([^>]+)>/) || emailFromRaw.match(/([^\s<>]+@[^\s<>]+)/);
+        const senderAddr = emailMatch ? emailMatch[1].trim().toLowerCase() : 'info@fixfly.in';
+        const rawDomain = senderAddr.includes('@') ? senderAddr.split('@')[1] : 'fixfly.in';
+        const domain = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(rawDomain) ? rawDomain : 'fixfly.in';
+
+        const reqProto = String((req.headers && req.headers['x-forwarded-proto']) || 'https').split(',')[0].trim();
+        const reqHost = String((req.headers && req.headers.host) || 'fixfly.in').trim();
+        const expectedWebhookUrl = `${reqProto}://${reqHost}/api/email-webhook`;
+
+        const checks = [];
+        let mxRecords = [];
+        let receivingCount = null;
+
+        const fetchWithTimeout = async (url, options = {}, timeoutMs = 8000) => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+          try {
+            return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+          } finally {
+            clearTimeout(timer);
+          }
+        };
+
+        // 1) DNS MX Check
+        try {
+          const mx = await Promise.race([
+            dns.resolveMx(domain),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('DNS lookup timed out')), 5000))
+          ]);
+          mxRecords = (Array.isArray(mx) ? mx : [])
+            .sort((a, b) => Number(a.priority || 0) - Number(b.priority || 0))
+            .map(r => ({ priority: Number(r.priority || 0), exchange: String(r.exchange || '').toLowerCase() }));
+          const pointsToResend = mxRecords.some(r => /resend|inbound-smtp\..*\.amazonaws\.com/i.test(r.exchange));
+          const pointsToOther = mxRecords.some(r => /(google\.com|googlemail\.com|zoho|hostinger|titan|outlook|secureserver|privateemail)/i.test(r.exchange));
+          if (pointsToResend) {
+            checks.push({
+              id: 'mx',
+              label: `DNS MX Record (${domain})`,
+              status: 'ok',
+              detail: `MX points to Resend Receiving: ${mxRecords.map(r => `${r.exchange} (p${r.priority})`).join(', ')}`,
+              fix: ''
+            });
+          } else if (mxRecords.length === 0) {
+            checks.push({
+              id: 'mx',
+              label: `DNS MX Record (${domain})`,
+              status: 'error',
+              detail: `No MX records found for ${domain}. Incoming emails cannot reach Resend.`,
+              fix: `Resend → Domains → ${domain} → Receiving enable karein aur Resend wala MX record DNS me add karein.`
+            });
+          } else {
+            checks.push({
+              id: 'mx',
+              label: `DNS MX Record (${domain})`,
+              status: 'error',
+              detail: `MX currently points elsewhere (${mxRecords.map(r => `${r.exchange} (p${r.priority})`).join(', ')})${pointsToOther ? ' — NOT Resend Receiving' : ''}.`,
+              fix: `Isliye mail send ho raha hai par Resend me receive nahi ho raha! Resend → Domains → ${domain} → Receiving me jo MX record dikhta hai use DNS me add karein (lowest priority, e.g. 10) aur purane conflicting MX record hatayein.`
+            });
+          }
+        } catch (e) {
+          checks.push({
+            id: 'mx',
+            label: `DNS MX Record (${domain})`,
+            status: 'warn',
+            detail: `Could not verify MX records right now: ${String((e && e.message) || e)}`,
+            fix: `DNS provider me check karein ki ${domain} ka MX record Resend Receiving par set hai.`
+          });
+        }
+
+        // 2) Resend API Key + Receiving Access Check
+        if (!cfg.resendApiKey) {
+          checks.push({
+            id: 'api_key',
+            label: 'Resend API Key (Receiving Access)',
+            status: 'error',
+            detail: 'Resend API Key is not configured.',
+            fix: 'Resend dashboard me Full Access API Key banakar Settings → Email & Resend me save karein.'
+          });
+        } else {
+          const headers = { 'Authorization': `Bearer ${cfg.resendApiKey}` };
+          try {
+            const recResp = await fetchWithTimeout('https://api.resend.com/emails/receiving?limit=5', { headers });
+            const recData = await recResp.json().catch(() => ({}));
+            if (recResp.ok) {
+              const list = Array.isArray(recData.data) ? recData.data : [];
+              receivingCount = list.length;
+              checks.push({
+                id: 'api_key',
+                label: 'Resend API Key (Receiving Access)',
+                status: 'ok',
+                detail: `Full Access OK — Resend Receiving API reachable (${list.length} recent email${list.length === 1 ? '' : 's'} returned).`,
+                fix: list.length === 0 ? 'Abhi Resend ke Receiving Inbox me 0 emails hain — pehle MX record aur Domain Receiving check karein.' : ''
+              });
+            } else {
+              const isPermErr = recResp.status === 401 || recResp.status === 403 || /restrict|permission|sending/i.test(String(recData.message || recData.name || ''));
+              checks.push({
+                id: 'api_key',
+                label: 'Resend API Key (Receiving Access)',
+                status: 'error',
+                detail: `HTTP ${recResp.status}: ${String(recData.message || recData.error || 'Access denied')}`,
+                fix: isPermErr
+                  ? 'Aapki Resend API Key "Sending access" only lag rahi hai! Resend → API Keys me "Full access" wali nayi key banakar Vercel/Settings me update karein.'
+                  : 'Resend API Key validity check karein.'
+              });
+            }
+          } catch (e) {
+            checks.push({
+              id: 'api_key',
+              label: 'Resend API Key (Receiving Access)',
+              status: 'warn',
+              detail: `Could not reach Resend Receiving API: ${String((e && e.message) || e)}`,
+              fix: 'Dobara Check karein ya API Key check karein.'
+            });
+          }
+
+          // 3) Resend Domain Receiving Capability Check
+          try {
+            const domResp = await fetchWithTimeout('https://api.resend.com/domains', { headers });
+            const domData = await domResp.json().catch(() => ({}));
+            if (domResp.ok) {
+              const list = Array.isArray(domData.data) ? domData.data : [];
+              const match = list.find(d => String((d && d.name) || '').toLowerCase() === domain);
+              if (!match) {
+                checks.push({
+                  id: 'domain',
+                  label: `Resend Domain (${domain})`,
+                  status: 'warn',
+                  detail: `${domain} not found in this Resend account's domains list.`,
+                  fix: `Check karein ki sahi Resend account ki API Key lagi hai aur ${domain} added & verified hai.`
+                });
+              } else {
+                const recCap = String((match.capabilities && match.capabilities.receiving) || '').toLowerCase();
+                const domStatus = String(match.status || '').toLowerCase();
+                if (recCap === 'enabled') {
+                  checks.push({
+                    id: 'domain',
+                    label: `Resend Domain (${domain})`,
+                    status: 'ok',
+                    detail: `Domain status: ${domStatus || 'unknown'} • Receiving capability: enabled.`,
+                    fix: ''
+                  });
+                } else if (recCap === 'disabled') {
+                  checks.push({
+                    id: 'domain',
+                    label: `Resend Domain (${domain})`,
+                    status: 'error',
+                    detail: `Domain status: ${domStatus || 'unknown'} • Receiving capability is DISABLED in Resend!`,
+                    fix: `Resend → Domains → ${domain} → "Enable Receiving" ON karein aur dikhaya gaya MX record DNS me add karein.`
+                  });
+                } else {
+                  checks.push({
+                    id: 'domain',
+                    label: `Resend Domain (${domain})`,
+                    status: domStatus === 'verified' ? 'warn' : 'error',
+                    detail: `Domain status: ${domStatus || 'unknown'} • Receiving state: ${recCap || 'not reported by API'}.`,
+                    fix: `Resend → Domains → ${domain} open karke verify karein ki Receiving toggle ON hai aur MX record verified hai.`
+                  });
+                }
+              }
+            } else {
+              checks.push({
+                id: 'domain',
+                label: `Resend Domain (${domain})`,
+                status: 'warn',
+                detail: `Could not list domains (HTTP ${domResp.status}: ${String(domData.message || domData.error || '')}).`,
+                fix: 'Full Access API Key use karein taaki domain receiving status verify ho sake.'
+              });
+            }
+          } catch (e) {
+            checks.push({
+              id: 'domain',
+              label: `Resend Domain (${domain})`,
+              status: 'warn',
+              detail: `Domain check failed: ${String((e && e.message) || e)}`,
+              fix: ''
+            });
+          }
+
+          // 4) Resend Webhooks Check
+          try {
+            const whResp = await fetchWithTimeout('https://api.resend.com/webhooks', { headers });
+            const whData = await whResp.json().catch(() => ({}));
+            if (whResp.ok) {
+              const list = Array.isArray(whData.data) ? whData.data : [];
+              const match = list.find(w => {
+                const ep = String((w && (w.endpoint || w.url)) || '').toLowerCase();
+                return ep.includes('/api/email-webhook');
+              });
+              if (!match) {
+                checks.push({
+                  id: 'webhook',
+                  label: 'Resend Webhook (email.received)',
+                  status: 'error',
+                  detail: `No webhook pointing to ${expectedWebhookUrl} found in Resend (${list.length} total webhook${list.length === 1 ? '' : 's'}).`,
+                  fix: `Resend → Webhooks → Add Webhook: URL "${expectedWebhookUrl}" daalein aur "email.received" event tick karke save karein.`
+                });
+              } else {
+                const events = Array.isArray(match.events) ? match.events.map(e => String(e).toLowerCase()) : [];
+                const hasReceived = events.includes('email.received');
+                const whStatus = String(match.status || 'enabled').toLowerCase();
+                if (hasReceived && whStatus !== 'disabled') {
+                  checks.push({
+                    id: 'webhook',
+                    label: 'Resend Webhook (email.received)',
+                    status: 'ok',
+                    detail: `Registered (${match.endpoint || expectedWebhookUrl}) • Status: ${whStatus} • Events: ${events.join(', ')}.`,
+                    fix: ''
+                  });
+                } else {
+                  checks.push({
+                    id: 'webhook',
+                    label: 'Resend Webhook (email.received)',
+                    status: 'error',
+                    detail: `Webhook found (${match.endpoint || ''}) • Status: ${whStatus} • email.received ticked: ${hasReceived ? 'YES' : 'NO'}.`,
+                    fix: hasReceived
+                      ? 'Resend → Webhooks me is webhook ko Enable karein.'
+                      : 'Resend → Webhooks me edit karke "email.received" event checkbox tick karein.'
+                  });
+                }
+              }
+            } else {
+              checks.push({
+                id: 'webhook',
+                label: 'Resend Webhook (email.received)',
+                status: 'warn',
+                detail: `Could not read webhooks from Resend (HTTP ${whResp.status}: ${String(whData.message || whData.error || '')}).`,
+                fix: `Manually verify karein ki Resend → Webhooks me "${expectedWebhookUrl}" add hai aur "email.received" ticked hai.`
+              });
+            }
+          } catch (e) {
+            checks.push({
+              id: 'webhook',
+              label: 'Resend Webhook (email.received)',
+              status: 'warn',
+              detail: `Webhook API check failed: ${String((e && e.message) || e)}`,
+              fix: ''
+            });
+          }
+        }
+
+        // 5) Signing Secret & Last Webhook Receipt Check
+        const whStatusDoc = await db.getDoc('adminSecrets', 'emailWebhookStatus').catch(() => null);
+        const secretIsUrl = /^https?:\/\//i.test(String(cfg.resendWebhookSecret || '').trim());
+        const lastInboundAt = (whStatusDoc && whStatusDoc.lastInboundAt) || '';
+        const lastWebhookAt = (whStatusDoc && whStatusDoc.lastWebhookAt) || '';
+        const lastErr = (whStatusDoc && (whStatusDoc.lastDetailError || whStatusDoc.lastError)) || '';
+        if (secretIsUrl) {
+          checks.push({
+            id: 'secret',
+            label: 'Webhook Signing Secret (whsec_...)',
+            status: 'error',
+            detail: 'Invalid URL pasted inside Webhook Signing Secret.',
+            fix: 'Clear Invalid Secret dabayein aur Resend Webhook se whsec_... key paste karein.'
+          });
+        } else if (!cfg.resendWebhookSecret) {
+          checks.push({
+            id: 'secret',
+            label: 'Webhook Signing Secret (whsec_...)',
+            status: 'warn',
+            detail: 'Not Set yet. (Incoming emails without signature check may still work, but setting whsec_... is strongly recommended for security.)',
+            fix: 'Resend → Webhooks → apna webhook open karke Signing Secret (whsec_...) copy karein aur yahan save karein.'
+          });
+        } else {
+          checks.push({
+            id: 'secret',
+            label: 'Webhook Signing Secret (whsec_...)',
+            status: 'ok',
+            detail: `Saved (${maskSecretPreview(cfg.resendWebhookSecret)}).${lastInboundAt ? ' Last inbound: ' + lastInboundAt : (lastWebhookAt ? ' Last webhook: ' + lastWebhookAt + ' (no inbound yet)' : ' No webhook hit recorded yet.')}`,
+            fix: lastErr ? `Last error: ${lastErr}` : ''
+          });
+        }
+
+        const errorCount = checks.filter(c => c.status === 'error').length;
+        const warnCount = checks.filter(c => c.status === 'warn').length;
+        return sendJson(res, 200, {
+          ok: true,
+          domain,
+          expectedWebhookUrl,
+          receivingCount,
+          mxRecords,
+          checks,
+          webhookStatus: whStatusDoc ? {
+            lastWebhookAt,
+            lastEventType: whStatusDoc.lastEventType || '',
+            lastInboundAt,
+            lastInboundFrom: whStatusDoc.lastInboundFrom || '',
+            lastInboundSubject: whStatusDoc.lastInboundSubject || '',
+            lastError: whStatusDoc.lastError || '',
+            lastDetailError: whStatusDoc.lastDetailError || '',
+            lastSignatureFailedAt: whStatusDoc.lastSignatureFailedAt || ''
+          } : null,
+          summary: errorCount > 0
+            ? `${errorCount} critical issue${errorCount === 1 ? '' : 's'} blocking incoming emails.`
+            : (warnCount > 0 ? `No blockers found, ${warnCount} warning${warnCount === 1 ? '' : 's'} to review.` : 'All email receive checks passed!')
+        });
       }
 
       if (action === 'test_firestore') {

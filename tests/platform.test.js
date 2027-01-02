@@ -4174,7 +4174,7 @@ test('43. Permanent Admin 403 Vercel Challenge Auto-Recovery, Sanitized Admin AP
   assert.ok(adminMainKt.includes('fun flushCookies()') && adminMainKt.includes('CookieManager.getInstance().flush()'), 'AdminMainActivity.kt must expose flushCookies() JS interface');
 
   // 3) Verify cache-buster & byte-for-byte parity across root, public/, and Admin APK assets
-  assert.match(adminHtml, /\/fixfly-admin\.js\?v=2026\d+[a-z0-9]*/, 'admin.html must cache-bust fixfly-admin.js');
+  assert.match(adminHtml, /\/fixfly-admin\.js\?v=20\d{6}[a-z0-9]*/, 'admin.html must cache-bust fixfly-admin.js');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
@@ -5548,7 +5548,7 @@ test('62. Admin Panel can edit any task (Pending & Completed): name, phone, emai
   const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
 
   // 1) Synced asset parity & cache bust
-  assert.ok(adminHtml.includes('/fixfly-admin.js?v=20261231edit'), 'admin.html must bump script version');
+  assert.match(adminHtml, /\/fixfly-admin\.js\?v=20\d{6}[a-z0-9]*/, 'admin.html must bump script version');
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
   assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
@@ -5711,6 +5711,103 @@ test('62. Admin Panel can edit any task (Pending & Completed): name, phone, emai
   assert.equal(editedCompleted.data.booking.invoice.customerEmail, 'invnew@example.com');
   assert.equal(editedCompleted.data.booking.invoice.serviceAddress, 'New Invoice Addr, Baner, Pune');
   assert.equal(editedCompleted.data.booking.invoice.pdfFileId, null, 'Invoice PDF cache must invalidate so regenerated PDF shows updated details');
+});
+
+test('63. Inbound email webhook hardening (HTML-only text, replay protection, telemetry) & receive diagnostics', async () => {
+  const crypto = require('crypto');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'fixfly-admin.js'), 'utf8');
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  const webhookJs = fs.readFileSync(path.join(ROOT, 'api', 'email-webhook.js'), 'utf8');
+
+  // 1) Synced asset parity & cache bust
+  assert.ok(adminHtml.includes('/fixfly-admin.js?v=20270102mail'));
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'fixfly-admin.js'), 'utf8'), adminJs);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'public', 'admin.html'), 'utf8'), adminHtml);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'admin-app', 'src', 'main', 'assets', 'admin.html'), 'utf8'), adminHtml);
+
+  // 2) UI & webhook wiring checks
+  assert.ok(adminJs.includes('diagnoseEmailReceive') && adminJs.includes('Check Receive Setup'));
+  assert.ok(adminJs.includes('htmlToReadableText(selected.html)'));
+  assert.ok(adminJs.includes('email-receive-diag-box') && adminJs.includes('mail-receive-diag-box'));
+  assert.ok(webhookJs.includes('SVIX_TOLERANCE_SECONDS') && webhookJs.includes("invalidateCollectionCache('mailMessages')"));
+
+  // 3) Save valid signing secret & test Svix replay protection (expired timestamp -> 401)
+  const secretBase64 = 'dGVzdF9zZWNyZXRfNjMwMA==';
+  const whSecret = 'whsec_' + secretBase64;
+  await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'save_integrations', integrations: { resendWebhookSecret: whSecret } }
+  });
+
+  const sign = (id, ts, raw) => crypto.createHmac('sha256', Buffer.from(secretBase64, 'base64')).update(`${id}.${ts}.${raw}`).digest('base64');
+
+  const oldRaw = JSON.stringify({ type: 'email.received', data: { email_id: 'em_old_replay', from: 'test@example.com', to: ['info@fixfly.in'], subject: 'Old', text: 'Replay test' } });
+  const oldTs = String(Math.floor(Date.now() / 1000) - 900); // 15 min old
+  const replayResp = await fetch(`${baseUrl}/api/email-webhook`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'svix-id': 'msg_replay_01',
+      'svix-timestamp': oldTs,
+      'svix-signature': `v1,${sign('msg_replay_01', oldTs, oldRaw)}`
+    },
+    body: oldRaw
+  });
+  assert.equal(replayResp.status, 401, 'Expired Svix timestamp must be rejected');
+
+  // 4) Valid HTML-only inbound email converts cleanly to full readable text & saves telemetry
+  const longHtml = '<div><p>Hello Fixfly Support,</p><p>' + 'A'.repeat(240) + '</p><p>Thanks &amp; regards,<br>Customer</p></div>';
+  const htmlPayload = JSON.stringify({
+    type: 'email.received',
+    data: {
+      email_id: 'em_html_only_63',
+      from: 'HTML Sender <html@example.com>',
+      to: ['info@fixfly.in'],
+      subject: 'HTML-only incoming check',
+      html: longHtml
+    }
+  });
+  const nowTs = String(Math.floor(Date.now() / 1000));
+  const okResp = await fetch(`${baseUrl}/api/email-webhook`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'svix-id': 'msg_html_63',
+      'svix-timestamp': nowTs,
+      'svix-signature': `v1,${sign('msg_html_63', nowTs, htmlPayload)}`
+    },
+    body: htmlPayload
+  });
+  assert.equal(okResp.status, 200);
+  const okJson = await okResp.json();
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.mode, 'inbound');
+
+  const mailRes = await reqJson('/api/admin?view=mail&folder=inbox&fresh=1', { token: adminToken });
+  assert.equal(mailRes.status, 200);
+  const savedMail = mailRes.data.messages.find(m => m.subject === 'HTML-only incoming check');
+  assert.ok(savedMail, 'HTML-only incoming email must appear in inbox');
+  assert.ok(savedMail.text.includes('Hello Fixfly Support,') && savedMail.text.includes('A'.repeat(240)) && savedMail.text.includes('Thanks & regards,'), 'HTML-only email body must be preserved as full readable plain text');
+  assert.ok(!savedMail.text.includes('<p>') && !savedMail.text.includes('<div>'), 'Converted text must not contain HTML tags');
+  assert.ok(mailRes.data.emailWebhookStatus && mailRes.data.emailWebhookStatus.lastInboundAt, 'Webhook receipt telemetry must be returned to admin');
+
+  await reqJson('/api/admin', { method: 'POST', token: adminToken, body: { action: 'delete_email_permanent', id: savedMail.id } });
+
+  // 5) diagnose_email_receive requires admin auth and never leaks secrets
+  const unauthDiag = await reqJson('/api/admin', { method: 'POST', body: { action: 'diagnose_email_receive' } });
+  assert.equal(unauthDiag.status, 401);
+
+  const diagRes = await reqJson('/api/admin', {
+    method: 'POST',
+    token: adminToken,
+    body: { action: 'diagnose_email_receive' }
+  });
+  assert.equal(diagRes.status, 200);
+  assert.equal(diagRes.data.ok, true);
+  assert.ok(Array.isArray(diagRes.data.checks) && diagRes.data.checks.length >= 2);
+  assert.ok(!JSON.stringify(diagRes.data).includes(secretBase64), 'Diagnostics must never expose raw webhook secret');
 });
 
 
