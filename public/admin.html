@@ -2410,10 +2410,18 @@
         .replace(/'/g, '&#39;');
     }
 
+    function isDefaultBlogPlaceholderImage(url) {
+      return String(url || '').toLowerCase().includes('photo-1588872657578-7efd1f1555ed');
+    }
+
     function isAdminBlogPublished(art) {
       if (!art || typeof art !== 'object') return false;
       if (art.published === false) return false;
-      if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+      const rawStatus = String(art.status || '').trim().toLowerCase();
+      if (rawStatus === 'draft') return false;
+      if (art.published === true || rawStatus === 'published') return true;
+      // Fail closed for custom/synced records missing status while keeping legacy non-custom migrated posts live.
+      if (art.isCustom === true) return false;
       return true;
     }
 
@@ -2470,14 +2478,14 @@
         });
 
         const uploadedUrl = String((result && (result.optimizedUrl || result.url)) || '').trim();
-        if (!uploadedUrl) {
-          throw new Error('Upload completed without an image URL.');
+        if (!uploadedUrl || isDefaultBlogPlaceholderImage(uploadedUrl)) {
+          throw new Error('Upload completed without a valid image URL.');
         }
 
         if (uploadBtn) uploadBtn.innerHTML = '<span>⏳ Publishing...</span>';
         setRowStatus('Auto-publishing live...', 'info');
 
-        const nowTs = Date.now();
+        const nowTs = Math.max(Date.now(), (Number(art.updatedAt) || 0) + 1);
         const updatedArticle = Object.assign({}, art, {
           image: uploadedUrl,
           published: true,
@@ -2657,9 +2665,10 @@
       const rawBody = document.getElementById('admin-blog-content').value.trim();
 
       const formattedContent = rawBody.startsWith('<') ? rawBody : `<h2>${title}</h2><p>${rawBody.split('\n').join('<br>')}</p>`;
-      const nowTs = Date.now();
-      const hasImage = Boolean(image);
-      const isPublished = hasImage;
+      const nowTs = Math.max(Date.now(), existingArt ? (Number(existingArt.updatedAt) || 0) + 1 : 0);
+      const hasRealImage = Boolean(image) && !isDefaultBlogPlaceholderImage(image);
+      const wasPublished = existingArt ? isAdminBlogPublished(existingArt) : false;
+      const isPublished = existingArt ? (wasPublished || hasRealImage) : hasRealImage;
 
       const articleObj = {
         slug,

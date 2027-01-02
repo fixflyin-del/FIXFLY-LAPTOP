@@ -47,10 +47,42 @@
     return 'blog_v2_' + ascii.slice(0, 120);
   }
 
+  const DEFAULT_PLACEHOLDER_IMAGE_ID = 'photo-1588872657578-7efd1f1555ed';
+
+  function isDefaultPlaceholderImage(url) {
+    return String(url || '').toLowerCase().includes(DEFAULT_PLACEHOLDER_IMAGE_ID);
+  }
+
+  function getStatusMeta(art) {
+    if (!art || typeof art !== 'object') {
+      return { explicitStatus: false, explicitDraft: false, explicitPublished: false };
+    }
+    const hasBool = typeof art.published === 'boolean';
+    const rawStatus = String(art.status || '').trim().toLowerCase();
+    const isDraftStatus = rawStatus === 'draft';
+    const isPublishedStatus = rawStatus === 'published';
+    const explicitDraft = (hasBool && art.published === false) || (!hasBool && isDraftStatus);
+    const explicitPublished = (hasBool && art.published === true) || (!hasBool && isPublishedStatus);
+    return {
+      explicitStatus: explicitDraft || explicitPublished,
+      explicitDraft,
+      explicitPublished
+    };
+  }
+
+  function hasExplicitPublicationStatus(art) {
+    return getStatusMeta(art).explicitStatus;
+  }
+
   function isPublishedArticle(art) {
     if (!art || typeof art !== 'object') return false;
     if (art.published === false) return false;
-    if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+    const rawStatus = String(art.status || '').trim().toLowerCase();
+    if (rawStatus === 'draft') return false;
+    if (art.published === true || rawStatus === 'published') return true;
+    // Fail closed for custom/synced records missing publication status while
+    // preserving legacy non-custom migrated/built-in articles untouched.
+    if (art.isCustom === true) return false;
     return true;
   }
 
@@ -72,7 +104,8 @@
     } else if (rawStatus === 'published') {
       published = true;
     } else {
-      published = true;
+      // Fail closed: never auto-promote custom/synced records missing status to Live.
+      published = false;
     }
     const updatedAt = Number(art.updatedAt) || 0;
     const publishedAt = published ? (Number(art.publishedAt) || updatedAt) : 0;
@@ -92,6 +125,33 @@
     };
   }
 
+  function shouldIncomingReplace(existing, incoming, existingMeta, incomingMeta) {
+    if (!existing) return true;
+    const exMeta = existingMeta || getStatusMeta(existing);
+    const inMeta = incomingMeta || getStatusMeta(incoming);
+    const exTs = Number(existing.updatedAt) || 0;
+    const inTs = Number(incoming.updatedAt) || 0;
+    const exDefaultImg = isDefaultPlaceholderImage(existing.image);
+    const inDefaultImg = isDefaultPlaceholderImage(incoming.image);
+
+    if (inTs > exTs) {
+      // Never let a status-less legacy writer overwrite an explicit draft or explicit live status.
+      if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+      return true;
+    }
+    if (inTs < exTs) {
+      return false;
+    }
+
+    // Equal updatedAt tie-breaker (conservative: protect drafts, explicit status, and non-placeholder images)
+    if (exMeta.explicitDraft && !inMeta.explicitDraft) return false;
+    if (!exMeta.explicitStatus && inMeta.explicitStatus) return true;
+    if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+    if (!exDefaultImg && inDefaultImg) return false;
+    if (exDefaultImg && !inDefaultImg) return true;
+    return false;
+  }
+
   // Extract only custom or modified articles compared to built-in migrated articles
   function extractCustomDelta(list, migratedBase) {
     const migrated = Array.isArray(migratedBase) ? migratedBase : getMigratedArticles();
@@ -103,9 +163,24 @@
     const out = [];
     const seen = new Set();
     (Array.isArray(list) ? list : []).forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const itemSlug = String(item.slug || '').trim();
+      if (!itemSlug) return;
+      const base = baseBySlug.get(itemSlug);
+      // Skip untouched legacy non-custom migrated articles missing explicit status
+      // so fail-closed sanitizeArticle never reclassifies them as custom drafts.
+      if (base && item.isCustom !== true && !hasExplicitPublicationStatus(item)) {
+        const unchanged =
+          String(base.title || '').trim() === String(item.title || 'Untitled Article').trim() &&
+          String(base.category || '').trim() === String(item.category || 'Laptop Repair').trim() &&
+          String(base.image || '').trim() === String(item.image || '').trim() &&
+          String(base.excerpt || '').trim() === String(item.excerpt || '').trim() &&
+          String(base.content || '').trim() === String(item.content || '').trim() &&
+          Number(item.updatedAt || 0) <= Number(base.updatedAt || 0);
+        if (unchanged) return;
+      }
       const clean = sanitizeArticle(item);
       if (!clean || seen.has(clean.slug)) return;
-      const base = baseBySlug.get(clean.slug);
       if (!base) {
         seen.add(clean.slug);
         out.push(clean);
@@ -195,9 +270,23 @@
   }
 
   function updateSessionCache(customBlogs, deletedList) {
-    extractCustomDelta(customBlogs).forEach(a => {
+    const rawList = Array.isArray(customBlogs) ? customBlogs : [];
+    const rawMetaBySlug = new Map();
+    rawList.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const slug = String(item.slug || '').trim();
+      if (!slug) return;
+      const meta = getStatusMeta(item);
+      const prevMeta = rawMetaBySlug.get(slug);
+      if (!prevMeta || (!prevMeta.explicitStatus && meta.explicitStatus)) {
+        rawMetaBySlug.set(slug, meta);
+      }
+    });
+    extractCustomDelta(rawList).forEach(a => {
       const prev = sessionCustomCache.get(a.slug);
-      if (!prev || (a.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      const prevMeta = prev ? getStatusMeta(prev) : null;
+      const inMeta = rawMetaBySlug.get(a.slug) || getStatusMeta(a);
+      if (!prev || shouldIncomingReplace(prev, a, prevMeta, inMeta)) {
         sessionCustomCache.set(a.slug, a);
       }
     });
@@ -292,6 +381,7 @@
 
   function mergeBlogSources(sources) {
     const customMap = new Map();
+    const metaMap = new Map();
     const deletedMap = new Map();
 
     (sources || []).forEach(src => {
@@ -304,12 +394,29 @@
 
     (sources || []).forEach(src => {
       if (!src) return;
-      extractCustomDelta(src.customBlogs).forEach(art => {
+      const rawList = Array.isArray(src.customBlogs) ? src.customBlogs : [];
+      const srcMetaBySlug = new Map();
+      // Capture explicit status flags from raw records before sanitizeArticle normalizes missing status to draft.
+      rawList.forEach(rawItem => {
+        if (!rawItem || typeof rawItem !== 'object') return;
+        const slug = String(rawItem.slug || '').trim();
+        if (!slug) return;
+        const meta = (src.statusMetaMap && src.statusMetaMap.get(slug)) || getStatusMeta(rawItem);
+        const prevSrcMeta = srcMetaBySlug.get(slug);
+        if (!prevSrcMeta || (!prevSrcMeta.explicitStatus && meta.explicitStatus) || (meta.explicitDraft && !prevSrcMeta.explicitDraft)) {
+          srcMetaBySlug.set(slug, meta);
+        }
+      });
+
+      extractCustomDelta(rawList).forEach(art => {
         const delTs = deletedMap.get(art.slug) || 0;
         if (delTs > (art.updatedAt || 0)) return;
         const existing = customMap.get(art.slug);
-        if (!existing || (art.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        const existingMeta = metaMap.get(art.slug);
+        const incomingMeta = srcMetaBySlug.get(art.slug) || { explicitStatus: false, explicitDraft: false, explicitPublished: false };
+        if (!existing || shouldIncomingReplace(existing, art, existingMeta, incomingMeta)) {
           customMap.set(art.slug, art);
+          metaMap.set(art.slug, incomingMeta);
         }
       });
     });
@@ -490,12 +597,18 @@
       toFetch.map(entry => fetchKvdbKey(cloudArticleKey(entry.slug), 2))
     );
     const loaded = [];
+    const statusMetaMap = new Map();
     results.forEach(res => {
       if (res && res.ok && !res.notFound && res.data) {
+        const rawMeta = getStatusMeta(res.data);
         const clean = sanitizeArticle(res.data);
-        if (clean) loaded.push(clean);
+        if (clean) {
+          loaded.push(clean);
+          statusMetaMap.set(clean.slug, rawMeta);
+        }
       }
     });
+    loaded._statusMetaMap = statusMetaMap;
     return loaded;
   }
 
@@ -550,9 +663,23 @@
       cloudDeletedEntries.concat(localSource.deletedSlugs, idbSource.deletedSlugs, sessionSource.deletedSlugs)
     );
 
+    const cloudMetaMap = new Map();
+    cloudLegacyArticles.forEach(a => {
+      if (a && a.slug) cloudMetaMap.set(String(a.slug).trim(), getStatusMeta(a));
+    });
+    if (shardedArticles._statusMetaMap) {
+      shardedArticles._statusMetaMap.forEach((meta, slug) => {
+        const prev = cloudMetaMap.get(slug);
+        if (!prev || (!prev.explicitStatus && meta.explicitStatus) || (meta.explicitDraft && !prev.explicitDraft)) {
+          cloudMetaMap.set(slug, meta);
+        }
+      });
+    }
+
     const cloudSource = {
       customBlogs: cloudLegacyArticles.concat(shardedArticles),
-      deletedSlugs: cloudDeletedEntries
+      deletedSlugs: cloudDeletedEntries,
+      statusMetaMap: cloudMetaMap
     };
 
     const merged = mergeBlogSources([
@@ -586,16 +713,17 @@
 
     let cloudSyncedNow = cloudReadHealthy && missingInCloud.length === 0;
 
-    // Automatically push any unsynced local/IDB/pending articles up to cloud shards + mirror
+    // Automatically push only genuinely missing/newer/pending articles up to cloud;
+    // do not auto-overwrite existing cloud records solely due to fail-closed read normalization.
     const shouldReconcileCloud = Boolean(
       (opts.reconcile || pendingSource.customBlogs.length > 0 || opts.autoFlushPending) &&
-      (missingInCloud.length > 0 || (opts.refreshCloudTtl && merged.customBlogs.length > 0))
+      (missingInCloud.length > 0 || (opts.refreshCloudTtl && merged.customBlogs.length > 0 && pendingSource.customBlogs.length > 0))
     );
 
     if (shouldReconcileCloud && cloudReadHealthy) {
+      const toPush = (opts.refreshCloudTtl && missingInCloud.length === 0) ? merged.customBlogs : missingInCloud;
       const shardOkArr = await Promise.all(
-        (opts.refreshCloudTtl && missingInCloud.length === 0 ? merged.customBlogs : missingInCloud)
-          .map(art => pushToKvdb(cloudArticleKey(art.slug), art, 3))
+        toPush.map(art => pushToKvdb(cloudArticleKey(art.slug), art, 3))
       );
       const [listOk, manifestOk, delOk] = await Promise.all([
         pushToKvdb('custom_blogs', merged.customBlogs, 3),
@@ -615,7 +743,7 @@
       );
     }
 
-    if (opts.reconcile && merged.customBlogs.length && serverSource.customBlogs.length < merged.customBlogs.length) {
+    if (opts.reconcile && pendingSource.customBlogs.length > 0 && merged.customBlogs.length && serverSource.customBlogs.length < merged.customBlogs.length) {
       pushToServerApi({
         mode: 'sync',
         customBlogs: merged.customBlogs,
@@ -836,6 +964,13 @@
     LS_CUSTOM_KEY,
     LS_DELETED_KEY,
     LS_PENDING_KEY,
+    DEFAULT_PLACEHOLDER_IMAGE_ID,
+    isDefaultPlaceholderImage,
+    hasExplicitPublicationStatus,
+    getStatusMeta,
+    shouldIncomingReplace,
+    sanitizeArticle,
+    mergeBlogSources,
     cloudArticleKey,
     normalizeSlug,
     hasArticleSlug,

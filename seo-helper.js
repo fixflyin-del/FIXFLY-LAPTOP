@@ -10,6 +10,16 @@ function safeReadJson(relPath, fallback) {
   }
 }
 
+function isPublishedSeoArticle(art) {
+  if (!art || typeof art !== 'object') return false;
+  if (art.published === false) return false;
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  if (rawStatus === 'draft') return false;
+  if (art.published === true || rawStatus === 'published') return true;
+  if (art.isCustom === true) return false;
+  return true;
+}
+
 function getArticles() {
   return safeReadJson('migrated_blogs.json', []);
 }
@@ -181,7 +191,7 @@ function findArticleByUrlSlug(rawSlug) {
   const lowerDecoded = decoded.toLowerCase();
 
   return getArticles().find(a => {
-    if (!a || !a.slug) return false;
+    if (!a || !a.slug || !isPublishedSeoArticle(a)) return false;
     const s = String(a.slug);
     if (s === trimmed || s.toLowerCase() === lowerTrimmed || s === decoded || s.toLowerCase() === lowerDecoded) return true;
     try {
@@ -587,6 +597,7 @@ module.exports = {
   getServiceSlug,
   getServiceCanonicalUrl,
   findArticleByUrlSlug,
+  isPublishedSeoArticle,
   findSoftwareByUrlSlug,
   findServiceByUrlSlug,
   buildServiceSeo,

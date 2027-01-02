@@ -9,7 +9,8 @@ const {
   buildServiceSeo,
   renderServiceSsrBodyHtml,
   buildRouteSeo,
-  injectSsrHead
+  injectSsrHead,
+  isPublishedSeoArticle
 } = require('./seo-helper');
 
 const baseHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
@@ -112,7 +113,7 @@ for (const prod of getSoftwareServices()) {
 
 // 4. Pre-render all 51 blog routes (/<decoded-slug>/index.html) preserving exact canonical URL
 for (const article of getArticles()) {
-  if (!article || !article.slug) continue;
+  if (!article || !article.slug || !isPublishedSeoArticle(article)) continue;
   const routePath = `/${article.slug}/`;
   let decodedDir = article.slug;
   try {

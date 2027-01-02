@@ -3515,7 +3515,7 @@
             if (syncedBlogs && Array.isArray(syncedBlogs.articles) && syncedBlogs.articles.length) {
               const publishedOnly = (window.FixflyBlogStore && typeof window.FixflyBlogStore.filterPublishedArticles === 'function')
                 ? window.FixflyBlogStore.filterPublishedArticles(syncedBlogs.articles)
-                : syncedBlogs.articles.filter(a => a && a.published !== false && a.status !== 'draft');
+                : syncedBlogs.articles.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
               AppState.articles = publishedOnly;
               AppState.filteredArticles = [...AppState.articles];
               renderArticles();
@@ -4883,14 +4883,14 @@
         );
         AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
           ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
-          : mergedAll.filter(a => a && a.published !== false && a.status !== 'draft');
+          : mergedAll.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
       } else {
         const localCustom = JSON.parse(localStorage.getItem('fixfly_custom_blogs') || '[]') || [];
         const map = new Map();
         localCustom.forEach(a => { if (a && a.slug) map.set(a.slug, a); });
         migrated.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
         BuiltinArticles.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
-        AppState.articles = Array.from(map.values()).filter(a => a && a.published !== false && a.status !== 'draft');
+        AppState.articles = Array.from(map.values()).filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
       }
       AppState.filteredArticles = [...AppState.articles];
     }
@@ -5474,7 +5474,7 @@
       const content = document.getElementById('admin-blog-content').value.trim();
 
       const nowTs = Date.now();
-      const hasImage = Boolean(image);
+      const hasImage = Boolean(image) && !image.toLowerCase().includes('photo-1588872657578-7efd1f1555ed');
       const newArticle = {
         slug,
         title,
@@ -5511,7 +5511,7 @@
           );
           AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
             ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
-            : mergedAll.filter(a => a && a.published !== false && a.status !== 'draft');
+            : mergedAll.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
           cloudOk = Boolean(res.status.savedCloud);
           serverOk = Boolean(res.status.savedServer);
           const layers = [];

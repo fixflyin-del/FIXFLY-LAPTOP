@@ -3417,7 +3417,9 @@
               autoFlushPending: true
             });
             if (syncedBlogs && Array.isArray(syncedBlogs.articles) && syncedBlogs.articles.length) {
-              AppState.articles = syncedBlogs.articles;
+              AppState.articles = (window.FixflyBlogStore && typeof window.FixflyBlogStore.filterPublishedArticles === 'function')
+                ? window.FixflyBlogStore.filterPublishedArticles(syncedBlogs.articles)
+                : syncedBlogs.articles.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
               renderArticles();
               renderHomeBlogs();
 
@@ -4629,19 +4631,22 @@
         ? window.WP_MIGRATED_ARTICLES
         : [];
       if (window.FixflyBlogStore && typeof window.FixflyBlogStore.mergeArticles === 'function') {
-        AppState.articles = window.FixflyBlogStore.mergeArticles(
+        const mergedAll = window.FixflyBlogStore.mergeArticles(
           migrated,
           window.FixflyBlogStore.readLocalCustomSync(),
           window.FixflyBlogStore.readLocalDeletedSync(),
           BuiltinArticles
         );
+        AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
+          ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
+          : mergedAll.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
       } else {
         const localCustom = JSON.parse(localStorage.getItem('fixfly_custom_blogs') || '[]') || [];
         const map = new Map();
         localCustom.forEach(a => { if (a && a.slug) map.set(a.slug, a); });
         migrated.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
         BuiltinArticles.forEach(a => { if (a && a.slug && !map.has(a.slug)) map.set(a.slug, a); });
-        AppState.articles = Array.from(map.values());
+        AppState.articles = Array.from(map.values()).filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
       }
       AppState.filteredArticles = [...AppState.articles];
     }
@@ -5227,15 +5232,20 @@
       const excerpt = document.getElementById('admin-blog-excerpt').value.trim();
       const content = document.getElementById('admin-blog-content').value.trim();
 
+      const nowTs = Date.now();
+      const hasImage = Boolean(image) && !image.toLowerCase().includes('photo-1588872657578-7efd1f1555ed');
       const newArticle = {
         slug,
         title,
         category: cat,
         date: new Date().toISOString().split('T')[0],
-        image: image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80',
+        image,
         excerpt,
         content: content.startsWith('<') ? content : `<h2>${title}</h2><p>${content.replace(/\n/g, '<br>')}</p>`,
-        updatedAt: Date.now(),
+        published: hasImage,
+        status: hasImage ? 'published' : 'draft',
+        publishedAt: hasImage ? nowTs : 0,
+        updatedAt: nowTs,
         isCustom: true
       };
 
@@ -5252,12 +5262,15 @@
         let serverOk = false;
         if (window.FixflyBlogStore && typeof window.FixflyBlogStore.saveCustomArticle === 'function') {
           const res = await window.FixflyBlogStore.saveCustomArticle(newArticle, '');
-          AppState.articles = window.FixflyBlogStore.mergeArticles(
+          const mergedAll = window.FixflyBlogStore.mergeArticles(
             window.WP_MIGRATED_ARTICLES,
             res.customBlogs,
             res.deletedSlugs,
             BuiltinArticles
           );
+          AppState.articles = typeof window.FixflyBlogStore.filterPublishedArticles === 'function'
+            ? window.FixflyBlogStore.filterPublishedArticles(mergedAll)
+            : mergedAll.filter(a => a && a.published !== false && String(a.status || '').trim().toLowerCase() !== 'draft' && (a.isCustom !== true || a.published === true || String(a.status || '').trim().toLowerCase() === 'published'));
           cloudOk = Boolean(res.status.savedCloud);
           serverOk = Boolean(res.status.savedServer);
           const layers = [];
@@ -5271,12 +5284,14 @@
           const localCustom = JSON.parse(localStorage.getItem('fixfly_custom_blogs') || '[]') || [];
           localCustom.unshift(newArticle);
           localStorage.setItem('fixfly_custom_blogs', JSON.stringify(localCustom));
-          AppState.articles.unshift(newArticle);
+          if (hasImage) AppState.articles.unshift(newArticle);
         }
 
         renderArticles();
         renderHomeBlogs();
-        if (cloudOk || serverOk) {
+        if (!hasImage) {
+          alert(`✅ Blog "${title}" saved as Draft!\n\nAdmin Panel me blog list se image upload karte hi ye automatic publish ho jayega.`);
+        } else if (cloudOk || serverOk) {
           alert(`✅ SEO Blog Article "${title}" saved & synced!\n\nSaved to: ${savedTo}\nURL: /${slug}/`);
         } else {
           alert(`⚠️ SEO Blog Article "${title}" saved locally (${savedTo}), but Cloud Sync could not complete right now. It will auto-retry when connected.`);

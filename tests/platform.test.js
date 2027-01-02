@@ -778,7 +778,7 @@ test('14. Vercel & Firestore-compatible Blog CMS API enforces admin auth and CRU
   });
   assert.equal(unauthDel.status, 401);
 
-  // Authenticated admin create
+  // Authenticated admin create without explicit status must stay Draft (fail-closed)
   const createRes = await reqJson('/api/blogs', {
     method: 'POST',
     token: adminToken,
@@ -795,6 +795,29 @@ test('14. Vercel & Firestore-compatible Blog CMS API enforces admin auth and CRU
   assert.equal(createRes.data.ok, true);
   assert.equal(createRes.data.persistedToCloud, true);
 
+  const listDraft = await reqJson('/api/blogs');
+  assert.ok(!listDraft.data.articles.some(a => a.slug === 'test-vercel-firestore-blog'));
+  assert.ok(listDraft.data.draftBlogs.some(a => a.slug === 'test-vercel-firestore-blog'));
+
+  // Explicit publish moves the article into live articles
+  const publishRes = await reqJson('/api/blogs', {
+    method: 'POST',
+    token: adminToken,
+    body: {
+      slug: 'test-vercel-firestore-blog',
+      title: 'How to Keep Your Laptop Cool in Mumbai Summers',
+      category: 'Hardware Care',
+      excerpt: 'Thermal paste and dust cleaning tips from Fixfly engineers.',
+      content: '<p>Regular thermal maintenance extends laptop lifespan significantly.</p>',
+      date: 'Dec 04, 2026',
+      published: true,
+      status: 'published',
+      updatedAt: Date.now() + 1000
+    }
+  });
+  assert.equal(publishRes.status, 200);
+  assert.equal(publishRes.data.ok, true);
+
   const list2 = await reqJson('/api/blogs');
   assert.ok(list2.data.articles.some(a => a.slug === 'test-vercel-firestore-blog'));
 
@@ -809,6 +832,7 @@ test('14. Vercel & Firestore-compatible Blog CMS API enforces admin auth and CRU
 
   const list3 = await reqJson('/api/blogs');
   assert.ok(!list3.data.articles.some(a => a.slug === 'test-vercel-firestore-blog'));
+  assert.ok(!list3.data.draftBlogs.some(a => a.slug === 'test-vercel-firestore-blog'));
 });
 
 test('15. Zero mock/sample customer data and Android multi-image + authenticated download parity checks', async () => {

@@ -30,10 +30,42 @@ function normalizeSlug(raw) {
     .replace(/^-|-$/g, '');
 }
 
+const DEFAULT_PLACEHOLDER_IMAGE_ID = 'photo-1588872657578-7efd1f1555ed';
+
+function isDefaultPlaceholderImage(url) {
+  return String(url || '').toLowerCase().includes(DEFAULT_PLACEHOLDER_IMAGE_ID);
+}
+
+function getStatusMeta(art) {
+  if (!art || typeof art !== 'object') {
+    return { explicitStatus: false, explicitDraft: false, explicitPublished: false };
+  }
+  const hasBool = typeof art.published === 'boolean';
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  const isDraftStatus = rawStatus === 'draft';
+  const isPublishedStatus = rawStatus === 'published';
+  const explicitDraft = (hasBool && art.published === false) || (!hasBool && isDraftStatus);
+  const explicitPublished = (hasBool && art.published === true) || (!hasBool && isPublishedStatus);
+  return {
+    explicitStatus: explicitDraft || explicitPublished,
+    explicitDraft,
+    explicitPublished
+  };
+}
+
+function hasExplicitPublicationStatus(art) {
+  return getStatusMeta(art).explicitStatus;
+}
+
 function isPublishedArticle(art) {
   if (!art || typeof art !== 'object') return false;
   if (art.published === false) return false;
-  if (String(art.status || '').trim().toLowerCase() === 'draft') return false;
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  if (rawStatus === 'draft') return false;
+  if (art.published === true || rawStatus === 'published') return true;
+  // Fail closed for custom/CMS records missing status while preserving legacy
+  // non-custom migrated articles untouched.
+  if (art.isCustom === true) return false;
   return true;
 }
 
@@ -51,8 +83,8 @@ function sanitizeArticle(art) {
   } else if (rawStatus === 'published') {
     published = true;
   } else {
-    // Backwards-compatible default for legacy/migrated articles and existing API callers
-    published = true;
+    // Fail closed: missing publication fields must never promote a custom/legacy record to Live.
+    published = false;
   }
   const updatedAt = Number(art.updatedAt) || Date.now();
   const publishedAt = published
@@ -72,6 +104,64 @@ function sanitizeArticle(art) {
     updatedAt,
     isCustom: true
   };
+}
+
+function shouldIncomingReplace(existing, incoming, existingMeta, incomingMeta) {
+  if (!existing) return true;
+  const exMeta = existingMeta || getStatusMeta(existing);
+  const inMeta = incomingMeta || getStatusMeta(incoming);
+  const exTs = Number(existing.updatedAt) || 0;
+  const inTs = Number(incoming.updatedAt) || 0;
+  const exDefaultImg = isDefaultPlaceholderImage(existing.image);
+  const inDefaultImg = isDefaultPlaceholderImage(incoming.image);
+
+  if (inTs > exTs) {
+    if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+    return true;
+  }
+  if (inTs < exTs) return false;
+
+  if (exMeta.explicitDraft && !inMeta.explicitDraft) return false;
+  if (!exMeta.explicitStatus && inMeta.explicitStatus) return true;
+  if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+  if (!exDefaultImg && inDefaultImg) return false;
+  if (exDefaultImg && !inDefaultImg) return true;
+  return false;
+}
+
+function mergeIncomingArticleWithExisting(existingRaw, rawArt, cleanIncoming) {
+  if (!existingRaw || typeof existingRaw !== 'object') return cleanIncoming;
+  const existingMeta = getStatusMeta(existingRaw);
+  const incomingMeta = getStatusMeta(rawArt);
+  const existingClean = sanitizeArticle(existingRaw);
+  if (!existingClean) return cleanIncoming;
+
+  // Guard against a stripped/default-image/equal-timestamp write promoting an existing draft
+  // or overwriting an explicit live post with a status-less legacy record.
+  if (!shouldIncomingReplace(existingClean, cleanIncoming, existingMeta, incomingMeta)) {
+    const mergedImage = (!isDefaultPlaceholderImage(cleanIncoming.image) && cleanIncoming.image)
+      ? cleanIncoming.image
+      : existingClean.image;
+    return Object.assign({}, existingClean, {
+      title: cleanIncoming.title || existingClean.title,
+      category: cleanIncoming.category || existingClean.category,
+      date: cleanIncoming.date || existingClean.date,
+      excerpt: cleanIncoming.excerpt || existingClean.excerpt,
+      content: cleanIncoming.content || existingClean.content,
+      image: (!isDefaultPlaceholderImage(existingClean.image) && isDefaultPlaceholderImage(cleanIncoming.image))
+        ? existingClean.image
+        : (existingMeta.explicitDraft && !incomingMeta.explicitDraft && isDefaultPlaceholderImage(cleanIncoming.image))
+          ? existingClean.image
+          : (existingMeta.explicitDraft && !incomingMeta.explicitStatus)
+            ? existingClean.image
+            : mergedImage,
+      published: existingClean.published,
+      status: existingClean.status,
+      publishedAt: existingClean.publishedAt,
+      updatedAt: Math.max(Number(existingClean.updatedAt) || 0, Number(cleanIncoming.updatedAt) || 0)
+    });
+  }
+  return cleanIncoming;
 }
 
 function mergeBlogs(baseArticles, customDocs, deletedDocs) {
@@ -198,10 +288,12 @@ module.exports = async function handler(req, res) {
         for (const rawArt of body.customBlogs) {
           const clean = sanitizeArticle(rawArt);
           if (!clean) continue;
-          await db.setDoc('cmsBlogs', clean.slug, Object.assign({}, clean, {
+          const existingDoc = await db.getDoc('cmsBlogs', clean.slug);
+          const safeArt = mergeIncomingArticleWithExisting(existingDoc, rawArt, clean);
+          await db.setDoc('cmsBlogs', safeArt.slug, Object.assign({}, safeArt, {
             updatedBy: adminSession.email || 'Admin'
           }), true);
-          savedSlugs.push(clean.slug);
+          savedSlugs.push(safeArt.slug);
         }
       }
 
@@ -210,14 +302,19 @@ module.exports = async function handler(req, res) {
         const clean = sanitizeArticle(singleArticle);
         if (!clean) return sendError(res, 400, 'Invalid blog article payload.');
         const origSlug = normalizeSlug(body.origSlug || '');
-        if (origSlug && origSlug !== clean.slug) {
+        const existingByNewSlug = await db.getDoc('cmsBlogs', clean.slug);
+        const existingByOrigSlug = (!existingByNewSlug && origSlug && origSlug !== clean.slug)
+          ? await db.getDoc('cmsBlogs', origSlug)
+          : null;
+        const safeArt = mergeIncomingArticleWithExisting(existingByNewSlug || existingByOrigSlug, singleArticle, clean);
+        if (origSlug && origSlug !== safeArt.slug) {
           await db.deleteDoc('cmsBlogs', origSlug);
         }
-        await db.deleteDoc('cmsDeletedBlogs', clean.slug);
-        await db.setDoc('cmsBlogs', clean.slug, Object.assign({}, clean, {
+        await db.deleteDoc('cmsDeletedBlogs', safeArt.slug);
+        await db.setDoc('cmsBlogs', safeArt.slug, Object.assign({}, safeArt, {
           updatedBy: adminSession.email || 'Admin'
         }), true);
-        savedSlugs.push(clean.slug);
+        savedSlugs.push(safeArt.slug);
       }
 
       const [baseArticles, customDocs, deletedDocs] = await Promise.all([
@@ -241,4 +338,15 @@ module.exports = async function handler(req, res) {
   } catch (err) {
     return sendError(res, err.statusCode || 500, err.message || 'Blog CMS request failed.');
   }
+};
+
+module.exports._internal = {
+  isDefaultPlaceholderImage,
+  getStatusMeta,
+  hasExplicitPublicationStatus,
+  isPublishedArticle,
+  sanitizeArticle,
+  shouldIncomingReplace,
+  mergeIncomingArticleWithExisting,
+  mergeBlogs
 };

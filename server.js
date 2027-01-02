@@ -43,21 +43,94 @@ function normalizeServerDeletedList(list) {
   return Array.from(map.values());
 }
 
+const DEFAULT_PLACEHOLDER_IMAGE_ID = 'photo-1588872657578-7efd1f1555ed';
+
+function isDefaultPlaceholderImage(url) {
+  return String(url || '').toLowerCase().includes(DEFAULT_PLACEHOLDER_IMAGE_ID);
+}
+
+function getServerStatusMeta(art) {
+  if (!art || typeof art !== 'object') {
+    return { explicitStatus: false, explicitDraft: false, explicitPublished: false };
+  }
+  const hasBool = typeof art.published === 'boolean';
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  const isDraftStatus = rawStatus === 'draft';
+  const isPublishedStatus = rawStatus === 'published';
+  const explicitDraft = (hasBool && art.published === false) || (!hasBool && isDraftStatus);
+  const explicitPublished = (hasBool && art.published === true) || (!hasBool && isPublishedStatus);
+  return {
+    explicitStatus: explicitDraft || explicitPublished,
+    explicitDraft,
+    explicitPublished
+  };
+}
+
+function isPublishedServerArticle(art) {
+  if (!art || typeof art !== 'object') return false;
+  if (art.published === false) return false;
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  if (rawStatus === 'draft') return false;
+  if (art.published === true || rawStatus === 'published') return true;
+  if (art.isCustom === true) return false;
+  return true;
+}
+
 function sanitizeServerArticle(art) {
   if (!art || typeof art !== 'object' || !art.slug) return null;
   const slug = String(art.slug).trim().replace(/^\/+|\/+$/g, '').replace(/^blog\//i, '');
   if (!slug) return null;
+  const rawStatus = String(art.status || '').trim().toLowerCase();
+  let published;
+  if (typeof art.published === 'boolean') {
+    published = art.published;
+  } else if (rawStatus === 'draft') {
+    published = false;
+  } else if (rawStatus === 'published') {
+    published = true;
+  } else {
+    // Fail closed: legacy server sanitizer must never silently promote drafts to Live.
+    published = false;
+  }
+  const updatedAt = Number(art.updatedAt) || Date.now();
+  const publishedAt = published ? (Number(art.publishedAt) || updatedAt) : 0;
   return {
     slug,
     title: String(art.title || 'Untitled Article').trim(),
     category: String(art.category || 'Laptop Repair').trim(),
     date: String(art.date || new Date().toISOString().split('T')[0]).trim(),
-    image: String(art.image || 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?auto=format&fit=crop&w=1200&q=80').trim(),
+    image: String(art.image || '').trim(),
     excerpt: String(art.excerpt || '').trim(),
     content: String(art.content || '').trim(),
-    updatedAt: Number(art.updatedAt) || Date.now(),
+    published,
+    status: published ? 'published' : 'draft',
+    publishedAt,
+    updatedAt,
     isCustom: true
   };
+}
+
+function shouldIncomingReplaceServer(existing, incoming, existingMeta, incomingMeta) {
+  if (!existing) return true;
+  const exMeta = existingMeta || getServerStatusMeta(existing);
+  const inMeta = incomingMeta || getServerStatusMeta(incoming);
+  const exTs = Number(existing.updatedAt) || 0;
+  const inTs = Number(incoming.updatedAt) || 0;
+  const exDefaultImg = isDefaultPlaceholderImage(existing.image);
+  const inDefaultImg = isDefaultPlaceholderImage(incoming.image);
+
+  if (inTs > exTs) {
+    if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+    return true;
+  }
+  if (inTs < exTs) return false;
+
+  if (exMeta.explicitDraft && !inMeta.explicitDraft) return false;
+  if (!exMeta.explicitStatus && inMeta.explicitStatus) return true;
+  if (exMeta.explicitStatus && !inMeta.explicitStatus) return false;
+  if (!exDefaultImg && inDefaultImg) return false;
+  if (exDefaultImg && !inDefaultImg) return true;
+  return false;
 }
 
 function appendBlogUrlsToSitemap(slugs) {
@@ -133,7 +206,8 @@ function persistBlogsToDisk(customBlogs, deletedSlugs, affectedSlugs) {
       const baseHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
       const renderedSlugs = [];
       toPrerender.forEach(slug => {
-        if (!mergedMap.has(slug)) return;
+        const targetArt = mergedMap.get(slug);
+        if (!targetArt || !isPublishedServerArticle(targetArt)) return;
         let decodedDir = slug;
         try { decodedDir = decodeURIComponent(slug); } catch (e) {}
         const safeDir = path.normalize(decodedDir).replace(/^(\.\.[/\\])+/, '');
@@ -335,15 +409,17 @@ function handleRequest(req, res) {
 
   // Lifetime Blog Persistence API (reads/writes data/custom_blogs.json, migrated_blogs.json/.js, static HTML, and sitemap)
   if (req.method === 'GET' && urlPath === '/api/blogs') {
-    const customBlogs = readJsonArraySafe(CUSTOM_BLOGS_PATH);
+    const customBlogs = readJsonArraySafe(CUSTOM_BLOGS_PATH).map(sanitizeServerArticle).filter(Boolean);
     const deletedSlugs = normalizeServerDeletedList(readJsonArraySafe(DELETED_BLOGS_PATH));
-    const articles = readJsonArraySafe(MIGRATED_JSON_PATH);
+    const allArticles = readJsonArraySafe(MIGRATED_JSON_PATH);
+    const articles = allArticles.filter(isPublishedServerArticle);
+    const draftBlogs = allArticles.filter(a => !isPublishedServerArticle(a));
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'no-cache, no-store, must-revalidate'
     });
-    res.end(JSON.stringify({ ok: true, persistedToDisk: true, customBlogs, deletedSlugs, articles }));
+    res.end(JSON.stringify({ ok: true, persistedToDisk: true, customBlogs, draftBlogs, deletedSlugs, articles }));
     return;
   }
 
@@ -357,6 +433,7 @@ function handleRequest(req, res) {
       const existingCustom = readJsonArraySafe(CUSTOM_BLOGS_PATH);
       const existingDeleted = normalizeServerDeletedList(readJsonArraySafe(DELETED_BLOGS_PATH));
       const customMap = new Map();
+      const customMetaMap = new Map();
       const deletedMap = new Map();
 
       existingDeleted.forEach(d => deletedMap.set(d.slug, d.deletedAt));
@@ -369,11 +446,14 @@ function handleRequest(req, res) {
 
       const mergeIntoCustom = (arr) => {
         (Array.isArray(arr) ? arr : []).forEach(item => {
+          const meta = getServerStatusMeta(item);
           const clean = sanitizeServerArticle(item);
           if (!clean) return;
           const prev = customMap.get(clean.slug);
-          if (!prev || (clean.updatedAt || 0) >= (prev.updatedAt || 0)) {
+          const prevMeta = customMetaMap.get(clean.slug);
+          if (!prev || shouldIncomingReplaceServer(prev, clean, prevMeta, meta)) {
             customMap.set(clean.slug, clean);
+            customMetaMap.set(clean.slug, meta);
           }
         });
       };
@@ -385,13 +465,22 @@ function handleRequest(req, res) {
 
       const affectedSlugs = [];
       if (payload && payload.article) {
+        const meta = getServerStatusMeta(payload.article);
         const clean = sanitizeServerArticle(payload.article);
         if (clean) {
           const origSlug = String(payload.origSlug || '').trim();
-          if (origSlug && origSlug !== clean.slug) customMap.delete(origSlug);
-          deletedMap.delete(clean.slug);
-          customMap.set(clean.slug, clean);
-          affectedSlugs.push(clean.slug);
+          const prev = customMap.get(clean.slug) || (origSlug && origSlug !== clean.slug ? customMap.get(origSlug) : null);
+          const prevMeta = prev ? customMetaMap.get(prev.slug) : null;
+          if (!prev || shouldIncomingReplaceServer(prev, clean, prevMeta, meta)) {
+            if (origSlug && origSlug !== clean.slug) {
+              customMap.delete(origSlug);
+              customMetaMap.delete(origSlug);
+            }
+            deletedMap.delete(clean.slug);
+            customMap.set(clean.slug, clean);
+            customMetaMap.set(clean.slug, meta);
+            affectedSlugs.push(clean.slug);
+          }
         }
       }
 
@@ -595,4 +684,11 @@ if (require.main === module && !process.env.VERCEL) {
 // Primary default export for Vercel Serverless (Node.js 22.x) — must be a function or http.Server.
 // Attach .server so `const { server } = require('./server')` stays backward compatible.
 requestHandler.server = server;
+requestHandler._blogHelpers = {
+  isDefaultPlaceholderImage,
+  getServerStatusMeta,
+  isPublishedServerArticle,
+  sanitizeServerArticle,
+  shouldIncomingReplaceServer
+};
 module.exports = requestHandler;
